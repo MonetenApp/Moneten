@@ -19,18 +19,19 @@ done
 forget() { HOME="$T/home" PATH="$T/bin:$PATH" scripts/forget-bundle.sh "$1" "$T/no.app" 2>/dev/null; }
 failed=0
 for id in "$APP" "$APP.ExtensionHost" "$APP.check-debug-log.x/../$APP" "$APP.perf-check.x/../../Preferences/$APP" \
-	"$APP.check-debug-log." "$APP.perf-check." "$APP.check-debug-log.a-b" "$APP.perf-check.a b" "$APP.check-debug-log" "$APP.other.abc123"; do
+	"$APP.check-debug-log." "$APP.perf-check." "$APP.check-debug-log.a-b" "$APP.perf-check.a b" "$APP.check-debug-log" "$APP.check-alerts.x/../$APP" "$APP.check-alerts." "$APP.other.abc123"; do
 	if forget "$id"; then echo "forget-bundle.sh accepted $id" >&2; failed=1; fi
 done
 [ ! -e "$T/defaults.log" ] || { echo "forget-bundle.sh ran defaults for a refused ID: $(cat "$T/defaults.log")" >&2; failed=1; }
-for id in "$APP.check-debug-log.Xf9aut" "$APP.perf-check.e73IZI01"; do
+for id in "$APP.check-debug-log.Xf9aut" "$APP.perf-check.e73IZI01" "$APP.check-alerts.Qm4tzV"; do
 	touch "$L/Preferences/$id.plist"
 	mkdir -p "$L/Caches/$id"
 	forget "$id" || { echo "forget-bundle.sh refused $id" >&2; failed=1; }
 	[ ! -e "$L/Preferences/$id.plist" ] && [ ! -e "$L/Caches/$id" ] || { echo "forget-bundle.sh left the files of $id" >&2; failed=1; }
 done
 [ "$(cat "$T/defaults.log" 2>/dev/null)" = "delete $APP.check-debug-log.Xf9aut
-delete $APP.perf-check.e73IZI01" ] || { echo "forget-bundle.sh ran defaults with other arguments" >&2; failed=1; }
+delete $APP.perf-check.e73IZI01
+delete $APP.check-alerts.Qm4tzV" ] || { echo "forget-bundle.sh ran defaults with other arguments" >&2; failed=1; }
 for id in "$APP" "$APP.ExtensionHost" "$APP.check-debug-log.x"; do
 	[ -e "$L/Preferences/$id.plist" ] && [ -d "$L/Caches/$id" ] || { echo "forget-bundle.sh deleted the files of $id" >&2; failed=1; }
 done

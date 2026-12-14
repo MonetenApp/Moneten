@@ -118,6 +118,10 @@ jobs:
         run: python3 scripts/check-localization.py .build/xcode
       - name: No personal data in the debug log
         run: scripts/check-debug-log.sh
+      - name: OK closes an alert for good
+        # Sets and changes the database password in their sheets, imports a CSV file, and refreshes offline, and clicks OK
+        # in the alert of each, which must not come back.
+        run: scripts/check-alerts.sh
       - name: UI performance
         run: scripts/perf-check.sh
       - name: FinTS probe with hbci4java

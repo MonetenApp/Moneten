@@ -784,6 +784,12 @@ final class DebugHarness {
 		#endif
 		// Logs the same as "alert" and leaves the alert open.
 		case "alertstate": log("alertstate", ("title", model.alert.map { .hash($0.title) } ?? .presence(false)), ("shown", .flag(model.alerts.panel != nil)))
+		// Logs whether a message of the main window shows or waits, whether its alert is on screen, and whether any sheet is
+		// attached to the main window, for the check that OK closes an alert for good (scripts/check-alerts.sh).
+		case "alertline":
+			let main = NSApp.windows.first { $0.identifier?.rawValue == "main" }
+			log("alertline", ("message", .presence(model.alert != nil)), ("shown", .flag(model.alerts.panel != nil)),
+				("attached", .flag(main?.attachedSheet != nil)))
 		case "extanswer":
 			// Clicks "Allow" or "Deny" in the question about a new host. "Allow" reaches only the made-up bank or a local
 			// service (HarnessRun.mayAnswerHost) and logs "extanswer refused" otherwise.
