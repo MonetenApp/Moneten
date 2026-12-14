@@ -286,12 +286,15 @@ struct MigrationSheet: View {
 				let categories = try await export("categories", MoneyMoneyExporter.exportCategories)
 				step = .working(.init(step: .waitingTransactions))
 				let transactions = try await export("transactions", MoneyMoneyExporter.exportTransactions)
+				// Without an export of the positions, the plan names each portfolio, and the rest still migrates.
+				let portfolio = try? await export("portfolio", MoneyMoneyExporter.exportPortfolio)
 				try Task.checkCancellation()
 				let ledger = model.ledgerForMigration
 				let deleted = try model.deletedTransactions()
 				let plan = try await withProgress { publish in
 					let work = Task.detached {
-						try MoneyMoneyMigration().plan(accounts: accounts, categories: categories, transactions: transactions, into: ledger, deleted: deleted, progress: publish)
+						try MoneyMoneyMigration().plan(accounts: accounts, categories: categories, transactions: transactions, portfolio: portfolio,
+							into: ledger, deleted: deleted, progress: publish)
 					}
 					return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
 				}

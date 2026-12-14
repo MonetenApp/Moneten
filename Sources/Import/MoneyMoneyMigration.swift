@@ -8,12 +8,14 @@ import ImageIO
 ///
 /// The exports are property lists. `export accounts` and `export categories` return flat lists in
 /// sidebar order, where `indentation` gives the nesting and `group` marks a group.
-/// `export transactions ... as "plist"` returns a dictionary with the key `transactions`.
+/// `export transactions ... as "plist"` returns a dictionary with the key `transactions`, and `export portfolio ... as
+/// "plist"` one with the key `portfolio`, a list with one dictionary for each security of every portfolio.
 public struct MoneyMoneyMigration: Sendable {
 	fileprivate struct Exports: Sendable {
 		let accounts: Data
 		let categories: Data
 		let transactions: Data
+		let portfolio: Data?
 	}
 
 	public struct Plan: Sendable {
@@ -37,8 +39,12 @@ public struct MoneyMoneyMigration: Sendable {
 		/// Accounts and transactions that the ledger already holds, and transactions the user deleted.
 		public var skippedAccounts = 0
 		public var skippedTransactions = 0
-		/// The portfolio accounts of the export by name, and whether each one has a bank access, which fetches its positions.
-		var portfolios: [(name: String, connected: Bool)] = []
+		/// The positions of each migrated portfolio without a bank access, where the export changes them, as a refresh
+		/// replaces them. A position keeps the ID, the asset class, and the comment that the user gave it.
+		public var holdings: [UUID: [Holding]] = [:]
+		/// The portfolio accounts of the export by name, and whether each one has positions of its own: a bank access
+		/// that fetches them, or an account that the migration did not make.
+		var portfolios: [(name: String, source: String, accountID: UUID?, connected: Bool)] = []
 		public var notes: [String] = []
 		/// Each account of the export, in its order, for the report.
 		public var sources: [SourceAccount] = []
@@ -46,7 +52,7 @@ public struct MoneyMoneyMigration: Sendable {
 		package func rebased(into ledger: Ledger, deleted: [DeletedTransaction], isCanceled: () -> Bool,
 			progress: @escaping (Progress) -> Void) throws -> Self {
 			try MoneyMoneyMigration(calendar: calendar).plan(accounts: exports.accounts, categories: exports.categories,
-				transactions: exports.transactions, into: ledger, deleted: deleted, progress: progress, isCanceled: isCanceled)
+				transactions: exports.transactions, portfolio: exports.portfolio, into: ledger, deleted: deleted, progress: progress, isCanceled: isCanceled)
 		}
 
 		/// The booking dates of the oldest and the newest transaction that the import adds, for the summary before
@@ -59,7 +65,7 @@ public struct MoneyMoneyMigration: Sendable {
 
 		public var isEmpty: Bool {
 			groups.isEmpty && accounts.isEmpty && categories.isEmpty && transactions.isEmpty && updatedAccounts.isEmpty && updatedTransactions.isEmpty
-				&& updatedCategories.isEmpty && relinkedDeletedRows.isEmpty
+				&& updatedCategories.isEmpty && relinkedDeletedRows.isEmpty && holdings.isEmpty
 		}
 	}
 
@@ -114,7 +120,9 @@ public struct MoneyMoneyMigration: Sendable {
 	/// then stay. Transactions are recognized by `reconcile`, the rule of refreshes and files, so a row that
 	/// a refresh stored or whose ID a source took over is not added twice. `deleted` are all deleted rows,
 	/// and none of them comes back, except the booked version of a deleted pending row.
-	public func plan(accounts accountsData: Data, categories categoriesData: Data, transactions transactionsData: Data, into ledger: Ledger,
+	/// `portfolio` is nil when the source did not export the positions, and the positions then stay as they are.
+	public func plan(accounts accountsData: Data, categories categoriesData: Data, transactions transactionsData: Data,
+		portfolio portfolioData: Data? = nil, into ledger: Ledger,
 		deleted: [DeletedTransaction] = [], progress: @escaping (Progress) -> Void = { _ in }, isCanceled: () -> Bool = { Task.isCancelled }) throws -> Plan {
 		if isCanceled() { throw CancellationError() }
 		guard let rawAccounts = try PropertyListSerialization.propertyList(from: accountsData, format: nil) as? [[String: Any]] else {
@@ -129,7 +137,8 @@ public struct MoneyMoneyMigration: Sendable {
 		}
 
 		var reporter = MigrationProgressReporter(progress)
-		var plan = Plan(exports: Exports(accounts: accountsData, categories: categoriesData, transactions: transactionsData), calendar: calendar)
+		var plan = Plan(exports: Exports(accounts: accountsData, categories: categoriesData, transactions: transactionsData, portfolio: portfolioData),
+			calendar: calendar)
 		var accountMap: [String: UUID] = [:]
 		var sourceCurrencies: [String: String] = [:]
 		var leftOutAccounts: [LeftOutAccount] = []
@@ -272,12 +281,7 @@ public struct MoneyMoneyMigration: Sendable {
 			plan.notes += Self.ruleNotes(c, accountNumbers: accountNumbers)
 		}
 		try Self.markClosedAccounts(rawAccounts, plan: &plan, ledger: ledger, map: accountMap, reportNames: reportNames)
-		for portfolio in plan.portfolios {
-			let name = portfolio.name
-			plan.notes.append(portfolio.connected
-				? String(localized: "The positions of \"\(name)\" were not migrated, because the portfolio export format is not verified. Its bank access fetches them with each refresh.")
-				: String(localized: "The positions of \"\(name)\" were not migrated, because the portfolio export format is not verified. Connect the portfolio to its bank to fetch its positions."))
-		}
+		try mapPositions(portfolioData, ledger: ledger, plan: &plan, isCanceled: isCanceled)
 		plan.notes += Self.notMigratedNotes
 		let budgets = rawCategories.filter(Self.hasBudget).count
 		if budgets == 1 {
@@ -465,7 +469,7 @@ public struct MoneyMoneyMigration: Sendable {
 			}
 			// An account that stays out takes no place, so the accounts after it keep their order without a gap.
 			positions[parent] = position + 1
-			if isPortfolio { plan.portfolios.append((reportNames[source] ?? name, false)) }
+			if isPortfolio { plan.portfolios.append((reportNames[source] ?? name, source, nil, false)) }
 			// MoneyMoney puts the IBAN into `accountNumber` and the BIC into `bankCode`.
 			let number = Self.string(item["accountNumber"])
 			let bankCode = Self.string(item["bankCode"])
@@ -497,7 +501,10 @@ public struct MoneyMoneyMigration: Sendable {
 			}) ?? (byNumber.count == 1 ? byNumber.first : nil) {
 				map[source] = existing.id
 				plan.skippedAccounts += 1
-				if isPortfolio, existing.accessID != nil { plan.portfolios[plan.portfolios.count - 1].connected = true }
+				if isPortfolio {
+					plan.portfolios[plan.portfolios.count - 1].accountID = existing.id
+					plan.portfolios[plan.portfolios.count - 1].connected = existing.accessID != nil || existing.source != .migrated
+				}
 				var changed = false
 				if existing.source == .migrated, let balanceMinor, existing.bankBalanceMinor != balanceMinor || existing.bankBalanceDate != balanceDate {
 					existing.bankBalanceMinor = balanceMinor
@@ -520,7 +527,86 @@ public struct MoneyMoneyMigration: Sendable {
 			account.takeIBAN(ibanText)
 			plan.accounts.append(account)
 			map[source] = account.id
+			if isPortfolio { plan.portfolios[plan.portfolios.count - 1].accountID = account.id }
 		}
+	}
+
+	/// A position of the export that cannot be read, named by its security.
+	private struct UnreadablePosition: Error {
+		let name: String
+	}
+
+	/// Sets the positions of each portfolio without positions of its own from the export, all of a portfolio or none,
+	/// and names each portfolio whose positions did not come over.
+	private func mapPositions(_ data: Data?, ledger: Ledger, plan: inout Plan, isCanceled: () -> Bool) throws {
+		let owned = plan.portfolios.filter { !$0.connected }
+		guard !owned.isEmpty else { return }
+		let root = data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+		guard let positions = root?["portfolio"] as? [[String: Any]] else {
+			for portfolio in owned {
+				plan.notes.append(data == nil
+					? String(localized: "The positions of \"\(portfolio.name)\" were not migrated, because MoneyMoney did not export them. Connect the portfolio to its bank to fetch its positions.")
+					: String(localized: "The positions of \"\(portfolio.name)\" were not migrated, because the export of the positions cannot be read. Connect the portfolio to its bank to fetch its positions."))
+			}
+			return
+		}
+		let bySource = Dictionary(grouping: positions) { ($0["accountUuid"] as? String)?.lowercased() ?? "" }
+		var classified = false
+		for portfolio in owned {
+			if isCanceled() { throw CancellationError() }
+			guard let id = portfolio.accountID, let account = ledger.account(id) ?? plan.accounts.first(where: { $0.id == id }) else { continue }
+			let raw = bySource[portfolio.source.lowercased()] ?? []
+			do throws(UnreadablePosition) {
+				let delivered = try raw.map { position throws(UnreadablePosition) in try Self.position(position, of: account, calendar: calendar) }
+				let stored = ledger.holdings(of: [id])
+				// The comment of the source is the user's own, so a new position keeps it, and one of an earlier run keeps what the user made of it.
+				var identified = Holding.identify(delivered, stored: stored)
+				for i in identified.indices where identified[i].id == delivered[i].id { identified[i].comment = delivered[i].comment }
+				if Set(identified) != Set(stored) || identified.count != stored.count { plan.holdings[id] = identified }
+				classified = classified || raw.contains { Self.string($0["assetClass"]) != nil }
+			} catch {
+				plan.notes.append(String(localized: "The positions of \"\(portfolio.name)\" were not migrated, because the position \"\(error.name)\" cannot be read. Connect the portfolio to its bank to fetch its positions."))
+			}
+		}
+		if classified {
+			plan.notes.append(String(localized: "The asset classes of MoneyMoney were not migrated, because Moneten has its own. Each position shows under \"Others\" until you choose its asset class."))
+		}
+	}
+
+	/// One position of the export. A quantity with `currencyOfQuantity` is a nominal amount, and its prices are
+	/// percentages, whatever their currency text says. A price or a value without a currency is in the currency of the
+	/// account. A number keeps the decimal places that the property list gives it, so 80.25 stays 80.25.
+	private static func position(_ raw: [String: Any], of account: Account, calendar: Calendar) throws(UnreadablePosition) -> Holding {
+		let name = string(raw["name"]).map(Security.collapsingWhitespace) ?? string(raw["isin"]) ?? string(raw["securityNumber"]) ?? ""
+		let failure = UnreadablePosition(name: name)
+		func number(_ key: String) throws(UnreadablePosition) -> Decimal? {
+			guard let value = raw[key] else { return nil }
+			guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite,
+				let decimal = Decimal(string: String(n.doubleValue), locale: Locale(identifier: "en_US_POSIX")) else { throw failure }
+			return decimal
+		}
+		func code(_ key: String) throws(UnreadablePosition) -> String? {
+			switch Money.CurrencyField(raw[key] as? String) {
+			case .missing: return nil
+			case let .code(code): return code
+			case .invalid: throw failure
+			}
+		}
+		let nominalCurrency = try code("currencyOfQuantity")
+		func quote(_ key: String, _ currencyKey: String, day: Day? = nil) throws(UnreadablePosition) -> Quote? {
+			guard let amount = try number(key) else { return nil }
+			return Quote(amount: amount, currency: nominalCurrency == nil ? try code(currencyKey) ?? account.currency : nil, day: day)
+		}
+		let marketValue = try number("amount").map { amount throws(UnreadablePosition) in
+			guard let money = Money(fitting: amount, currency: try code("currencyOfAmount") ?? account.currency) else { throw failure }
+			return money
+		}
+		let holding = Holding(accountID: account.id, security: Security(name: name, isin: string(raw["isin"]), securityNumber: string(raw["securityNumber"])),
+			quantity: try number("quantity") ?? 0, isNominal: nominalCurrency != nil, nominalCurrency: nominalCurrency,
+			quote: try quote("price", "currencyOfPrice", day: (raw["tradeTimestamp"] as? Date).map { Day($0, calendar: calendar) }),
+			marketValue: marketValue, purchasePrice: try quote("purchasePrice", "currencyOfPurchasePrice"), comment: string(raw["comment"]))
+		guard holding.amountsFit(in: account.currency) else { throw failure }
+		return holding
 	}
 
 	private func mapCategories(_ raw: [[String: Any]], ledger: Ledger, plan: inout Plan, map: inout [String: UUID?], isCanceled: () -> Bool) throws {
@@ -855,11 +941,14 @@ public enum MoneyMoneyExporter {
 		case accounts = 0x65787061
 		case categories = 0x65787063
 		case transactions = 0x65787074
+		case portfolio = 0x65787070
 	}
 
 	public static func exportAccounts() async throws -> Data { try await run(.accounts) }
 	public static func exportCategories() async throws -> Data { try await run(.categories) }
 	public static func exportTransactions() async throws -> Data { try await run(.transactions) }
+	/// The positions of every portfolio.
+	public static func exportPortfolio() async throws -> Data { try await run(.portfolio) }
 
 	static func run(_ command: Command, bundleIdentifier: String = "com.moneymoney-app.retail", applicationURL: URL? = nil,
 		send: @escaping @Sendable (NSAppleEventDescriptor) throws -> NSAppleEventDescriptor = { try $0.sendEvent(options: .waitForReply, timeout: 120) }) async throws -> Data {
@@ -874,6 +963,8 @@ public enum MoneyMoneyExporter {
 						targetDescriptor: NSAppleEventDescriptor(processIdentifier: application.processIdentifier), returnID: -1, transactionID: 0)
 					if command == .transactions {
 						event.setParam(NSAppleEventDescriptor(string: "1990-01-01"), forKeyword: 0x66726474)
+					}
+					if command == .transactions || command == .portfolio {
 						event.setParam(NSAppleEventDescriptor(string: "plist"), forKeyword: 0x66726d74)
 					}
 					let reply = try send(event)

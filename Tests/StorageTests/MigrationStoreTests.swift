@@ -189,6 +189,36 @@ struct MigrationStoreTests {
 		#expect(try store.loadLedger().transactions.isEmpty)
 	}
 
+	@Test("Import saves the positions of a migrated portfolio, and a later run replaces them and keeps the choice of the user")
+	func positions() async throws {
+		let folder = DataFolder(root: FileManager.default.temporaryDirectory.appendingPathComponent("MigrationPositions-\(UUID())"))
+		defer { try? FileManager.default.removeItem(at: folder.root) }
+		let store = try Vault(testing: folder).create(password: "synthetic-migration", starterCategories: [])
+		defer { try? store.close() }
+		func plist(_ object: Any) throws -> Data { try PropertyListSerialization.data(fromPropertyList: object, format: .xml, options: 0) }
+		func plan(quantity: Double, into ledger: Ledger) throws -> MoneyMoneyMigration.Plan {
+			try MoneyMoneyMigration().plan(
+				accounts: plist([["uuid": "a1", "name": "Synthetic depot", "type": "Portfolio", "portfolio": true, "balance": [[1003.13, "EUR"]]]]),
+				categories: plist([[String: Any]]()), transactions: plist(["transactions": [Any]()]),
+				portfolio: plist(["creator": "MoneyMoney", "portfolio": [["type": "share", "accountUuid": "a1", "name": "Example Fund", "isin": "DE000A0SYN01",
+					"quantity": quantity, "currencyOfQuantity": "", "price": 80.25, "currencyOfPrice": "EUR", "purchasePrice": 70.10,
+					"currencyOfPurchasePrice": "EUR", "amount": 1003.13, "currencyOfAmount": "EUR"]]]), into: ledger)
+		}
+		_ = try await store.importMigration(try plan(quantity: 12.5, into: store.loadLedger()))
+		var ledger = try store.loadLedger()
+		let depot = try #require(ledger.accounts.first)
+		let first = ledger.holdings(of: [depot.id])
+		#expect(first.map(\.quantity) == [Decimal(string: "12.5")!])
+		#expect(first.map(\.quote?.amount) == [Decimal(string: "80.25")!])
+		try store.setUserAssetClass(.funds, ofHoldings: [first[0].id])
+		_ = try await store.importMigration(try plan(quantity: 15, into: store.loadLedger()))
+		ledger = try store.loadLedger()
+		let second = ledger.holdings(of: [depot.id])
+		#expect(second.map(\.id) == [first[0].id])
+		#expect(second.map(\.quantity) == [15])
+		#expect(second.map(\.userAssetClass) == [.funds])
+	}
+
 	@Test("Import saves counts and portfolio history and preserves fetched holdings")
 	func complete() async throws {
 		let folder = DataFolder(root: FileManager.default.temporaryDirectory.appendingPathComponent("MigrationStore-\(UUID())"))

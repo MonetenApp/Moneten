@@ -155,10 +155,10 @@ struct MoneyMoneyMigrationTests {
 		#expect(p.portfolios.map(\.name) == ["Depot"])
 	}
 
-	@Test("An unverified portfolio export names missing positions on first and repeated runs")
+	@Test("Without an export of the positions, a portfolio keeps its balance and history and is named on first and repeated runs")
 	func missingPortfolioPositions() throws {
 		let first = try plan()
-		let note = "The positions of \"Depot\" were not migrated, because the portfolio export format is not verified. Connect the portfolio to its bank to fetch its positions."
+		let note = "The positions of \"Depot\" were not migrated, because MoneyMoney did not export them. Connect the portfolio to its bank to fetch its positions."
 		#expect(first.notes.contains(note))
 		let depot = try #require(first.accounts.first { $0.kind == .portfolio })
 		#expect(depot.bankBalanceMinor == 1_000_000)
@@ -170,7 +170,7 @@ struct MoneyMoneyMigrationTests {
 		#expect(second.accounts.isEmpty)
 	}
 
-	@Test("A connected portfolio gets a note on its bank access instead of a request to connect it")
+	@Test("A connected portfolio gets no note on its positions, which its bank access fetches")
 	func connectedPortfolioNote() throws {
 		let first = try plan()
 		var accounts = first.accounts
@@ -179,9 +179,7 @@ struct MoneyMoneyMigrationTests {
 		accounts[index].accessID = UUID()
 		let ledger = Ledger(groups: first.groups, accounts: accounts, categories: first.categories, transactions: first.transactions)
 		let second = try plan(into: ledger)
-		let prefix = "The positions of \"Depot\" were not migrated, because the portfolio export format is not verified."
-		#expect(second.notes.contains("\(prefix) Its bank access fetches them with each refresh."))
-		#expect(!second.notes.contains { $0.contains("Connect the portfolio") })
+		#expect(!second.notes.contains { $0.contains("\"Depot\"") })
 		#expect(second.portfolios.map(\.name) == ["Depot"])
 	}
 
@@ -1300,7 +1298,7 @@ struct MoneyMoneyMigrationTests {
 			Depot: 0 transactions, balance 10,000.00 EUR. MoneyMoney: 0 transactions, balance 10,000.00 EUR. Matches.
 
 			Notes
-			The positions of "Depot" were not migrated, because the portfolio export format is not verified.
+			The positions of "Depot" were not migrated, because MoneyMoney did not export them.
 			"""))
 		#expect(text.hasSuffix("Statements were not migrated, because the AppleScript export of MoneyMoney does not contain them. Use \"Show in Finder...\" on \"Statements\" in MoneyMoney to find the statement files and copy them to keep them.\n"))
 	}

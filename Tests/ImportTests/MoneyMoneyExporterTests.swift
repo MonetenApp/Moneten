@@ -75,20 +75,21 @@ struct MoneyMoneyExporterTests {
 		let running = try #require(await eventually {
 			NSRunningApplication.runningApplications(withBundleIdentifier: identifier).first { $0.processIdentifier == pid }
 		})
-		for command in [MoneyMoneyExporter.Command.accounts, .categories, .transactions] {
+		for command in [MoneyMoneyExporter.Command.accounts, .categories, .transactions, .portfolio] {
 			let data = try await exportReachingSource(command) { event in
 				#expect(event.eventClass == 0x4d4f4e59)
 				#expect(event.attributeDescriptor(forKeyword: keyAddressAttr)?.descriptorType == typeKernelProcessID)
 				#expect(event.attributeDescriptor(forKeyword: keyAddressAttr)?.data == withUnsafeBytes(of: pid) { Data($0) })
 				if event.eventID == 0x65787074 {
 					#expect(event.paramDescriptor(forKeyword: 0x66726474)?.stringValue == "1990-01-01")
-					#expect(event.paramDescriptor(forKeyword: 0x66726d74)?.stringValue == "plist")
 				}
+				#expect(event.paramDescriptor(forKeyword: 0x66726d74)?.stringValue
+					== ([0x65787074, 0x65787070].contains(event.eventID) ? "plist" : nil))
 				return try send(event)
 			}
 			#expect(String(decoding: data, as: UTF8.self) == replyText)
 		}
-		#expect(calls.withLock { $0 } == [0x65787061, 0x65787063, 0x65787074])
+		#expect(calls.withLock { $0 } == [0x65787061, 0x65787063, 0x65787074, 0x65787070])
 		do {
 			_ = try await exportReachingSource(.accounts) { _ in
 				let reply = NSAppleEventDescriptor.record()
@@ -118,7 +119,7 @@ struct MoneyMoneyExporterTests {
 		} catch {
 			#expect(error as? MoneyMoneyExporter.Failure == .notRunning)
 		}
-		#expect(calls.withLock { $0 } == [0x65787061, 0x65787063, 0x65787074])
+		#expect(calls.withLock { $0 } == [0x65787061, 0x65787063, 0x65787074, 0x65787070])
 		#expect(NSRunningApplication.runningApplications(withBundleIdentifier: identifier).allSatisfy { $0.isTerminated })
 	}
 }

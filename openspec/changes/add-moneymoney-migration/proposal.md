@@ -57,7 +57,7 @@ None.
 - Migrated accounts start as accounts without a bank access, because login data cannot be read. The add account assistant attaches a bank access to a migrated account when the IBAN or account number fits.
 - After a migration every account is without a bank access, so the header of such an account shows a notice with a "Connect..." button filled with the blue of the system, and a refresh command that finds only such accounts offers "Connect..." instead of staying disabled (issue #531). The analysis records no view of an account without an access in the source.
 - The source shows the balance of an account without its pending transactions. The app counts pending transactions on top, as for a refreshed account and as the change `add-charts` decides. An account with pending transactions therefore shows a different balance than in the source.
-- Portfolio accounts are migrated as accounts. Their positions follow when securities accounts are available in v0.2.
+- Portfolio accounts are migrated as accounts with their positions from `export portfolio`. A portfolio with a bank access keeps the positions of its bank. The asset classes of the source are names that the user chose, so the app does not map them onto its own.
 - A split transaction arrives as MoneyMoney exports it. If the export lists the parts as separate transactions, the app keeps them as separate transactions and says so in the report.
 - The command is in the File menu and in the empty state of a new database.
 - The label of the command is "Import from MoneyMoney...". The spec does not quote it, because a requirement does not name the product.

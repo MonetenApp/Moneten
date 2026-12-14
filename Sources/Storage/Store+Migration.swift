@@ -57,6 +57,12 @@ extension Store {
 				transactions: transactions, relinking: plan.relinkedDeletedRows, in: db, check: check, progress: { completed, account in
 					reporter.send(.init(step: .importing, completed: completed, total: transactions.count, account: account.flatMap { names[$0] }))
 				})
+			// The positions of a migrated portfolio replace the stored ones, as a refresh replaces them.
+			for (accountID, holdings) in plan.holdings {
+				try check()
+				_ = try HoldingRecord.filter(Column("accountID") == accountID).deleteAll(db)
+				for holding in holdings { try HoldingRecord(holding).insert(db) }
+			}
 			for id in replacing {
 				try check()
 				try Self.deleteCategory(id, in: db)

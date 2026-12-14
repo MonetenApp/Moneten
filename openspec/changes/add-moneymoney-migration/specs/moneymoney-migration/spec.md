@@ -803,31 +803,57 @@ The app SHALL say that an account has no bank access yet and offer "Connect..." 
 
 ### Requirement: Portfolio accounts
 
-The app SHALL create portfolio accounts of the source as accounts and, when securities accounts are available in the app, their current positions with name, ISIN, quantity, price, and purchase price. Without that feature the report lists the positions as not migrated.
+The app SHALL create portfolio accounts of the source as accounts and take over the current positions of each migrated portfolio without a bank access from the export of the positions: the name, ISIN, and security number, the quantity as units or as a nominal amount with its currency, the price with its day, the purchase price, the value, and the comment. A nominal amount has its prices in percent. A price or a value without a currency is in the currency of the account. The app keeps every decimal place of the export. The positions of a portfolio come over all together or not at all. A later run replaces them by the export and keeps the ID, the asset class that the user chose, and the comment of each position that it recognizes, by the rule of a refresh. A portfolio with a bank access keeps the positions of its bank. The report names each portfolio whose positions did not come over, with the reason. The app does not take over the asset classes of the source, because it has its own, and the report says so once.
 
-#### Scenario: Positions in a verified export
+#### Scenario: Positions in the export
 
-- **GIVEN** a verified securities export describes 12.5 units of "Example Fund", ISIN "DE000A0SYN01", a quote of 80.25 EUR, and a purchase price of 70.10 EUR
-- **WHEN** the export keys and their types are documented and supported
-- **THEN** the portfolio shows those values without rounding the quantity or the prices
-- **AND** a repeated run creates no duplicate position
+- **GIVEN** the export of the positions has for "Depot" 12.5 units of "Example Fund", ISIN "DE000A0SYN01", at a price of 80.25 EUR of 11 December 2026, with a purchase price of 70.10 EUR, a value of 1.003,13 EUR, and the comment "Savings plan"
+- **AND** a nominal amount of 1.000,00 EUR of "Example Bond 2030" at 98.2 percent, with a purchase price of 99 percent and a value of 982,00 EUR
+- **WHEN** the migration finishes
+- **THEN** "Depot" shows both positions with these values, without rounding the quantity or the prices
+- **AND** the bond shows a loss of 8,00 EUR
+- **AND** the report names no position of "Depot"
 
-#### Scenario: Position keys are not verified
+#### Scenario: A later run
 
-- **GIVEN** the source exports "Depot" with a balance of 10,000.00 EUR and no verified position fields
+- **GIVEN** an earlier run took over "Example Fund" with 12.5 units, and the user chose the asset class "ETFs" for it
+- **WHEN** the migration runs again and the export has 20 units of "Example Fund"
+- **THEN** "Example Fund" shows 20 units and keeps the asset class "ETFs"
+- **AND** a run with the same export again changes no position and creates no duplicate
+
+#### Scenario: All positions sold
+
+- **GIVEN** an earlier run took over "Example Fund" for "Depot"
+- **WHEN** the migration runs again and the export has no position of "Depot"
+- **THEN** "Depot" has no positions
+
+#### Scenario: A connected portfolio
+
+- **GIVEN** "Depot" came over in an earlier run and is now connected to its bank, which fetched 3 units of "Bank Fund"
+- **WHEN** the migration runs again
+- **THEN** "Depot" keeps the 3 units of "Bank Fund", and the report names no position of "Depot"
+
+#### Scenario: No export of the positions
+
+- **GIVEN** the source exports "Depot" with a balance of 10,000.00 EUR and gives no export of the positions
 - **WHEN** the migration finishes
 - **THEN** "Depot" exists with a balance of 10,000.00 EUR and its first portfolio history record
-- **AND** the report names "Depot" and says its positions were not migrated because the portfolio export format is not verified
-- **AND** the report says to connect the portfolio to its bank to fetch positions
-- **AND** a repeated run keeps this note and any positions already fetched from the bank
+- **AND** the report says that the positions of "Depot" were not migrated, because the source did not export them, and asks to connect the portfolio to its bank to fetch its positions
+- **AND** the positions that "Depot" has already stay
 
-#### Scenario: Position keys are not verified for a connected portfolio
+#### Scenario: A position that cannot be read
 
-- **GIVEN** "Depot" came over in an earlier run and is now connected to its bank, which fetched 12.5 units of "Example Fund"
-- **WHEN** the migration runs again
-- **THEN** the report names "Depot" and says its positions were not migrated because the portfolio export format is not verified
-- **AND** the report says that its bank access fetches them with each refresh, and does not ask to connect "Depot"
-- **AND** the 12.5 units of "Example Fund" stay
+- **GIVEN** the export of the positions has "Example Fund" for "Depot" and "Example Bond 2030" with a value whose currency is "€"
+- **WHEN** the migration finishes
+- **THEN** "Depot" takes over neither position
+- **AND** the report says that the positions of "Depot" were not migrated, because the position "Example Bond 2030" cannot be read
+
+#### Scenario: Asset classes of the source
+
+- **GIVEN** "Example Fund" has the asset class "Funds" in the source
+- **WHEN** the migration finishes
+- **THEN** "Example Fund" shows under "Others"
+- **AND** the report says once that the asset classes were not migrated, because the app has its own, and that each position shows under "Others" until the user chooses its asset class
 
 ### Requirement: Report
 
