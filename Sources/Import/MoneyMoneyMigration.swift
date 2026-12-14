@@ -716,7 +716,7 @@ public struct MoneyMoneyMigration: Sendable {
 	}
 
 	/// What the balance of a group in the export says about the closed accounts directly in it.
-	enum ClosedAccounts: Equatable {
+	enum ClosedAccounts {
 		/// Exactly one set of the accounts of the group adds up to the difference: the source IDs of these accounts.
 		case found([String])
 		/// Several sets add up to the difference: the source IDs of every account in any of them.
@@ -802,7 +802,8 @@ public struct MoneyMoneyMigration: Sendable {
 	/// with a difference. An account of an earlier run stays as the user left it, also when the user opened it again.
 	private static func markClosedAccounts(_ raw: [[String: Any]], plan: inout Plan, ledger: Ledger, map: [String: UUID],
 		reportNames: [String: String]) throws {
-		func names(_ sources: [String]) -> [String] { sources.map { "\"\(reportNames[$0] ?? "")\"" } }
+		// Each name in the quotation marks of the language, because a list of names is one value of the text.
+		func names(_ sources: [String]) -> [String] { sources.map { String(localized: "\"\(reportNames[$0] ?? "")\"", comment: "A name in quotation marks") } }
 		for (group, result) in try closedAccounts(raw) {
 			switch result {
 			case let .found(sources):
