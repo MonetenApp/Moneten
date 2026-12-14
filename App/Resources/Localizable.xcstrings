@@ -1886,12 +1886,12 @@
         }
       }
     },
-    "All transactions and the recorded value history of this portfolio will be removed as well and cannot be restored. You could alternatively mark the account as closed in the account settings." : {
+    "All portfolio items, transactions, and the recorded value history of this portfolio will be removed as well and cannot be restored. You could alternatively mark the account as closed in the account settings." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alle Umsätze und der aufgezeichnete Wertverlauf dieses Depots werden ebenfalls entfernt und können nicht wiederhergestellt werden. Alternativ können Sie das Konto in den Kontoeinstellungen als aufgelöst markieren."
+            "value" : "Alle Depotpositionen, Umsätze und der aufgezeichnete Wertverlauf dieses Depots werden ebenfalls entfernt und können nicht wiederhergestellt werden. Alternativ können Sie das Konto in den Kontoeinstellungen als aufgelöst markieren."
           }
         }
       }
