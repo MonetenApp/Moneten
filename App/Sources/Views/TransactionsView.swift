@@ -1,4 +1,5 @@
 import Domain
+import AppKit
 import SwiftUI
 
 struct TransactionsView: View {
@@ -499,6 +500,8 @@ struct TransactionTable: View {
 	let rows: [Transaction]
 	/// The rows of "Group transactions by account" of the last update, see `GroupedRows`.
 	@State private var grouped = GroupedRows()
+	/// Where the cell of each column stands in a row, for the headings of "Group transactions by account".
+	@State private var places = ColumnPlaces()
 
 	var showsAccount: Bool {
 		if case .account = key.selection { return false }
@@ -580,7 +583,7 @@ struct TransactionTable: View {
 	private func columns(balances: [UUID: Money], checkmarks: Bool, headings: [UUID: GroupedTransactions.Heading])
 		-> some TableColumnContent<Transaction, Never> {
 			TableColumn("Date") { (t: Transaction) in
-				AccountHeading(heading: headings[t.id], column: .first, isSelected: headedSelection(t, headings)) {
+				AccountHeading(heading: headings[t.id], column: .date, places: places, isSelected: headedSelection(t, headings)) {
 					DateCell(transaction: t, model: model).rowChrome(t).draggable(draggedIDs(for: t))
 				}
 			}
@@ -591,7 +594,7 @@ struct TransactionTable: View {
 			// A group or category view names the account of a selected row.
 			TableColumn("Name / Purpose") { (t: Transaction) in
 				let account = showsAccount && !groupedByAccount && model.selectedTransactions.contains(t.id) ? model.ledger.account(t.accountID)?.name : nil
-				AccountHeading(heading: headings[t.id], column: .middle, isSelected: headedSelection(t, headings)) {
+				AccountHeading(heading: headings[t.id], column: .name, places: places, isSelected: headedSelection(t, headings)) {
 					TransactionCell(transaction: t, model: model, account: account).padding(.trailing, 12).rowChrome(t).draggable(draggedIDs(for: t))
 				}
 			}
@@ -599,7 +602,7 @@ struct TransactionTable: View {
 			.customizationID("name")
 			// The checkmark sits 11 points right of the amount, as in MoneyMoney.
 			TableColumn("Amount") { (t: Transaction) in
-				AccountHeading(heading: headings[t.id], column: .last, isSelected: headedSelection(t, headings)) {
+				AccountHeading(heading: headings[t.id], column: .amount, places: places, isSelected: headedSelection(t, headings)) {
 					HStack(spacing: 5) {
 						VStack(alignment: .trailing, spacing: 1) {
 							HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -728,22 +731,51 @@ final class GroupedRows {
 	}
 }
 
+/// A column of the transaction table, by its `customizationID`.
+enum TransactionColumn {
+	case date, name, amount
+}
+
+/// Where the cell of a column stands in a row: the distance from the start of the first visible column to the start of
+/// this one, and from the end of this column to the end of the last visible one.
+struct ColumnPlace: Equatable {
+	var leading: CGFloat
+	var trailing: CGFloat
+
+	var isFirst: Bool { leading < 0.5 }
+	var isLast: Bool { trailing < 0.5 }
+}
+
+/// Where the cell of each column of the transaction table stands in its row, as the cells of the headings measured it.
+/// The columns have a `customizationID`, so their order and their visibility can change, and SwiftUI tells neither
+/// (#529). The table keeps the places, so the heading of a row that scrolls into view or of a new table has its name at once.
+@MainActor @Observable
+final class ColumnPlaces {
+	private var places: [TransactionColumn: ColumnPlace] = [:]
+
+	func place(of column: TransactionColumn) -> ColumnPlace? { places[column] }
+
+	func set(_ place: ColumnPlace, of column: TransactionColumn) {
+		if places[column] != place { places[column] = place }
+	}
+}
+
 /// A cell of the first row of an account under "Group transactions by account", with the heading of the account above
 /// its content. Each cell draws its part of the heading, so the heading spans the row as the heading of a section did:
-/// the name in the first column, and the line below it across all columns. A heading below the rows of another account
-/// has 20 points of space above it. The heading covers the selection of the row, which shows only behind the transaction,
-/// and the line goes with the selection, as AppKit leaves out the line above a selected row.
+/// the name from the start of the first column, and the line below it across all columns. A heading below the rows of
+/// another account has 20 points of space above it. The heading covers the selection of the row, which shows only behind
+/// the transaction, and the line goes with the selection, as AppKit leaves out the line above a selected row.
 struct AccountHeading<Content: View>: View {
-	enum Column { case first, middle, last }
-
 	let heading: GroupedTransactions.Heading?
-	let column: Column
+	let column: TransactionColumn
+	let places: ColumnPlaces
 	/// The row is selected, and the line above it goes.
 	let isSelected: Bool
 	@ViewBuilder let content: Content
 
 	var body: some View {
 		if let heading {
+			let place = places.place(of: column)
 			VStack(alignment: .leading, spacing: 0) {
 				VStack(alignment: .leading, spacing: 0) {
 					Color.clear.frame(height: heading.isFirst ? 0 : 20)
@@ -751,21 +783,24 @@ struct AccountHeading<Content: View>: View {
 						.frame(maxWidth: .infinity)
 						.frame(height: 20)
 						.overlay(alignment: .leading) {
-							if column == .middle {
-								// The name starts at the edge of the date column, as the heading of a section did, and runs to
-								// the end of the name column. It stands in this column and not in the first one, whose part of
-								// the heading this column's background would cover after the width of the date (#526).
+							if let place {
+								// The name runs from the start of the first visible column to the end of the last one, and
+								// each cell shows the part above itself and half of each gap. So the name stands whole in any
+								// order of the columns, and the background of a later cell never covers it (#526, #529).
 								Text(heading.account.name)
 									.font(.system(size: 11, weight: .semibold))
 									.foregroundStyle(Palette.secondaryText)
 									.lineLimit(1)
 									.truncationMode(.tail)
 									.frame(maxWidth: .infinity, alignment: .leading)
-									.padding(.leading, -(DateCell.columnWidth + 2 * RowChrome.halfGap))
+									.padding(.leading, -place.leading)
+									.padding(.trailing, -place.trailing)
 									.help(heading.account.name)
+									.accessibilityHidden(!place.isFirst)
 									.accessibilityAddTraits(.isHeader)
 							}
 						}
+						.mask { Color.black.padding(.horizontal, -RowChrome.halfGap) }
 					// The line that AppKit draws below a row, 6 points in from both edges of the table.
 					Color.clear
 						.frame(height: 4)
@@ -773,8 +808,8 @@ struct AccountHeading<Content: View>: View {
 							if !isSelected {
 								Palette.separator
 									.frame(height: 1)
-									.padding(.leading, column == .first ? 0 : -RowChrome.halfGap)
-									.padding(.trailing, column == .last ? 0 : -RowChrome.halfGap)
+									.padding(.leading, place?.isFirst == true ? 0 : -RowChrome.halfGap)
+									.padding(.trailing, place?.isLast == true ? 0 : -RowChrome.halfGap)
 							}
 						}
 						.accessibilityHidden(true)
@@ -785,6 +820,7 @@ struct AccountHeading<Content: View>: View {
 						.padding(.horizontal, -RowChrome.halfGap)
 						.padding(.top, -RowChrome.inset)
 				}
+				.background(ColumnPlaceReader(column: column, places: places))
 				.environment(\.backgroundProminence, .standard)
 				Color.clear.frame(height: 4)
 				content
@@ -792,6 +828,72 @@ struct AccountHeading<Content: View>: View {
 		} else {
 			content
 		}
+	}
+}
+
+/// Measures where the cell of a heading stands in its row, for `ColumnPlaces`. Only AppKit knows the order and the
+/// visibility of the columns.
+private struct ColumnPlaceReader: NSViewRepresentable {
+	let column: TransactionColumn
+	let places: ColumnPlaces
+
+	func makeNSView(context: Context) -> ColumnPlaceView { ColumnPlaceView(column: column, places: places) }
+
+	func updateNSView(_ view: ColumnPlaceView, context: Context) {}
+}
+
+/// Measures again when a column moves or changes its width, and when the cell moves, as when a column before it hides.
+private final class ColumnPlaceView: NSView {
+	private let column: TransactionColumn
+	private let places: ColumnPlaces
+
+	init(column: TransactionColumn, places: ColumnPlaces) {
+		self.column = column
+		self.places = places
+		super.init(frame: .zero)
+	}
+
+	@available(*, unavailable)
+	required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+	override func viewDidMoveToWindow() {
+		super.viewDidMoveToWindow()
+		let center = NotificationCenter.default
+		center.removeObserver(self)
+		guard window != nil, let table = enclosingTable else { return }
+		for name in [NSTableView.columnDidMoveNotification, NSTableView.columnDidResizeNotification] {
+			center.addObserver(self, selector: #selector(measureLater), name: name, object: table)
+		}
+		if let cell = cellView {
+			center.addObserver(self, selector: #selector(measureLater), name: NSView.frameDidChangeNotification, object: cell)
+		}
+		measureLater()
+	}
+
+	/// After the table finished its layout, and outside an update of SwiftUI, which the change of the places starts.
+	@objc private func measureLater() {
+		Task { @MainActor [weak self] in self?.measure() }
+	}
+
+	private func measure() {
+		guard let table = enclosingTable else { return }
+		let index = table.column(for: self)
+		guard index >= 0 else { return }
+		let shown = table.tableColumns.indices.filter { !table.tableColumns[$0].isHidden }.map(table.rect(ofColumn:))
+		guard let start = shown.map(\.minX).min(), let end = shown.map(\.maxX).max() else { return }
+		let mine = table.rect(ofColumn: index)
+		places.set(ColumnPlace(leading: mine.minX - start, trailing: end - mine.maxX), of: column)
+	}
+
+	private var enclosingTable: NSTableView? {
+		var view = superview
+		while let v = view, !(v is NSTableView) { view = v.superview }
+		return view as? NSTableView
+	}
+
+	/// The view of the cell in its row, which AppKit moves with its column.
+	private var cellView: NSView? {
+		sequence(first: self as NSView) { $0.superview }.first { $0.superview is NSTableRowView }
 	}
 }
 
