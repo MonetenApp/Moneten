@@ -286,6 +286,7 @@ struct MigrationSheet: View {
 				let categories = try await export("categories", MoneyMoneyExporter.exportCategories)
 				step = .working(.init(step: .waitingTransactions))
 				let transactions = try await export("transactions", MoneyMoneyExporter.exportTransactions)
+				step = .working(.init(step: .waitingPositions))
 				// Without an export of the positions, the plan names each portfolio, and the rest still migrates.
 				let portfolio = try? await export("portfolio", MoneyMoneyExporter.exportPortfolio)
 				try Task.checkCancellation()

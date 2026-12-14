@@ -1139,6 +1139,21 @@ struct MoneyMoneyMigrationTests {
 		#expect(p.accounts.map(\.name) == ["Giro", "Giro", "Giro", "Savings"])
 	}
 
+	@Test("The report numbers accounts with the same name in one group that no account number tells apart")
+	func reportOfSameNamesWithoutNumbers() throws {
+		let raw: [[String: Any]] = [
+			["uuid": "G1", "name": "Private", "group": true, "indentation": 0, "balance": [[30.0, "EUR"]]],
+			["uuid": "A1", "name": "Savings", "group": false, "indentation": 1, "type": "Savings account", "currency": "EUR", "balance": [[10.0, "EUR"]]],
+			["uuid": "A2", "name": "Savings", "group": false, "indentation": 1, "type": "Savings account", "currency": "EUR", "balance": [[20.0, "EUR"]]],
+			["uuid": "A3", "name": "Cash", "group": false, "indentation": 0, "type": "Cash account", "currency": "EUR", "balance": [[1.0, "EUR"]]],
+			["uuid": "A4", "name": "Cash", "group": false, "indentation": 0, "type": "Cash account", "currency": "EUR", "balance": [[2.0, "EUR"]]],
+		]
+		let p = try MoneyMoneyMigration(calendar: calendar).plan(accounts: try plist(raw), categories: try plist(categories),
+			transactions: try plist(["transactions": [Any]()]), into: Ledger())
+		let ledger = Ledger(groups: p.groups, accounts: p.accounts, categories: p.categories, transactions: p.transactions)
+		#expect(p.report(after: ledger).rows.map(\.name) == ["Savings (Private)", "Savings (Private, 2)", "Cash", "Cash (2)"])
+	}
+
 	@Test("The report keeps each source when two accounts merge into one existing account")
 	func reportOfSharedTarget() throws {
 		var source = accounts

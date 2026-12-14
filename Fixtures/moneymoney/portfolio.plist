@@ -11,8 +11,8 @@
 			<string>A3</string>
 			<key>amount</key>
 			<real>1003.13</real>
-			<key>assetClassUuid</key>
-			<string>K1</string>
+			<key>assetClass</key>
+			<string>Funds</string>
 			<key>currencyOfAmount</key>
 			<string>EUR</string>
 			<key>currencyOfPrice</key>
@@ -45,8 +45,8 @@
 			<string>A3</string>
 			<key>amount</key>
 			<real>8996.87</real>
-			<key>assetClassUuid</key>
-			<string>K1</string>
+			<key>assetClass</key>
+			<string>Funds</string>
 			<key>currencyOfAmount</key>
 			<string>EUR</string>
 			<key>currencyOfPrice</key>

@@ -280,8 +280,10 @@ public struct MoneyMoneyMigration: Sendable {
 			}
 			plan.notes += Self.ruleNotes(c, accountNumbers: accountNumbers)
 		}
-		try Self.markClosedAccounts(rawAccounts, plan: &plan, ledger: ledger, map: accountMap, reportNames: reportNames)
-		try mapPositions(portfolioData, ledger: ledger, plan: &plan, isCanceled: isCanceled)
+		try Self.markClosedAccounts(rawAccounts, plan: &plan, ledger: ledger, map: accountMap, reportNames: reportNames, isCanceled: isCanceled)
+		let portfolioSources = Set(rawAccounts.filter { ($0["group"] as? Bool) != true && (($0["portfolio"] as? Bool) == true || Self.kind($0["type"] as? String) == .portfolio) }
+			.compactMap { ($0["uuid"] as? String)?.lowercased() })
+		try mapPositions(portfolioData, portfolios: portfolioSources, ledger: ledger, plan: &plan, isCanceled: isCanceled)
 		plan.notes += Self.notMigratedNotes
 		let budgets = rawCategories.filter(Self.hasBudget).count
 		if budgets == 1 {
@@ -404,7 +406,8 @@ public struct MoneyMoneyMigration: Sendable {
 
 	/// The name of each account of the export as the report shows it. A name that several accounts share takes the
 	/// name of the group of each, and the last four characters of its account number when another account of that
-	/// name is in the same group, as in "Giro (Private, …2051)". The accounts themselves keep their names.
+	/// name is in the same group, as in "Giro (Private, …2051)". Accounts that are still alike get their place among
+	/// them from the second on, as in "Savings (Private, 2)". The accounts themselves keep their names.
 	static func reportNames(_ raw: [[String: Any]]) -> [String: String] {
 		var groups: [Int: String] = [:]
 		var listed: [(source: String, name: String, group: String?, number: String?)] = []
@@ -420,11 +423,20 @@ public struct MoneyMoneyMigration: Sendable {
 			listed.append((source, Account.name(from: listedName, kind: kind), indentation > 0 ? groups[indentation - 1] : nil, number))
 		}
 		let byName = Dictionary(grouping: listed, by: \.name)
-		return Dictionary(listed.map { entry in
+		let labeled = listed.map { entry in
 			let same = byName[entry.name] ?? []
-			guard same.count > 1 else { return (entry.source, entry.name) }
+			guard same.count > 1 else { return (entry, [String]()) }
 			var parts = [entry.group].compactMap { $0 }
 			if let number = entry.number, same.contains(where: { $0.source != entry.source && $0.group == entry.group }) { parts.append("…" + number) }
+			return (entry, parts)
+		}
+		// Accounts that neither the group nor the account number tell apart get their place among them from the second on.
+		var seen: [[String]: Int] = [:]
+		return Dictionary(labeled.map { entry, parts in
+			var parts = parts
+			let count = seen[[entry.name] + parts, default: 0] + 1
+			seen[[entry.name] + parts] = count
+			if count > 1 { parts.append(String(count)) }
 			return (entry.source, parts.isEmpty ? entry.name : "\(entry.name) (\(parts.joined(separator: ", ")))")
 		}, uniquingKeysWith: { first, _ in first })
 	}
@@ -537,12 +549,19 @@ public struct MoneyMoneyMigration: Sendable {
 	}
 
 	/// Sets the positions of each portfolio without positions of its own from the export, all of a portfolio or none,
-	/// and names each portfolio whose positions did not come over.
-	private func mapPositions(_ data: Data?, ledger: Ledger, plan: inout Plan, isCanceled: () -> Bool) throws {
+	/// and names each portfolio whose positions did not come over. `portfolios` are the lowercased UUIDs of the portfolio
+	/// accounts of the export. A position that names none of them could belong to any portfolio, so it is named, and a
+	/// portfolio without a position that names it keeps its stored positions. When no position names a portfolio, the
+	/// export has another shape, and no portfolio takes anything from it.
+	private func mapPositions(_ data: Data?, portfolios: Set<String>, ledger: Ledger, plan: inout Plan, isCanceled: () -> Bool) throws {
 		let owned = plan.portfolios.filter { !$0.connected }
 		guard !owned.isEmpty else { return }
 		let root = data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
-		guard let positions = root?["portfolio"] as? [[String: Any]] else {
+		let source = { (position: [String: Any]) in (position["accountUuid"] as? String)?.lowercased() }
+		let isLinked = { (position: [String: Any]) in source(position).map(portfolios.contains) ?? false }
+		let positions = root?["portfolio"] as? [[String: Any]]
+		let linked = positions?.filter(isLinked)
+		guard let positions, let linked, positions.isEmpty || !linked.isEmpty else {
 			for portfolio in owned {
 				plan.notes.append(data == nil
 					? String(localized: "The positions of \"\(portfolio.name)\" were not migrated, because MoneyMoney did not export them. Connect the portfolio to its bank to fetch its positions.")
@@ -550,12 +569,19 @@ public struct MoneyMoneyMigration: Sendable {
 			}
 			return
 		}
-		let bySource = Dictionary(grouping: positions) { ($0["accountUuid"] as? String)?.lowercased() ?? "" }
+		for position in positions where !isLinked(position) {
+			plan.notes.append(String(localized: "The position \"\(Self.positionName(position))\" was not migrated, because it names no portfolio of the export."))
+		}
+		let bySource = Dictionary(grouping: linked) { source($0) ?? "" }
 		var classified = false
 		for portfolio in owned {
 			if isCanceled() { throw CancellationError() }
 			guard let id = portfolio.accountID, let account = ledger.account(id) ?? plan.accounts.first(where: { $0.id == id }) else { continue }
 			let raw = bySource[portfolio.source.lowercased()] ?? []
+			if raw.isEmpty, linked.count < positions.count {
+				plan.notes.append(String(localized: "The positions of \"\(portfolio.name)\" were not migrated, because the export has positions that name no portfolio. Connect the portfolio to its bank to fetch its positions."))
+				continue
+			}
 			do throws(UnreadablePosition) {
 				let delivered = try raw.map { position throws(UnreadablePosition) in try Self.position(position, of: account, calendar: calendar) }
 				let stored = ledger.holdings(of: [id])
@@ -575,10 +601,15 @@ public struct MoneyMoneyMigration: Sendable {
 
 	/// One position of the export. A quantity with `currencyOfQuantity` is a nominal amount, and its prices are
 	/// percentages, whatever their currency text says. A price or a value without a currency is in the currency of the
-	/// account. A number keeps the decimal places that the property list gives it, so 80.25 stays 80.25.
+	/// account. A number keeps the decimal places that the property list gives it, so 80.25 stays 80.25. A field of
+	/// another type than the export gives, and a missing quantity, make the position unreadable.
 	private static func position(_ raw: [String: Any], of account: Account, calendar: Calendar) throws(UnreadablePosition) -> Holding {
-		let name = string(raw["name"]).map(Security.collapsingWhitespace) ?? string(raw["isin"]) ?? string(raw["securityNumber"]) ?? ""
-		let failure = UnreadablePosition(name: name)
+		let failure = UnreadablePosition(name: positionName(raw))
+		func text(_ key: String) throws(UnreadablePosition) -> String? {
+			guard let value = raw[key] else { return nil }
+			guard value is String else { throw failure }
+			return string(value)
+		}
 		func number(_ key: String) throws(UnreadablePosition) -> Decimal? {
 			guard let value = raw[key] else { return nil }
 			guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite,
@@ -586,7 +617,7 @@ public struct MoneyMoneyMigration: Sendable {
 			return decimal
 		}
 		func code(_ key: String) throws(UnreadablePosition) -> String? {
-			switch Money.CurrencyField(raw[key] as? String) {
+			switch Money.CurrencyField(try text(key)) {
 			case .missing: return nil
 			case let .code(code): return code
 			case .invalid: throw failure
@@ -601,12 +632,26 @@ public struct MoneyMoneyMigration: Sendable {
 			guard let money = Money(fitting: amount, currency: try code("currencyOfAmount") ?? account.currency) else { throw failure }
 			return money
 		}
-		let holding = Holding(accountID: account.id, security: Security(name: name, isin: string(raw["isin"]), securityNumber: string(raw["securityNumber"])),
-			quantity: try number("quantity") ?? 0, isNominal: nominalCurrency != nil, nominalCurrency: nominalCurrency,
-			quote: try quote("price", "currencyOfPrice", day: (raw["tradeTimestamp"] as? Date).map { Day($0, calendar: calendar) }),
-			marketValue: marketValue, purchasePrice: try quote("purchasePrice", "currencyOfPurchasePrice"), comment: string(raw["comment"]))
+		guard let quantity = try number("quantity") else { throw failure }
+		let isin = try text("isin"), securityNumber = try text("securityNumber")
+		let name = try text("name").map(Security.collapsingWhitespace) ?? isin ?? securityNumber ?? ""
+		let day: Day?
+		switch raw["tradeTimestamp"] {
+		case nil: day = nil
+		case let date as Date: day = Day(date, calendar: calendar)
+		default: throw failure
+		}
+		let holding = Holding(accountID: account.id, security: Security(name: name, isin: isin, securityNumber: securityNumber),
+			quantity: quantity, isNominal: nominalCurrency != nil, nominalCurrency: nominalCurrency,
+			quote: try quote("price", "currencyOfPrice", day: day),
+			marketValue: marketValue, purchasePrice: try quote("purchasePrice", "currencyOfPurchasePrice"), comment: try text("comment"))
 		guard holding.amountsFit(in: account.currency) else { throw failure }
 		return holding
+	}
+
+	/// The name of a position for the report, also when a field has the wrong type.
+	private static func positionName(_ raw: [String: Any]) -> String {
+		string(raw["name"]).map(Security.collapsingWhitespace) ?? string(raw["isin"]) ?? string(raw["securityNumber"]) ?? ""
 	}
 
 	private func mapCategories(_ raw: [[String: Any]], ledger: Ledger, plan: inout Plan, map: inout [String: UUID?], isCanceled: () -> Bool) throws {
@@ -719,53 +764,98 @@ public struct MoneyMoneyMigration: Sendable {
 	enum ClosedAccounts {
 		/// Exactly one set of the accounts of the group adds up to the difference: the source IDs of these accounts.
 		case found([String])
-		/// Several sets add up to the difference: the source IDs of every account in any of them.
+		/// Several sets add up to the difference, or the difference is so small that rounding can explain it: the source
+		/// IDs of every account in any set that adds up to it.
 		case candidates([String])
-		/// No set adds up to the difference.
+		/// No set adds up to the difference, or a balance of the group or of an entry directly in it is missing or cannot be read.
 		case unexplained
 		/// The group has more accounts with a balance than `closedSearchLimit`.
 		case notSearched
 	}
 
-	/// The most accounts with a balance in one group that `closedAccounts(_:)` tries every set of, about a million sets.
+	/// The most accounts with a balance in one group that `closedAccounts(_:isCanceled:)` tries every set of, about a million sets.
 	static let closedSearchLimit = 20
+
+	/// The balance of an entry of the export for the closed account search: one sum per currency code in minor units.
+	private enum EntryBalance {
+		/// The entry has no balance.
+		case missing
+		/// An amount or a currency of the balance cannot be read.
+		case unreadable
+		case amounts([String: Int128])
+	}
 
 	/// The source leaves closed accounts out of the balance of their group and adds the balance of a nested group, per
 	/// currency and without conversion, and its export has no key for a closed account. So the balances of the accounts
 	/// directly in a group, plus the balances of its nested groups, minus its own balance, are the balances of its closed
 	/// accounts. A closed account with a balance of zero leaves no trace. Each group with a difference gets one result,
-	/// in the order of the export.
-	static func closedAccounts(_ raw: [[String: Any]]) throws -> [(group: String, result: ClosedAccounts)] {
-		func balance(_ item: [String: Any]) throws -> [String: Int128] {
-			var r: [String: Int128] = [:]
+	/// in the order of the export. A currency reads as the account import reads it. A group without a balance gets no
+	/// result, and one with a balance that cannot be read, or with an entry whose balance is missing or cannot be read,
+	/// is unexplained. The source rounds each balance on its own, so a difference no larger than the number of entries
+	/// of the group can come from rounding and closes no account.
+	static func closedAccounts(_ raw: [[String: Any]], isCanceled: () -> Bool) throws -> [(group: String, result: ClosedAccounts)] {
+		func balance(_ item: [String: Any]) throws -> EntryBalance {
+			guard let value = item["balance"] else { return .missing }
+			guard let entries = value as? [Any] else { return .unreadable }
 			let name = item["name"] as? String ?? ""
-			let what: Failure.Amount = (item["group"] as? Bool) == true ? .groupBalance(name) : .accountBalance(name)
-			for case let entry as [Any] in (item["balance"] as? [Any]) ?? [] where entry.count >= 2 {
-				if let amount = entry[0] as? Double, let currency = entry[1] as? String {
-					r[currency, default: 0] += Int128(try money(amount, currency, what).minorUnits)
+			let isGroup = (item["group"] as? Bool) == true
+			let what: Failure.Amount = isGroup ? .groupBalance(name) : .accountBalance(name)
+			// An entry of an account without a currency is in the currency of the account, as in the account import.
+			let fallback = isGroup ? nil : currency(item["currency"], or: "EUR")
+			var r: [String: Int128] = [:]
+			for entry in entries {
+				guard let pair = entry as? [Any], pair.count >= 2, let amount = pair[0] as? Double, let text = pair[1] as? String else { return .unreadable }
+				let code: String
+				switch Money.CurrencyField(text) {
+				case let .code(c): code = c
+				case .missing:
+					guard let fallback else { return .unreadable }
+					code = fallback
+				case .invalid: return .unreadable
 				}
+				r[code, default: 0] += Int128(try money(amount, code, what).minorUnits)
 			}
-			return r.filter { $0.value != 0 }
+			return .amounts(r.filter { $0.value != 0 })
 		}
 		func adding(_ a: [String: Int128], _ b: [String: Int128]) -> [String: Int128] {
 			a.merging(b, uniquingKeysWith: +).filter { $0.value != 0 }
 		}
 		var results: [(group: String, result: ClosedAccounts)] = []
 		for (i, item) in raw.enumerated() where (item["group"] as? Bool) == true {
+			if isCanceled() { throw CancellationError() }
 			let indentation = (item["indentation"] as? Int) ?? 0
-			var difference = try balance(item).mapValues { -$0 }
+			let group = item["name"] as? String ?? ""
+			let own: [String: Int128]
+			switch try balance(item) {
+			case .missing: continue
+			case .unreadable:
+				results.append((group, .unexplained))
+				continue
+			case let .amounts(amounts): own = amounts
+			}
+			var difference = own.mapValues { -$0 }
 			var accounts: [(source: String, balance: [String: Int128])] = []
+			var entries = 0
+			var complete = true
 			for child in raw[(i + 1)...] {
 				let depth = (child["indentation"] as? Int) ?? 0
 				if depth <= indentation { break }
 				guard depth == indentation + 1 else { continue }
-				let b = try balance(child)
+				entries += 1
+				guard case let .amounts(b) = try balance(child) else {
+					complete = false
+					continue
+				}
 				difference = adding(difference, b)
 				if (child["group"] as? Bool) != true, !b.isEmpty, let source = child["uuid"] as? String { accounts.append((source, b)) }
 			}
 			guard !difference.isEmpty else { continue }
+			guard complete else {
+				results.append((group, .unexplained))
+				continue
+			}
 			guard accounts.count <= closedSearchLimit else {
-				results.append((item["name"] as? String ?? "", .notSearched))
+				results.append((group, .notSearched))
 				continue
 			}
 			// Gray code: each step adds or removes one account, so every set costs one addition per currency.
@@ -777,6 +867,7 @@ public struct MoneyMoneyMigration: Sendable {
 			var found = 0
 			var union = 0
 			for step in 1..<(1 << accounts.count) {
+				if step & 0x3FFF == 0, isCanceled() { throw CancellationError() }
 				let k = step.trailingZeroBitCount
 				let set = step ^ (step >> 1)
 				let adds = set & (1 << k) != 0
@@ -788,23 +879,24 @@ public struct MoneyMoneyMigration: Sendable {
 				}
 			}
 			let sources = { (mask: Int) in accounts.indices.filter { mask & (1 << $0) != 0 }.map { accounts[$0].source } }
+			let rounding = difference.values.contains { $0.magnitude <= UInt128(entries) }
 			let result: ClosedAccounts = switch matches {
 			case 0: .unexplained
-			case 1: .found(sources(found))
+			case 1 where !rounding: .found(sources(found))
 			default: .candidates(sources(union))
 			}
-			results.append((item["name"] as? String ?? "", result))
+			results.append((group, result))
 		}
 		return results
 	}
 
-	/// Marks the accounts that `closedAccounts(_:)` found as closed, when this run creates them, and names every group
+	/// Marks the accounts that `closedAccounts(_:isCanceled:)` found as closed, when this run creates them, and names every group
 	/// with a difference. An account of an earlier run stays as the user left it, also when the user opened it again.
 	private static func markClosedAccounts(_ raw: [[String: Any]], plan: inout Plan, ledger: Ledger, map: [String: UUID],
-		reportNames: [String: String]) throws {
+		reportNames: [String: String], isCanceled: () -> Bool) throws {
 		// Each name in the quotation marks of the language, because a list of names is one value of the text.
 		func names(_ sources: [String]) -> [String] { sources.map { String(localized: "\"\(reportNames[$0] ?? "")\"", comment: "A name in quotation marks") } }
-		for (group, result) in try closedAccounts(raw) {
+		for (group, result) in try closedAccounts(raw, isCanceled: isCanceled) {
 			switch result {
 			case let .found(sources):
 				var marked: [String] = []
@@ -819,6 +911,10 @@ public struct MoneyMoneyMigration: Sendable {
 					}
 				}
 				let markedNames = names(marked), openNames = names(open)
+				// The accounts of the report that the migration leaves out have notes of their own, but the group needs one too.
+				if marked.isEmpty, open.isEmpty, sources.contains(where: { map[$0] == nil }) {
+					plan.notes.append(String(localized: "The difference in the balance of the group \"\(group)\" in MoneyMoney comes from accounts that Moneten did not migrate, so it marked no account of the group as closed."))
+				}
 				switch markedNames.count {
 				case 0: break
 				case 1: plan.notes.append(String(localized: "MoneyMoney leaves \(markedNames[0]) out of the balance of the group \"\(group)\", as it does with a closed account, so Moneten marked \(markedNames[0]) as closed. If it is open, turn off \"The account has been closed\" in its settings."))
@@ -832,7 +928,7 @@ public struct MoneyMoneyMigration: Sendable {
 			case let .candidates(sources):
 				plan.notes.append(String(localized: "The group \"\(group)\" has a different balance in MoneyMoney than the sum of its accounts, because MoneyMoney leaves closed accounts out. \(names(sources).formatted(.list(type: .or))) can explain the difference, so Moneten left them open. Turn on \"The account has been closed\" in the settings of each one that is closed."))
 			case .unexplained:
-				plan.notes.append(String(localized: "The group \"\(group)\" has a different balance in MoneyMoney than the sum of its accounts, and no set of its accounts adds up to the difference. Compare the accounts of this group with MoneyMoney."))
+				plan.notes.append(String(localized: "The group \"\(group)\" has a different balance in MoneyMoney than the sum of its accounts, and Moneten cannot tell which of its accounts are closed, so it marked none of them. Compare the accounts of this group with MoneyMoney."))
 			case .notSearched:
 				plan.notes.append(String(localized: "The group \"\(group)\" has a different balance in MoneyMoney than the sum of its accounts. MoneyMoney leaves closed accounts out of the sum, and its export does not say which accounts are closed. Turn on \"The account has been closed\" in the settings of each closed account of this group."))
 			}

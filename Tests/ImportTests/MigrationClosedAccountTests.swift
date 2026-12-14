@@ -105,13 +105,13 @@ struct MigrationClosedAccountTests {
 			accountEntry("A2", "Savings", [[0.01, "EUR"]]),
 		])
 		#expect(closed(p).isEmpty)
-		#expect(groupNotes(p) == ["The group \"Private\" has a different balance in MoneyMoney than the sum of its accounts, and no set of its accounts adds up to the difference. Compare the accounts of this group with MoneyMoney."])
+		#expect(groupNotes(p) == [Self.unexplainedNote])
 	}
 
 	@Test("A group with 20 accounts with a balance is searched")
 	func largestSearchedGroup() throws {
 		let accounts = (1...19).map { accountEntry("A\($0)", "Account \($0)", [[Double(1 << $0) / 100, "EUR"]]) }
-			+ [accountEntry("A20", "Giro (alt)", [[0.01, "EUR"]])]
+			+ [accountEntry("A20", "Giro (alt)", [[0.21, "EUR"]])]
 		let total = (1...19).reduce(0) { $0 + (1 << $1) }
 		let p = try plan([groupEntry("G1", "Private", [[Double(total) / 100, "EUR"]])] + accounts)
 		#expect(closed(p) == ["Giro (alt)"])
@@ -143,6 +143,71 @@ struct MigrationClosedAccountTests {
 		let closedLedger = Ledger(groups: first.groups, accounts: first.accounts, categories: first.categories, transactions: first.transactions)
 		#expect(groupNotes(try plan(source, into: closedLedger)).isEmpty)
 	}
+
+	@Test("A currency text reads as the account import reads it, so \" eur \" and \"EUR\" are one currency")
+	func normalizedCurrency() throws {
+		let p = try plan([
+			groupEntry("G1", "Private", [[100.0, "USD"]]),
+			accountEntry("A1", "Giro", [[100.0, " eur "]]),
+			accountEntry("A2", "Card", [[-100.0, "EUR"]]),
+			accountEntry("A3", "Dollar", [[100.0, "USD"]]),
+		])
+		#expect(closed(p).isEmpty)
+		#expect(groupNotes(p).isEmpty)
+	}
+
+	@Test("A balance whose currency cannot be read closes no account of its group, and the report names the group")
+	func unreadableCurrency() throws {
+		let p = try plan([
+			groupEntry("G1", "Private", [[100.0, "EUR"]]),
+			accountEntry("A1", "Giro", [[100.0, "EUR"]]),
+			accountEntry("A2", "Giro (alt)", [[80.0, "EUR"]]),
+			accountEntry("A3", "Cash", [[5.0, "€"]]),
+		])
+		#expect(closed(p).isEmpty)
+		#expect(groupNotes(p) == [Self.unexplainedNote])
+	}
+
+	@Test("A group without a balance closes none of its accounts and gives no note")
+	func groupWithoutBalance() throws {
+		var group = groupEntry("G1", "Private", [])
+		group["balance"] = nil
+		let p = try plan([group, accountEntry("A1", "Giro", [[100.0, "EUR"]]), accountEntry("A2", "Savings", [[200.0, "EUR"]])])
+		#expect(closed(p).isEmpty)
+		#expect(groupNotes(p).isEmpty)
+	}
+
+	@Test("A difference no larger than the rounding of the balances closes no account and names the accounts that fit")
+	func roundingDifference() throws {
+		let p = try plan([
+			groupEntry("G1", "Private", [[3.022, "EUR"]]),
+			accountEntry("A1", "Fund A", [[1.006, "EUR"]]),
+			accountEntry("A2", "Fund B", [[2.006, "EUR"]]),
+			accountEntry("A3", "Small", [[0.01, "EUR"]]),
+		])
+		#expect(closed(p).isEmpty)
+		#expect(groupNotes(p) == ["The group \"Private\" has a different balance in MoneyMoney than the sum of its accounts, because MoneyMoney leaves closed accounts out. \"Small\" can explain the difference, so Moneten left them open. Turn on \"The account has been closed\" in the settings of each one that is closed."])
+	}
+
+	@Test("When only accounts that were not migrated explain the difference, the report still names the group")
+	func onlyLeftOutAccounts() throws {
+		var foreign = accountEntry("A2", "Giro (alt)", [[80.0, "EUR"]])
+		foreign["currency"] = "€"
+		let p = try plan([groupEntry("G1", "Private", [[100.0, "EUR"]]), accountEntry("A1", "Giro", [[100.0, "EUR"]]), foreign])
+		#expect(closed(p).isEmpty)
+		#expect(groupNotes(p) == ["The difference in the balance of the group \"Private\" in MoneyMoney comes from accounts that Moneten did not migrate, so it marked no account of the group as closed."])
+	}
+
+	@Test("The search of a large group stops when the migration is canceled")
+	func canceledSearch() throws {
+		let raw = [groupEntry("G1", "Private", [[1.0, "EUR"]])] + (1...20).map { accountEntry("A\($0)", "Account \($0)", [[Double($0), "EUR"]]) }
+		var calls = 0
+		#expect(throws: CancellationError.self) {
+			_ = try MoneyMoneyMigration.closedAccounts(raw) { calls += 1; return calls > 1 }
+		}
+	}
+
+	static let unexplainedNote = "The group \"Private\" has a different balance in MoneyMoney than the sum of its accounts, and Moneten cannot tell which of its accounts are closed, so it marked none of them. Compare the accounts of this group with MoneyMoney."
 
 	@Test("A group whose balance is the sum of its accounts gives no note and closes nothing")
 	func matchingGroup() throws {

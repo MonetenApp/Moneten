@@ -12046,6 +12046,17 @@
       },
       "extractionState" : "manual"
     },
+    "The difference in the balance of the group \"%@\" in MoneyMoney comes from accounts that Moneten did not migrate, so it marked no account of the group as closed." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Unterschied im Saldo der Gruppe „%@“ in MoneyMoney kommt von Konten, die Moneten nicht übernommen hat, deshalb hat es kein Konto der Gruppe als aufgelöst markiert."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
     "The end lies before the start" : {
       "localizations" : {
         "de" : {
@@ -12580,12 +12591,12 @@
       },
       "extractionState" : "manual"
     },
-    "The group \"%@\" has a different balance in MoneyMoney than the sum of its accounts, and no set of its accounts adds up to the difference. Compare the accounts of this group with MoneyMoney." : {
+    "The group \"%@\" has a different balance in MoneyMoney than the sum of its accounts, and Moneten cannot tell which of its accounts are closed, so it marked none of them. Compare the accounts of this group with MoneyMoney." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Gruppe „%@“ hat in MoneyMoney einen anderen Saldo als die Summe ihrer Konten, und keine Auswahl ihrer Konten ergibt den Unterschied. Vergleichen Sie die Konten dieser Gruppe mit MoneyMoney."
+            "value" : "Die Gruppe „%@“ hat in MoneyMoney einen anderen Saldo als die Summe ihrer Konten, und Moneten kann nicht erkennen, welche ihrer Konten aufgelöst sind, deshalb hat es keines davon markiert. Vergleichen Sie die Konten dieser Gruppe mit MoneyMoney."
           }
         }
       },
@@ -13143,12 +13154,34 @@
         }
       }
     },
+    "The position \"%@\" was not migrated, because it names no portfolio of the export." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Position „%@“ wurde nicht übernommen, weil sie kein Depot des Exports nennt."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
     "The positions of \"%@\" were not migrated, because MoneyMoney did not export them. Connect the portfolio to its bank to fetch its positions." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Die Positionen von „%@“ wurden nicht übernommen, weil MoneyMoney sie nicht exportiert hat. Verbinden Sie das Depot mit seiner Bank, um seine Positionen abzurufen."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "The positions of \"%@\" were not migrated, because the export has positions that name no portfolio. Connect the portfolio to its bank to fetch its positions." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Positionen von „%@“ wurden nicht übernommen, weil der Export Positionen enthält, die kein Depot nennen. Verbinden Sie das Depot mit seiner Bank, um seine Positionen abzurufen."
           }
         }
       },
@@ -14700,6 +14733,17 @@
           }
         }
       }
+    },
+    "Waiting for positions..." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warten auf die Positionen..."
+          }
+        }
+      },
+      "extractionState" : "manual"
     },
     "Waiting for the approval in the app of the bank..." : {
       "localizations" : {

@@ -27,14 +27,14 @@ struct MigrationPortfolioTests {
 	}
 
 	var fund: [String: Any] {
-		["type": "share", "accountUuid": "a3", "assetClassUuid": "c1", "name": "Example Fund", "isin": "DE000A0SYN01", "securityNumber": "A0SYN0",
+		["type": "share", "accountUuid": "a3", "name": "Example Fund", "isin": "DE000A0SYN01", "securityNumber": "A0SYN0",
 			"quantity": 12.5, "currencyOfQuantity": "", "price": 80.25, "currencyOfPrice": "EUR", "purchasePrice": 70.10, "currencyOfPurchasePrice": "EUR",
 			"amount": 1003.13, "currencyOfAmount": "EUR", "absoluteProfit": 126.88, "currencyOfProfit": "EUR", "relativeProfit": 14.48,
 			"tradeTimestamp": calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 17, minute: 30))!, "comment": "Savings plan", "id": 42]
 	}
 
 	var bond: [String: Any] {
-		["type": "bond", "accountUuid": "a3", "assetClassUuid": "c1", "name": "Example Bond 2030", "isin": "DE0007654321",
+		["type": "bond", "accountUuid": "a3", "name": "Example Bond 2030", "isin": "DE0007654321",
 			"quantity": 1000.0, "currencyOfQuantity": "EUR", "price": 98.2, "currencyOfPrice": "%", "purchasePrice": 99.0, "currencyOfPurchasePrice": "%",
 			"amount": 982.0, "currencyOfAmount": "EUR", "id": 43]
 	}
@@ -137,7 +137,8 @@ struct MigrationPortfolioTests {
 	}
 
 	@Test("A position that cannot be read leaves its portfolio without new positions and is named", arguments: [
-		"infinite quantity", "quantity as text", "amount above the limit", "currency that is no code",
+		"infinite quantity", "quantity as text", "amount above the limit", "currency that is no code", "currency as a number", "missing quantity",
+		"ISIN as a number",
 	])
 	func unreadablePosition(problem: String) throws {
 		var broken = bond
@@ -145,6 +146,9 @@ struct MigrationPortfolioTests {
 		case "infinite quantity": broken["quantity"] = Double.infinity
 		case "quantity as text": broken["quantity"] = "many"
 		case "amount above the limit": broken["amount"] = 1e300
+		case "currency as a number": broken["currencyOfAmount"] = 840
+		case "missing quantity": broken["quantity"] = nil
+		case "ISIN as a number": broken["isin"] = 4711
 		default: broken["currencyOfAmount"] = "€"
 		}
 		let p = try plan(positions: [fund, broken])
@@ -152,14 +156,59 @@ struct MigrationPortfolioTests {
 		#expect(positionNotes(p) == ["The positions of \"Depot\" were not migrated, because the position \"Example Bond 2030\" cannot be read. Connect the portfolio to its bank to fetch its positions."])
 	}
 
-	@Test("A position of an account that is no portfolio or that the export does not list is left out")
+	@Test("A position that names no portfolio of the export is not migrated and is named, and the positions of each portfolio still come over")
 	func positionOfOtherAccount() throws {
 		var giro = fund
 		giro["accountUuid"] = "a1"
+		giro["name"] = "Giro Fund"
 		var unknown = fund
 		unknown["accountUuid"] = "a9"
+		unknown["name"] = "Unknown Fund"
 		let p = try plan(positions: [giro, unknown, bond])
 		#expect(p.holdings.values.flatMap { $0 }.map(\.security.name) == ["Example Bond 2030"])
+		#expect(positionNotes(p) == [
+			"The position \"Giro Fund\" was not migrated, because it names no portfolio of the export.",
+			"The position \"Unknown Fund\" was not migrated, because it names no portfolio of the export.",
+		])
+	}
+
+	@Test("A portfolio keeps the positions of an earlier run when the export has positions that name no portfolio", arguments: [
+		"missing", "number", "unknown",
+	])
+	func unlinkedPositionKeepsPortfolio(link: String) throws {
+		let two = accounts + [["uuid": "a4", "name": "Depot 2", "group": false, "indentation": 0, "type": "Portfolio", "currency": "EUR",
+			"portfolio": true, "balance": [[982.0, "EUR"]]]]
+		var second = bond
+		second["accountUuid"] = "a4"
+		let first = try plan(positions: [fund, second], accounts: two)
+		let stored = first.holdings.values.flatMap { $0 }
+		let ledger = Ledger(groups: first.groups, accounts: first.accounts, categories: first.categories, transactions: first.transactions, holdings: stored)
+		var lost = second
+		switch link {
+		case "missing": lost["accountUuid"] = nil
+		case "number": lost["accountUuid"] = 4
+		default: lost["accountUuid"] = "a9"
+		}
+		let p = try plan(positions: [fund, lost], accounts: two, into: ledger)
+		let depot2 = try #require(first.accounts.first { $0.name == "Depot 2" })
+		#expect(p.holdings[depot2.id] == nil)
+		#expect(positionNotes(p) == [
+			"The position \"Example Bond 2030\" was not migrated, because it names no portfolio of the export.",
+			"The positions of \"Depot 2\" were not migrated, because the export has positions that name no portfolio. Connect the portfolio to its bank to fetch its positions.",
+		])
+	}
+
+	@Test("An export whose positions name no portfolio at all cannot be read, and the stored positions stay", arguments: ["missing", "number"])
+	func unlinkedExport(link: String) throws {
+		let first = try plan(positions: [fund])
+		let depot = try depot(first)
+		let ledger = Ledger(groups: first.groups, accounts: first.accounts, categories: first.categories, transactions: first.transactions,
+			holdings: first.holdings[depot.id] ?? [])
+		var lost = fund
+		lost["accountUuid"] = link == "missing" ? nil : 3
+		let p = try plan(positions: [lost], into: ledger)
+		#expect(p.holdings.isEmpty)
+		#expect(positionNotes(p) == ["The positions of \"Depot\" were not migrated, because the export of the positions cannot be read. Connect the portfolio to its bank to fetch its positions."])
 	}
 
 	@Test("Asset classes of the source are named once, because the app has its own")

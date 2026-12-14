@@ -94,7 +94,7 @@ The app SHALL create the account groups and accounts of the source with their na
 
 ### Requirement: Closed accounts of a group
 
-The app SHALL mark a migrated account as closed when exactly one set of the accounts directly in its group explains the difference between the balance of the group and the sum of its accounts and nested groups, per currency in minor units without conversion. The report names every group with a difference, each account that the app marked as closed, and how to undo it. When several sets explain the difference, the app marks none and the report names every account of these sets.
+The app SHALL mark a migrated account as closed when exactly one set of the accounts directly in its group explains the difference between the balance of the group and the sum of its accounts and nested groups, per currency code in minor units without conversion. The report names each account that the app marked and how to undo the mark.
 
 #### Scenario: One closed account
 
@@ -103,6 +103,22 @@ The app SHALL mark a migrated account as closed when exactly one set of the acco
 - **THEN** "Giro (alt)" is closed, and "Giro" and "Savings" are open
 - **AND** the report says that the source leaves "Giro (alt)" out of the balance of "Private", that the app marked it as closed, and that turning off "The account has been closed" in its settings undoes the mark
 
+#### Scenario: A nested group
+
+- **GIVEN** the group "Private" with 1.300,00 € holds the account "Giro" with 1.000,00 € and the group "Old" with 300,00 €, and "Old" holds "Savings" with 300,00 € and "Giro (alt)" with 80,00 €
+- **WHEN** the migration finishes
+- **THEN** "Giro (alt)" is closed, and the report names it for "Old" and names no difference for "Private"
+
+#### Scenario: Currency texts in another form
+
+- **GIVEN** the group "Private" with a balance of 100,00 USD holds "Giro" with 100,00 in the currency " eur ", "Card" with -100,00 EUR, and "Dollar" with 100,00 USD
+- **WHEN** the migration finishes
+- **THEN** every account is open, and the report names no difference for "Private"
+
+### Requirement: Several sets explain the difference of a group
+
+The app SHALL mark no account of a group as closed when several sets of its accounts explain the difference, or when the difference in a currency is no larger in minor units than the number of entries directly in the group, because the source rounds each balance on its own. The report names every account of these sets.
+
 #### Scenario: Several sets explain the difference
 
 - **GIVEN** the source has the group "Private" with a balance of 1.280,00 € and the accounts "Giro" with 1.000,00 €, "Old 1" with 30,00 €, "Old 2" with 50,00 €, "Old 3" with 80,00 €, and "Savings" with 200,00 €
@@ -110,23 +126,53 @@ The app SHALL mark a migrated account as closed when exactly one set of the acco
 - **THEN** every account is open
 - **AND** the report says that "Old 1", "Old 2", or "Old 3" can explain the difference of "Private" and asks to turn on "The account has been closed" for each one that is closed
 
-#### Scenario: A nested group
+#### Scenario: A difference from rounding
 
-- **GIVEN** the group "Private" with 1.300,00 € holds the account "Giro" with 1.000,00 € and the group "Old" with 300,00 €, and "Old" holds "Savings" with 300,00 € and "Giro (alt)" with 80,00 €
+- **GIVEN** the group "Private" with a balance of 3.022 € holds "Fund A" with 1.006 €, "Fund B" with 2.006 €, and "Small" with 0,01 €
 - **WHEN** the migration finishes
-- **THEN** "Giro (alt)" is closed, and the report names it for "Old" and names no difference for "Private"
+- **THEN** every account is open, and the report says that "Small" can explain the difference of "Private"
+
+### Requirement: A difference of a group that no set explains
+
+The app SHALL mark no account of a group as closed and name the group in the report when no set of its accounts explains the difference, when a balance of the group or of an entry directly in it is missing or cannot be read, when the group has more than 20 accounts with a balance, or when only accounts that were not migrated explain the difference.
 
 #### Scenario: No set explains the difference
 
 - **GIVEN** the group "Private" with 1.000,02 € holds "Giro" with 1.000,00 € and "Savings" with 0,01 €
 - **WHEN** the migration finishes
-- **THEN** every account is open, and the report says that no set of the accounts of "Private" adds up to the difference
+- **THEN** every account is open, and the report says that the app cannot tell which accounts of "Private" are closed
+
+#### Scenario: A currency that cannot be read
+
+- **GIVEN** the group "Private" with 100,00 € holds "Giro" with 100,00 €, "Giro (alt)" with 80,00 €, and "Cash" with 5,00 in the currency "€"
+- **WHEN** the migration finishes
+- **THEN** "Giro (alt)" is open, and the report says that the app cannot tell which accounts of "Private" are closed
 
 #### Scenario: A large group
 
 - **GIVEN** the group "Private" holds 21 accounts with a balance other than zero, and its balance differs from their sum
 - **WHEN** the migration finishes
 - **THEN** every account is open, and the report asks to turn on "The account has been closed" for each closed account of "Private"
+
+#### Scenario: Only accounts that were not migrated explain the difference
+
+- **GIVEN** the group "Private" with 100,00 € holds "Giro" with 100,00 € and "Giro (alt)" with 80,00 €, whose account currency is "€", so it is not migrated
+- **WHEN** the migration finishes
+- **THEN** the report says that the difference of "Private" comes from accounts that the app did not migrate, so it marked no account of the group as closed
+
+### Requirement: A group without a balance
+
+The app SHALL search no closed account in a group that the export lists without a balance.
+
+#### Scenario: No balance
+
+- **GIVEN** the export lists the group "Private" without a balance, with "Giro" with 100,00 € and "Savings" with 200,00 €
+- **WHEN** the migration finishes
+- **THEN** both accounts are open, and the report names no difference for "Private"
+
+### Requirement: Closed accounts on a later run
+
+The app SHALL never mark an account of an earlier run as closed. The report names such an account while it is open and the source leaves it out of the balance of its group.
 
 #### Scenario: A later run
 
@@ -803,7 +849,35 @@ The app SHALL say that an account has no bank access yet and offer "Connect..." 
 
 ### Requirement: Portfolio accounts
 
-The app SHALL create portfolio accounts of the source as accounts and take over the current positions of each migrated portfolio without a bank access from the export of the positions. The positions of a portfolio come over all together or not at all. A later run replaces them by the export and keeps the ID, the asset class, and the comment of each position that it recognizes, as a refresh does. The report names each portfolio whose positions did not come over, with the reason.
+The app SHALL create portfolio accounts of the source as accounts and take over the current positions of each migrated portfolio without a bank access from the export of the positions.
+
+#### Scenario: Positions of a new portfolio
+
+- **GIVEN** the export of the positions has "Example Fund" and "Example Bond 2030" for the portfolio "Depot"
+- **WHEN** the migration finishes
+- **THEN** "Depot" shows both positions
+
+### Requirement: Positions come over all together
+
+The app SHALL take over the positions of a portfolio all together or not at all. A position with a value that cannot be read, with a field of another type than the export gives, or without a quantity keeps every position of its portfolio out, and the report names that position.
+
+#### Scenario: A position that cannot be read
+
+- **GIVEN** the export of the positions has "Example Fund" for "Depot" and "Example Bond 2030" with a value whose currency is "€"
+- **WHEN** the migration finishes
+- **THEN** "Depot" takes over neither position
+- **AND** the report says that the positions of "Depot" were not migrated, because the position "Example Bond 2030" cannot be read
+
+#### Scenario: A field of another type
+
+- **GIVEN** an earlier run took over 12.5 units of "Example Fund" for "Depot"
+- **WHEN** the migration runs again and the export has "Example Bond 2030" without a quantity, or with the number 840 as the currency of its value
+- **THEN** "Depot" keeps the 12.5 units of "Example Fund"
+- **AND** the report says that the positions of "Depot" were not migrated, because the position "Example Bond 2030" cannot be read
+
+### Requirement: Positions on a later run
+
+The app SHALL replace the positions of a migrated portfolio on a later run by the export, and keep the ID, the asset class, and the comment of each position that it recognizes, as a refresh does.
 
 #### Scenario: A later run
 
@@ -815,14 +889,22 @@ The app SHALL create portfolio accounts of the source as accounts and take over 
 #### Scenario: All positions sold
 
 - **GIVEN** an earlier run took over "Example Fund" for "Depot"
-- **WHEN** the migration runs again and the export has no position of "Depot"
+- **WHEN** the migration runs again and the export of the positions is an empty list
 - **THEN** "Depot" has no positions
+
+### Requirement: Positions of a connected portfolio
+
+The app SHALL keep the positions of a portfolio with a bank access, and the report names no position of it.
 
 #### Scenario: A connected portfolio
 
 - **GIVEN** "Depot" came over in an earlier run and is now connected to its bank, which fetched 3 units of "Bank Fund"
 - **WHEN** the migration runs again
 - **THEN** "Depot" keeps the 3 units of "Bank Fund", and the report names no position of "Depot"
+
+### Requirement: No readable export of the positions
+
+The app SHALL keep the stored positions of each migrated portfolio without a bank access, and name each one in the report with the reason, when the source gives no export of the positions, when the export cannot be read, or when it has positions and none of them names a portfolio of the export.
 
 #### Scenario: No export of the positions
 
@@ -832,12 +914,23 @@ The app SHALL create portfolio accounts of the source as accounts and take over 
 - **AND** the report says that the positions of "Depot" were not migrated, because the source did not export them, and asks to connect the portfolio to its bank to fetch its positions
 - **AND** the positions that "Depot" has already stay
 
-#### Scenario: A position that cannot be read
+#### Scenario: No position names a portfolio
 
-- **GIVEN** the export of the positions has "Example Fund" for "Depot" and "Example Bond 2030" with a value whose currency is "€"
-- **WHEN** the migration finishes
-- **THEN** "Depot" takes over neither position
-- **AND** the report says that the positions of "Depot" were not migrated, because the position "Example Bond 2030" cannot be read
+- **GIVEN** an earlier run took over "Example Fund" for "Depot"
+- **WHEN** the migration runs again and the only position of the export has no account, or the number 3 as its account
+- **THEN** "Depot" keeps "Example Fund"
+- **AND** the report says that the positions of "Depot" were not migrated, because the export of the positions cannot be read
+
+### Requirement: A position that names no portfolio
+
+The app SHALL leave out a position that names no portfolio of the export and name it in the report. A portfolio that no position names then keeps its stored positions, and the report names it.
+
+#### Scenario: A position of no portfolio
+
+- **GIVEN** an earlier run took over "Example Fund" for "Depot" and "Example Bond 2030" for "Depot 2"
+- **WHEN** the migration runs again and the export has "Example Fund" for "Depot" and "Example Bond 2030" for the unknown account "a9"
+- **THEN** "Depot" shows "Example Fund", and "Depot 2" keeps "Example Bond 2030"
+- **AND** the report says that the position "Example Bond 2030" names no portfolio of the export, and that the positions of "Depot 2" were not migrated, because the export has positions that name no portfolio
 
 ### Requirement: Values of migrated positions
 
@@ -865,7 +958,7 @@ The app SHALL show each migrated position under "Others" until the user chooses 
 
 ### Requirement: Report
 
-The app SHALL show a report after the import. For each account it lists the number of migrated transactions and the balance without pending transactions next to the numbers of the source, and it lists what was not migrated with the reason. The user can save the report as a text file. Accounts of the source with the same name carry the name of their group, and the last four characters of their account number when they share the group too.
+The app SHALL show a report after the import. For each account it lists the number of migrated transactions and the balance without pending transactions next to the numbers of the source, and it lists what was not migrated with the reason. The user can save the report as a text file.
 
 #### Scenario: Pending transactions are no mismatch
 
@@ -895,13 +988,6 @@ The app SHALL show a report after the import. For each account it lists the numb
 - **THEN** the shared target note also says "The target also holds 1 migrated transaction no longer in the source export."
 - **AND** the report does not assign that transaction to an unknown source account
 
-#### Scenario: Accounts with the same name
-
-- **GIVEN** the source has the group "Private" with the accounts "Giro" with the IBAN DE02120300000000202051 and "Giro" with the account number 1234567890, and the group "Business" with the account "Giro"
-- **WHEN** the migration finishes
-- **THEN** the report lists "Giro (Private, …2051)", "Giro (Private, …7890)", and "Giro (Business)"
-- **AND** the three accounts keep the name "Giro"
-
 #### Scenario: Everything matches
 
 - **WHEN** all counts and balances equal those of the source
@@ -926,6 +1012,23 @@ The app SHALL show a report after the import. For each account it lists the numb
 
 - **WHEN** the migration finishes for a source in which every account and category has an icon
 - **THEN** the report says that the app takes the color of each icon and shows its own icons instead of the pictures
+
+### Requirement: Accounts with the same name in the report
+
+The app SHALL tell accounts of the source with the same name apart in the report by the name of their group, by the last four characters of their account number when they share the group too, and by their place among them from the second on when neither tells them apart.
+
+#### Scenario: Same name in two groups
+
+- **GIVEN** the source has the group "Private" with the accounts "Giro" with the IBAN DE02120300000000202051 and "Giro" with the account number 1234567890, and the group "Business" with the account "Giro"
+- **WHEN** the migration finishes
+- **THEN** the report lists "Giro (Private, …2051)", "Giro (Private, …7890)", and "Giro (Business)"
+- **AND** the three accounts keep the name "Giro"
+
+#### Scenario: Accounts that nothing tells apart
+
+- **GIVEN** the group "Private" holds two accounts "Savings" without an account number, and two accounts "Cash" without a group or an account number follow
+- **WHEN** the migration finishes
+- **THEN** the report lists "Savings (Private)", "Savings (Private, 2)", "Cash", and "Cash (2)"
 
 ### Requirement: The report contains no secrets
 
