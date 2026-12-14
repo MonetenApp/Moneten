@@ -111,7 +111,7 @@ final class FilterHintsAnchor: NSView {
 
 	private func attach() {
 		guard window != nil else { return }
-		guard let found = findTable(), let scroll = found.enclosingScrollView else {
+		guard let found = tableInFront(), let scroll = found.enclosingScrollView else {
 			searches += 1
 			if searches < 20 { placeSoon() }
 			return
@@ -140,32 +140,6 @@ final class FilterHintsAnchor: NSView {
 			DispatchQueue.main.async { self?.placeSoon() }
 		}
 		place()
-	}
-
-	/// The table beside this view: SwiftUI puts the host of a background in front of the host of its content, in
-	/// the same parent. The search reads the later siblings of each of a few parents, and the scroll view must
-	/// cover this view with the same top, bottom, and right edge, so that a table that SwiftUI is about to remove
-	/// does not count. The scroll view can reach under the sidebar on the left, so its left edge can differ.
-	private func findTable() -> NSTableView? {
-		guard bounds.width > 0, bounds.height > 0 else { return nil }
-		let frame = convert(bounds, to: nil)
-		func search(_ view: NSView, depth: Int) -> NSTableView? {
-			if let scroll = view as? NSScrollView, let table = scroll.documentView as? NSTableView {
-				let scrollFrame = scroll.convert(scroll.bounds, to: nil)
-				return scrollFrame.minX <= frame.minX + 2 && abs(scrollFrame.maxX - frame.maxX) < 2
-					&& abs(scrollFrame.minY - frame.minY) < 2 && abs(scrollFrame.height - frame.height) < 2 ? table : nil
-			}
-			guard depth > 0 else { return nil }
-			for sub in view.subviews { if let found = search(sub, depth: depth - 1) { return found } }
-			return nil
-		}
-		var child: NSView = self
-		for _ in 0..<4 {
-			guard let parent = child.superview, let index = parent.subviews.firstIndex(of: child) else { return nil }
-			for sibling in parent.subviews[(index + 1)...] { if let found = search(sibling, depth: 4) { return found } }
-			child = parent
-		}
-		return nil
 	}
 
 	/// The width of the border of the table, which the clip view leaves inside the scroll view, at most 4 points.

@@ -1311,7 +1311,7 @@ private struct TableScroller: NSViewRepresentable {
 		_ position: @escaping @MainActor () -> (index: Int, count: Int)?, near view: NSView, waits: Int, settles: Int
 	) {
 		guard let (index, count) = position() else { return }
-		guard let table = table(near: view), table.numberOfRows == count, let clip = table.enclosingScrollView?.contentView else {
+		guard let table = view.tableInFront(), table.numberOfRows == count, let clip = table.enclosingScrollView?.contentView else {
 			if waits > 0 {
 				DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { center(position, near: view, waits: waits - 1, settles: settles) }
 			}
@@ -1325,23 +1325,6 @@ private struct TableScroller: NSViewRepresentable {
 		table.layoutSubtreeIfNeeded()
 		guard settles > 0, table.rect(ofRow: index) != row else { return }
 		DispatchQueue.main.async { center(position, near: view, waits: 0, settles: settles - 1) }
-	}
-
-	/// The nearest table above `view` in the view tree, which is the table that `view` is the background of. It skips an
-	/// outline view, because the walk can reach the split view, and the sidebar is an outline view.
-	@MainActor
-	private static func table(near view: NSView) -> NSTableView? {
-		func find(in v: NSView) -> NSTableView? {
-			if let t = v as? NSTableView, !(t is NSOutlineView) { return t }
-			for sub in v.subviews { if let t = find(in: sub) { return t } }
-			return nil
-		}
-		var ancestor = view.superview
-		while let a = ancestor {
-			if let t = find(in: a) { return t }
-			ancestor = a.superview
-		}
-		return nil
 	}
 }
 
