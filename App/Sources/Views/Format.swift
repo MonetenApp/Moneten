@@ -310,18 +310,39 @@ enum AccountColors {
 	}
 }
 
-/// As in MoneyMoney: an account is a small square in its color, with a darker edge.
+/// As in MoneyMoney: an account is a small square in its color, with a darker edge. An account that still needs a
+/// bank access is only an edge in its color, so a migrated row says so in the place of its mark, with no symbol
+/// that would push its name to the right (owner decision of 14 Dec 2026). The row carries the words for the pointer
+/// and VoiceOver with `connectionNote(of:)`.
 struct AccountIcon: View {
+	@Environment(\.colorScheme) private var colorScheme
 	let account: Account
 	var size: CGFloat = 13
 
 	var body: some View {
 		let color = AccountColors.color(of: account)
-		RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-			.fill(color.gradient)
-			.overlay(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous).strokeBorder(color.mix(with: .black, by: 0.3), lineWidth: 1))
-			.frame(width: size, height: size)
-			.accessibilityHidden(true)
+		let edge = color.mix(with: .black, by: 0.3)
+		let shape = RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+		Group {
+			if account.needsConnecting {
+				// A thin edge in a light color has too little contrast on the light sidebar, yellow 1.4:1, so in
+				// light mode it takes the darker edge of the filled mark, 3:1 or more also on a selected row.
+				shape.strokeBorder(colorScheme == .dark ? color : edge, lineWidth: 1.5)
+			} else {
+				shape.fill(color.gradient).overlay(shape.strokeBorder(edge, lineWidth: 1))
+			}
+		}
+		.frame(width: size, height: size)
+		.accessibilityHidden(true)
+	}
+}
+
+extension View {
+	/// The words of a hollow `AccountIcon`, on the row that shows it: a help tag, and the value that VoiceOver reads
+	/// after the account name.
+	func connectionNote(of account: Account) -> some View {
+		let note = account.needsConnecting ? Text("Not connected to a bank") : Text(verbatim: "")
+		return help(note).accessibilityValue(note)
 	}
 }
 

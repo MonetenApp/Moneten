@@ -666,27 +666,28 @@ The app SHALL start "Connect..." of a migrated account without an IBAN and witho
 - **THEN** the add account assistant opens with 12030000 as the bank entry
 - **AND** when the two Bankleitzahlen have different FinTS addresses, the entry stays empty
 
-### Requirement: Mark of an account without a bank access in the sidebar
+### Requirement: Hollow color mark of an account without a bank access
 
-The app SHALL show the symbol of a network with a slash on the left of the sidebar row of an open migrated account without a bank access, in the secondary color, with the help tag "Not connected to a bank". The color mark of the account stays.
+The app SHALL draw the color mark of an open migrated account without a bank access hollow, as an edge in the color of the account, darker in light mode, with no fill, wherever the mark shows, and SHALL give its sidebar row the help tag "Not connected to a bank", which VoiceOver also reads.
 
 #### Scenario: Only the account that needs connecting
 
 - **GIVEN** the open migrated account "Girokonto" without a bank access, the offline account "Bargeld", the closed migrated account "Giro (alt)", and the account "Tagesgeld" of a bank access
 - **WHEN** the sidebar shows them
-- **THEN** only the row of "Girokonto" shows the mark, on the left of its color mark, and the help tag of the mark says "Not connected to a bank"
-- **AND** the rows of "Bargeld", "Giro (alt)", and "Tagesgeld" show no mark
+- **THEN** only the row of "Girokonto" shows a hollow color mark, and the help tag of its row says "Not connected to a bank"
+- **AND** the rows of "Bargeld", "Giro (alt)", and "Tagesgeld" show a filled color mark
+- **AND** the names of all four rows start at the same position
 
 #### Scenario: A long name
 
 - **GIVEN** the open migrated account "Gemeinschaftskonto Haushalt und Urlaub Familie Mustermann" without a bank access, with a balance of 1.234,56 €
 - **WHEN** the sidebar is 240 points wide
-- **THEN** the row shows the mark, the color mark, the start of the name with an ellipsis, and 1.234,56 €
+- **THEN** the row shows the hollow color mark, the start of the name with an ellipsis, and 1.234,56 €
 
 #### Scenario: Connected
 
 - **WHEN** the user connects "Girokonto" to its bank
-- **THEN** its row shows no mark
+- **THEN** its row shows a filled color mark and no help tag about the connection
 
 ### Requirement: Refresh commands and accounts without a bank access
 
