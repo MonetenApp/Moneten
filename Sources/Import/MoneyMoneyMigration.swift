@@ -133,7 +133,9 @@ public struct MoneyMoneyMigration: Sendable {
 		var accountMap: [String: UUID] = [:]
 		var sourceCurrencies: [String: String] = [:]
 		var leftOutAccounts: [LeftOutAccount] = []
-		try mapAccounts(rawAccounts, ledger: ledger, plan: &plan, map: &accountMap, currencies: &sourceCurrencies, leftOut: &leftOutAccounts, isCanceled: isCanceled)
+		let reportNames = Self.reportNames(rawAccounts)
+		try mapAccounts(rawAccounts, ledger: ledger, plan: &plan, map: &accountMap, currencies: &sourceCurrencies, leftOut: &leftOutAccounts,
+			reportNames: reportNames, isCanceled: isCanceled)
 		var categoryMap: [String: UUID?] = [:]
 		try mapCategories(rawCategories, ledger: ledger, plan: &plan, map: &categoryMap, isCanceled: isCanceled)
 
@@ -162,7 +164,7 @@ public struct MoneyMoneyMigration: Sendable {
 			guard let currency = Self.currency(raw["currency"], or: sourceCurrencies[accountSource] ?? "EUR") else {
 				let day = booking.date(in: calendar).formatted(date: .numeric, time: .omitted)
 				let amount = ((raw["amount"] as? Double) ?? 0).formatted(.number.precision(.fractionLength(2...)))
-				let account = names[accountSource] ?? ""
+				let account = reportNames[accountSource] ?? names[accountSource] ?? ""
 				let text = raw["currency"] as? String ?? ""
 				unreadableCurrencies.append(String(localized: "The transaction of \(day) over \(amount) in \"\(account)\" was not migrated, because its currency \"\(text)\" is not a currency code."))
 				leftOutRows[accountSource, default: 0] += 1
@@ -309,12 +311,6 @@ public struct MoneyMoneyMigration: Sendable {
 				if iban || knownNumber {
 					notes.append(String(localized: "The rule of \"\(name)\" has an account term at position \(entry.position + 1) that does not search account fields. Use remote_account:\(number) to search the account of the counterparty."))
 				}
-			case .and, .or, .not:
-				let length = entry.token == .or ? 2 : 3
-				let word = String(chars[entry.position...].prefix(length))
-				if ["and", "or", "not"].contains(word.lowercased()), word != word.uppercased() {
-					notes.append(String(localized: "The rule of \"\(name)\" reads \"\(word)\" at position \(entry.position + 1) as an operator. Write \"\(word)\" in quotation marks to search the word itself."))
-				}
 			case let .constant(value):
 				let word = String(chars[entry.position...].prefix(value ? 4 : 5))
 				notes.append(value
@@ -402,8 +398,35 @@ public struct MoneyMoneyMigration: Sendable {
 		let currency: String
 	}
 
+	/// The name of each account of the export as the report shows it. A name that several accounts share takes the
+	/// name of the group of each, and the last four characters of its account number when another account of that
+	/// name is in the same group, as in "Giro (Private, …2051)". The accounts themselves keep their names.
+	static func reportNames(_ raw: [[String: Any]]) -> [String: String] {
+		var groups: [Int: String] = [:]
+		var listed: [(source: String, name: String, group: String?, number: String?)] = []
+		for item in raw {
+			let indentation = (item["indentation"] as? Int) ?? 0
+			if (item["group"] as? Bool) == true {
+				groups[indentation] = item["name"] as? String
+				continue
+			}
+			guard let source = item["uuid"] as? String, let listedName = item["name"] as? String else { continue }
+			let kind = (item["portfolio"] as? Bool) == true ? .portfolio : kind(item["type"] as? String)
+			let number = string(item["accountNumber"]).map(TextFolding.accountKey).flatMap { $0.count > 4 ? String($0.suffix(4)) : nil }
+			listed.append((source, Account.name(from: listedName, kind: kind), indentation > 0 ? groups[indentation - 1] : nil, number))
+		}
+		let byName = Dictionary(grouping: listed, by: \.name)
+		return Dictionary(listed.map { entry in
+			let same = byName[entry.name] ?? []
+			guard same.count > 1 else { return (entry.source, entry.name) }
+			var parts = [entry.group].compactMap { $0 }
+			if let number = entry.number, same.contains(where: { $0.source != entry.source && $0.group == entry.group }) { parts.append("…" + number) }
+			return (entry.source, parts.isEmpty ? entry.name : "\(entry.name) (\(parts.joined(separator: ", ")))")
+		}, uniquingKeysWith: { first, _ in first })
+	}
+
 	private func mapAccounts(_ raw: [[String: Any]], ledger: Ledger, plan: inout Plan, map: inout [String: UUID], currencies: inout [String: String],
-		leftOut: inout [LeftOutAccount], isCanceled: () -> Bool) throws {
+		leftOut: inout [LeftOutAccount], reportNames: [String: String], isCanceled: () -> Bool) throws {
 		var parents: [Int: UUID] = [:]
 		var positions: [UUID?: Int] = [:]
 		for item in raw {
@@ -437,12 +460,12 @@ public struct MoneyMoneyMigration: Sendable {
 			let listedCurrency = Self.currency(item["currency"], or: "EUR")
 			guard let currency = listedCurrency.flatMap({ Self.currency(firstBalance?.currency, or: $0) }) else {
 				let text = (listedCurrency == nil ? item["currency"] as? String : firstBalance?.currency) ?? ""
-				leftOut.append(LeftOutAccount(sourceID: source, name: name, currency: text))
+				leftOut.append(LeftOutAccount(sourceID: source, name: reportNames[source] ?? name, currency: text))
 				continue
 			}
 			// An account that stays out takes no place, so the accounts after it keep their order without a gap.
 			positions[parent] = position + 1
-			if isPortfolio { plan.portfolios.append((name, false)) }
+			if isPortfolio { plan.portfolios.append((reportNames[source] ?? name, false)) }
 			// MoneyMoney puts the IBAN into `accountNumber` and the BIC into `bankCode`.
 			let number = Self.string(item["accountNumber"])
 			let bankCode = Self.string(item["bankCode"])
@@ -458,7 +481,7 @@ public struct MoneyMoneyMigration: Sendable {
 			currencies[source] = currency
 			let balanceDate = (item["balanceDate"] as? Date) ?? (item["refreshTimestamp"] as? Date)
 			let color = (item["icon"] as? Data).flatMap(Self.iconColor)
-			defer { if let id = map[source] { plan.sources.append(SourceAccount(sourceID: source, name: name, accountID: id, balance: balanceMinor.map { Money(minorUnits: $0, currency: currency) })) } }
+			defer { if let id = map[source] { plan.sources.append(SourceAccount(sourceID: source, name: reportNames[source] ?? name, accountID: id, balance: balanceMinor.map { Money(minorUnits: $0, currency: currency) })) } }
 			// The MoneyMoney identifier decides. IBAN or account number match only accounts without one,
 			// so that two MoneyMoney accounts with the same IBAN stay apart. Bank and number compare by the rule of the
 			// setup (`Ledger.isSame(_:as:connectedAnyType:)`), so a German IBAN in `accountNumber` finds an account that its
@@ -581,7 +604,7 @@ public struct MoneyMoneyMigration: Sendable {
 
 	/// The scripting dictionary of MoneyMoney has no command that exports these.
 	static let notMigratedNotes = [
-		String(localized: "Login data was not migrated, because the AppleScript export of MoneyMoney does not contain it. Connect a migrated account to its bank with \"Add Account...\" and enter the login data there."),
+		String(localized: "Login data was not migrated, because the AppleScript export of MoneyMoney does not contain it. Connect each migrated account to its bank with \"Connect...\" in the header of the account, and enter the login data there."),
 		String(localized: "Transfer templates were not migrated, because the AppleScript export of MoneyMoney does not contain them. Use \"Export Transfer Templates...\" in MoneyMoney to keep them."),
 		String(localized: "Standing orders were not migrated, because the AppleScript export of MoneyMoney does not contain them. Your bank keeps them, so they continue as before."),
 		String(localized: "Statements were not migrated, because the AppleScript export of MoneyMoney does not contain them. Use \"Show in Finder...\" on \"Statements\" in MoneyMoney to find the statement files and copy them to keep them."),

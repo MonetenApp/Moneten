@@ -236,20 +236,21 @@ The app SHALL report unqualified IBAN or account-number terms and keep rules unc
 
 ### Requirement: Migrated rules with operators in lower case
 
-The app SHALL list in the report every migrated rule that contains and, or, or not as an operator not in capitals. The app reads such a word as an operator, so the rule changes its meaning. The report entry names the category and position, quotes the word, and says that the word in quotation marks searches the word itself. The rule stays unchanged.
+The app SHALL read and, or, and not without quotation marks as operators in any letter case, as the source app does, so a migrated rule with such a word keeps its meaning. The report names no rule for it. A word in quotation marks stays a search word.
 
 #### Scenario: Rule with a lower case or
 
 - **GIVEN** the category "Salary" has the rule `"Lohn" or "Gehalt"` in the source
 - **WHEN** the migration finishes
-- **THEN** the report says that the rule of "Salary" reads `or` as an operator and that `"or"` in quotation marks searches the word
-- **AND** the category "Salary" has the rule `"Lohn" or "Gehalt"`
+- **THEN** the category "Salary" has the rule `"Lohn" or "Gehalt"`, and it matches a transaction with the purpose "Gehalt Oktober"
+- **AND** the report names no rule of "Salary"
 
-#### Scenario: Operators in capitals or in quotation marks
+#### Scenario: Operators in quotation marks
 
-- **GIVEN** the category "Salary" has the rule `"Lohn" OR "Gehalt"` and the category "Books" has the rule `"Krieg" "and" "Frieden"` in the source
+- **GIVEN** the category "Books" has the rule `"Krieg" "and" "Frieden"` in the source
 - **WHEN** the migration finishes
-- **THEN** the report lists neither rule
+- **THEN** the rule matches a transaction with the purpose "Krieg and Frieden" and does not match one with the purpose "Krieg Frieden"
+- **AND** the report names no rule of "Books"
 
 ### Requirement: Migrated rules with the words true and false
 
@@ -530,11 +531,11 @@ The app SHALL recognize accounts, categories, and transactions from an earlier r
 
 #### Scenario: Unchanged migrated rules keep their notes
 
-- **GIVEN** an earlier run migrated "Drinks" with `true OR "Smoothie"`, "Salary" with `"Lohn" or "Gehalt"`, and "Rent" with `DE02120300000000202051`
+- **GIVEN** an earlier run migrated "Drinks" with `true OR "Smoothie"` and "Rent" with `DE02120300000000202051`
 - **AND** the source export and the stored rules are unchanged
 - **WHEN** the user runs the migration again with nothing new to import
-- **THEN** the sheet shows the report with the constant, operator, and account-term notes for these rules
-- **AND** "Save Report..." includes all three notes in the saved text
+- **THEN** the sheet shows the report with the constant and account-term notes for these rules
+- **AND** "Save Report..." includes both notes in the saved text
 - **AND** the app keeps the stored rules and imports nothing
 
 ### Requirement: Migration into a database with accounts
@@ -787,7 +788,7 @@ The app SHALL create portfolio accounts of the source as accounts and, when secu
 
 ### Requirement: Report
 
-The app SHALL show a report after the import. The report lists for each account the number of migrated transactions and the balance without pending transactions next to the numbers of the source, and it lists what was not migrated with the reason. The user can save the report as a text file.
+The app SHALL show a report after the import. The report lists for each account the number of migrated transactions and the balance without pending transactions next to the numbers of the source, and it lists what was not migrated with the reason. The user can save the report as a text file. When several accounts of the source have the same name, the report adds to each the name of its group, and the last four characters of its account number when another account of that name is in the same group.
 
 #### Scenario: Pending transactions are no mismatch
 
@@ -817,6 +818,13 @@ The app SHALL show a report after the import. The report lists for each account 
 - **THEN** the shared target note also says "The target also holds 1 migrated transaction no longer in the source export."
 - **AND** the report does not assign that transaction to an unknown source account
 
+#### Scenario: Accounts with the same name
+
+- **GIVEN** the source has the group "Private" with the accounts "Giro" with the IBAN DE02120300000000202051 and "Giro" with the account number 1234567890, and the group "Business" with the account "Giro"
+- **WHEN** the migration finishes
+- **THEN** the report lists "Giro (Private, …2051)", "Giro (Private, …7890)", and "Giro (Business)"
+- **AND** the three accounts keep the name "Giro"
+
 #### Scenario: Everything matches
 
 - **WHEN** all counts and balances equal those of the source
@@ -826,6 +834,7 @@ The app SHALL show a report after the import. The report lists for each account 
 
 - **WHEN** the migration finishes
 - **THEN** the report names login data, templates, standing orders, and statements as not migrated, each with one sentence that says why or what to do
+- **AND** the login data note says to connect each migrated account to its bank with "Connect..." in the header of the account
 - **AND** the templates note says to use "Export Transfer Templates..." in the source app to keep them
 - **AND** the statements note says to use "Show in Finder..." on "Statements" in the source app to find the statement files and copy them to keep them
 
@@ -843,12 +852,12 @@ The app SHALL show a report after the import. The report lists for each account 
 
 ### Requirement: The report contains no secrets
 
-The app SHALL write account names, counts, balances, and rule notes to the report and no login data. Before saving, the report warns that it contains account names, balances, and account numbers and IBANs from rules.
+The app SHALL write account names, counts, balances, and rule notes to the report and no login data. Before saving, the report warns that it contains account names, balances, the end of the account number of accounts with the same name, and account numbers and IBANs from rules.
 
 #### Scenario: Save the report
 
 - **WHEN** the user chooses "Save Report..."
-- **THEN** the app says "The report contains account names, balances, and account numbers and IBANs from rules."
+- **THEN** the app says "The report contains account names, balances, the end of the account number of accounts with the same name, and account numbers and IBANs from rules."
 - **AND** the message says "Anyone who can open the file can read them."
 - **AND** the app saves it only after the user confirms
 
