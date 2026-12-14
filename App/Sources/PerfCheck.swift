@@ -106,6 +106,12 @@ struct PerfScenario {
 				await c.settle()
 			},
 			run: { await $0.select("Uncategorized") }),
+		// "Go to" from the first row of "Account 1" to its category "Uncategorized", which holds all 50,000 rows, with the last
+		// row selected. The table must select that row and scroll to it. The scroller looked for the table by its class and
+		// skipped every outline view, which a SwiftUI table is on macOS 26, so a long view stayed at its top (issue #632).
+		PerfScenario(name: "go-to-row-far-down", budget: halfSecond,
+			setUp: { await $0.select("Account 1") },
+			run: { await goToRowFarDown($0) }),
 		// The header compares the bank balance with the booked rows on each drawing, over all rows of the ledger.
 		PerfScenario(name: "open-account-with-calibration-proposal", budget: halfSecond,
 			setUp: { c in
@@ -882,6 +888,25 @@ struct PerfScenario {
 		await confirmPreview(model)
 		for _ in 0..<2_400 where model.fileImport?.storing == nil { try? await Task.sleep(for: .milliseconds(50)) }
 		if model.fileImport?.storing == nil { c.fail("the import did not start storing") }
+	}
+
+	/// "Go to" from the first row of the open account to its category, with the last row of that view selected.
+	@MainActor private static func goToRowFarDown(_ c: PerfContext) async {
+		guard let first = c.model.visibleTransactions.first, let category = c.model.ledger.effectiveCategoryID(of: first) else { return c.fail("no row") }
+		let target = SidebarSelection.category(category)
+		guard let last = c.model.rows(for: TableKey(selection: target, filter: c.model.filter)).rows.last else { return c.fail("no target row") }
+		c.model.go(to: target, selecting: last.id)
+		await c.settle()
+		// The scroller waits up to 2 seconds for the rows of the new table, in turns that do not block the main thread.
+		let deadline = ContinuousClock.now + .seconds(3)
+		while ContinuousClock.now < deadline, !(c.harness.transactionTables().first.map(DebugHarness.shows(selectedRowOf:)) ?? false) {
+			try? await Task.sleep(for: .milliseconds(100))
+		}
+		guard let table = c.harness.transactionTables().first else { return c.fail("no table") }
+		let expected = c.model.visibleTransactions.count - 1
+		if c.model.visibleTransactions.count < transactions || table.selectedRow != expected || !DebugHarness.shows(selectedRowOf: table) {
+			c.fail("the table does not show the row of Go to", [("expected", .count(expected))] + DebugHarness.revealValues(of: table))
+		}
 	}
 
 	@MainActor private static func cancelImport(_ c: PerfContext) async {

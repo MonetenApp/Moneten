@@ -1564,9 +1564,7 @@ final class DebugHarness {
 			log("goto", ("", .choice(argument, of: ["account", "category"])))
 		case "reveal":
 			guard let table = transactionTables().first else { return log("reveal no table") }
-			let shown = table.rows(in: table.visibleRect)
-			log("reveal", ("selected", .count(model.visibleSelection.count)), ("row", .position(table.selectedRow >= 0 ? table.selectedRow : nil)),
-				("rows", .count(table.numberOfRows)), ("shown", .flag(table.selectedRow >= 0 && NSLocationInRange(table.selectedRow, shown))))
+			log(LogLine("reveal", values: [("selected", .count(model.visibleSelection.count))] + Self.revealValues(of: table)))
 		// "<n>": searches for the name of row n, which hides the selected rows with another name.
 		case "searchrow":
 			guard let n = Int(argument), model.visibleTransactions.indices.contains(n) else { return log("searchrow no row") }
@@ -2321,6 +2319,15 @@ final class DebugHarness {
 	/// SwiftUI gives a column a new random identifier in each run, so the harness finds a table by the title of a column,
 	/// in the language of this run.
 	func transactionTables() -> [NSTableView] { tables(withColumn: String(localized: "Amount")) }
+
+	/// The selected row of a table, its number of rows, and whether the selected row is in view, for the checks of "Go to".
+	static func revealValues(of table: NSTableView) -> [(StaticString, LogValue)] {
+		[("row", .position(table.selectedRow >= 0 ? table.selectedRow : nil)), ("rows", .count(table.numberOfRows)), ("shown", .flag(shows(selectedRowOf: table)))]
+	}
+
+	static func shows(selectedRowOf table: NSTableView) -> Bool {
+		table.selectedRow >= 0 && NSLocationInRange(table.selectedRow, table.rows(in: table.visibleRect))
+	}
 
 	/// The tables of positions in all windows.
 	func holdingsTables() -> [NSTableView] { tables(withColumn: String(localized: "Quantity")) }
