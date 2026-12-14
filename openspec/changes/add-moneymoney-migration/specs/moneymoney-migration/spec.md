@@ -94,7 +94,7 @@ The app SHALL create the account groups and accounts of the source with their na
 
 ### Requirement: Closed accounts of a group
 
-The app SHALL mark a migrated account as closed when its group shows that the source leaves it out of the balance of the group, and exactly one set of the accounts directly in the group explains the difference. The source leaves closed accounts out of the balance of their group, adds the balance of each nested group, and compares per currency in minor units without conversion. The report names every group with a difference. It names each account that the app marked as closed and says how to undo it. When several sets of accounts explain the difference, the app marks none and the report names every account of these sets. An account that an earlier run created keeps its state, and the report names it while it is open.
+The app SHALL mark a migrated account as closed when exactly one set of the accounts directly in its group explains the difference between the balance of the group and the sum of its accounts and nested groups, per currency in minor units without conversion. The report names every group with a difference, each account that the app marked as closed, and how to undo it. When several sets explain the difference, the app marks none and the report names every account of these sets.
 
 #### Scenario: One closed account
 
@@ -803,16 +803,7 @@ The app SHALL say that an account has no bank access yet and offer "Connect..." 
 
 ### Requirement: Portfolio accounts
 
-The app SHALL create portfolio accounts of the source as accounts and take over the current positions of each migrated portfolio without a bank access from the export of the positions: the name, ISIN, and security number, the quantity as units or as a nominal amount with its currency, the price with its day, the purchase price, the value, and the comment. A nominal amount has its prices in percent. A price or a value without a currency is in the currency of the account. The app keeps every decimal place of the export. The positions of a portfolio come over all together or not at all. A later run replaces them by the export and keeps the ID, the asset class that the user chose, and the comment of each position that it recognizes, by the rule of a refresh. A portfolio with a bank access keeps the positions of its bank. The report names each portfolio whose positions did not come over, with the reason. The app does not take over the asset classes of the source, because it has its own, and the report says so once.
-
-#### Scenario: Positions in the export
-
-- **GIVEN** the export of the positions has for "Depot" 12.5 units of "Example Fund", ISIN "DE000A0SYN01", at a price of 80.25 EUR of 11 December 2026, with a purchase price of 70.10 EUR, a value of 1.003,13 EUR, and the comment "Savings plan"
-- **AND** a nominal amount of 1.000,00 EUR of "Example Bond 2030" at 98.2 percent, with a purchase price of 99 percent and a value of 982,00 EUR
-- **WHEN** the migration finishes
-- **THEN** "Depot" shows both positions with these values, without rounding the quantity or the prices
-- **AND** the bond shows a loss of 8,00 EUR
-- **AND** the report names no position of "Depot"
+The app SHALL create portfolio accounts of the source as accounts and take over the current positions of each migrated portfolio without a bank access from the export of the positions. The positions of a portfolio come over all together or not at all. A later run replaces them by the export and keeps the ID, the asset class, and the comment of each position that it recognizes, as a refresh does. The report names each portfolio whose positions did not come over, with the reason.
 
 #### Scenario: A later run
 
@@ -848,6 +839,23 @@ The app SHALL create portfolio accounts of the source as accounts and take over 
 - **THEN** "Depot" takes over neither position
 - **AND** the report says that the positions of "Depot" were not migrated, because the position "Example Bond 2030" cannot be read
 
+### Requirement: Values of migrated positions
+
+The app SHALL take over the name, ISIN, and security number of each migrated position, the quantity as units or as a nominal amount with its currency, the price with its day, the purchase price, the value, and the comment, with every decimal place of the export. A nominal amount has its prices in percent. A price or a value without a currency is in the currency of the account.
+
+#### Scenario: Positions in the export
+
+- **GIVEN** the export of the positions has for "Depot" 12.5 units of "Example Fund", ISIN "DE000A0SYN01", at a price of 80.25 EUR of 11 December 2026, with a purchase price of 70.10 EUR, a value of 1.003,13 EUR, and the comment "Savings plan"
+- **AND** a nominal amount of 1.000,00 EUR of "Example Bond 2030" at 98.2 percent, with a purchase price of 99 percent and a value of 982,00 EUR
+- **WHEN** the migration finishes
+- **THEN** "Depot" shows both positions with these values, without rounding the quantity or the prices
+- **AND** the bond shows a loss of 8,00 EUR
+- **AND** the report names no position of "Depot"
+
+### Requirement: Asset classes of migrated positions
+
+The app SHALL show each migrated position under "Others" until the user chooses its asset class, because the app has its own asset classes, and the report says once that the asset classes of the source were not migrated.
+
 #### Scenario: Asset classes of the source
 
 - **GIVEN** "Example Fund" has the asset class "Funds" in the source
@@ -857,7 +865,7 @@ The app SHALL create portfolio accounts of the source as accounts and take over 
 
 ### Requirement: Report
 
-The app SHALL show a report after the import. The report lists for each account the number of migrated transactions and the balance without pending transactions next to the numbers of the source, and it lists what was not migrated with the reason. The user can save the report as a text file. When several accounts of the source have the same name, the report adds to each the name of its group, and the last four characters of its account number when another account of that name is in the same group.
+The app SHALL show a report after the import. For each account it lists the number of migrated transactions and the balance without pending transactions next to the numbers of the source, and it lists what was not migrated with the reason. The user can save the report as a text file. Accounts of the source with the same name carry the name of their group, and the last four characters of their account number when they share the group too.
 
 #### Scenario: Pending transactions are no mismatch
 
