@@ -397,16 +397,16 @@ struct PerformanceTests {
 		}
 		print("remote_account regex over 50,000 rows: search \(search) (\(found) rows), count \(counting) (\(count) rows), categorization \(categorizing) (\(sorted) rows)")
 		#expect(found == 1_000 && count == 1_000 && sorted == 1_000)
-		// Before the forms of an account text were kept, each row parsed its IBAN for each rule and each search: on a busy
-		// Mac about 0.34 s to search, 0.43 s to count, and 0.51 s to categorize in release. A rule now takes about 0.15 s to
-		// count and 0.21 s to categorize, nearly all of it the regular expression on two forms of each IBAN, and the search
-		// reads each counterparty once. At a load average of 15 to 34, five release runs took at most 0.26 s to count and
-		// 0.38 s to categorize, so the count budget catches a return to the old speed on a quiet Mac, and the categorize budget
-		// only catches a large slowdown: one near 0.5 s would fail at random under load. Above a load average of about 57,
-		// 3 of 8 local runs broke 400 ms to count, so the count budget holds on a quiet Mac; on a GitHub runner it is 600 ms.
+		// The search reads each counterparty once, and a parsed rule keeps its answer for each account text. Before a rule
+		// kept them, it parsed the IBAN of each row and ran the regular expression on two forms of it: in release on one Mac,
+		// 0.15 to 0.17 s to count at a load average of 3 to 8, and 0.40 to 0.56 s at 9 to 21, and 0.33 to 0.61 s on a GitHub
+		// runner, where the budget of 600 ms then failed at random (issue #625). Now the count takes 0.025 to 0.052 s on the
+		// same Mac at a load average of 3 to 22, nearly all of it reading the rows, and the categorization 0.08 to 0.18 s.
+		// The count budget leaves room for a runner two to four times slower, and most runs of a runner fail it on a return
+		// to the old work. The categorize budget only catches a large slowdown.
 		#if !DEBUG
 		#expect(search < budget(.milliseconds(200)))
-		#expect(counting < budget(.milliseconds(400)))
+		#expect(counting < budget(.milliseconds(250)))
 		#expect(categorizing < budget(.seconds(1)))
 		#endif
 	}
