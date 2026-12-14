@@ -1414,6 +1414,58 @@ struct MoneyMoneyMigrationTests {
 		#expect(try plan(into: Ledger(accounts: [other])).accounts.contains { $0.name == "Giro" })
 	}
 
+	/// Whether the one account of `source` goes into an account of `existing` instead of a new account.
+	func merges(_ source: [String: Any], into existing: [Account]) throws -> Bool {
+		var item: [String: Any] = ["uuid": "X1", "name": "Konto", "group": false, "indentation": 0, "type": "Giro account", "currency": "EUR", "portfolio": false,
+			"balance": [[1.0, "EUR"]]]
+		item.merge(source) { $1 }
+		let p = try MoneyMoneyMigration(calendar: calendar).plan(accounts: try plist([item]), categories: try plist(categories),
+			transactions: try plist(["transactions": [] as [Any]]), into: Ledger(accounts: existing))
+		return p.accounts.isEmpty
+	}
+
+	func fints(_ name: String, kind: AccountKind = .giro, currency: String = "EUR", iban: IBAN? = nil, number: String, remoteID: String? = nil,
+		bankCode: String = "12030000", bic: String = "BYLADEM1001") -> Account {
+		Account(position: 0, name: name, kind: kind, source: .bank, currency: currency, iban: iban, bic: bic, accountNumber: number, bankCode: bankCode,
+			accessID: UUID(), remoteID: remoteID ?? iban?.electronic ?? number)
+	}
+
+	@Test("By bank and number, an account of the export goes only into an account of the same type and currency")
+	func bankAndNumberTypeAndCurrency() throws {
+		let giro = fints("Girokonto", number: "1234567")
+		#expect(try merges(["accountNumber": "1234567", "bankCode": "12030000"], into: [giro]))
+		#expect(try !merges(["name": "Depot", "type": "Portfolio", "portfolio": true, "accountNumber": "1234567", "bankCode": "12030000"], into: [giro]))
+		#expect(try !merges(["name": "Giro USD", "currency": "USD", "balance": [[1.0, "USD"]], "accountNumber": "1234567", "bankCode": "12030000"], into: [giro]))
+	}
+
+	@Test("By bank and number, an account of the export without a subnumber never goes into a subaccount, in either order")
+	func bankAndNumberSubaccount() throws {
+		let first = fints("Sparkonto 01", kind: .savings, number: "9", remoteID: "9/01")
+		let second = fints("Sparkonto 02", kind: .savings, number: "9", remoteID: "9/02")
+		let spar: [String: Any] = ["name": "Spar", "type": "Savings account", "accountNumber": "9", "bankCode": "12030000"]
+		#expect(try !merges(spar, into: [first, second]))
+		#expect(try !merges(spar, into: [second, first]))
+		#expect(try !merges(spar, into: [second]))
+	}
+
+	@Test("By bank and number, an account of the export goes in only when exactly one account matches")
+	func bankAndNumberUnique() throws {
+		let source: [String: Any] = ["accountNumber": "1234567", "bankCode": "12030000"]
+		#expect(try !merges(source, into: [fints("Girokonto", number: "1234567"), fints("Girokonto", number: "1234567")]))
+	}
+
+	@Test("Two different IBANs never meet by the plain number that one of them holds")
+	func bankAndNumberDifferentIBANs() throws {
+		let giro = fints("Girokonto", iban: "DE91120300000123456700", number: "1234567")
+		#expect(try !merges(["accountNumber": "DE64120300000001234567", "bankCode": "BYLADEM1001"], into: [giro]))
+	}
+
+	@Test("A savings account of the export never goes into the same number at a Sparkasse whose BIC starts with the same 8 characters")
+	func bankAndNumberBICGroup() throws {
+		let sparkasse = fints("Sparkonto", kind: .savings, number: "7654321", bankCode: "76350000", bic: "BYLADEM1ERH")
+		#expect(try !merges(["name": "DKB TG", "type": "Savings account", "accountNumber": "7654321", "bankCode": "BYLADEM1001"], into: [sparkasse]))
+	}
+
 	@Test("Export errors name a refused permission, a lock, a stopped process, or another failure")
 	func exporterFailures() {
 		#expect(MoneyMoneyExporter.Failure.of(code: -1743, message: "Not authorized") == .notAllowed)

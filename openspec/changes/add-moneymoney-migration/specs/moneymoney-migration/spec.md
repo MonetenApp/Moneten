@@ -539,7 +539,7 @@ The app SHALL recognize accounts, categories, and transactions from an earlier r
 
 ### Requirement: Migration into a database with accounts
 
-The app SHALL match an account of the source with an existing account of the app by IBAN, or by bank code and account number. Transactions go into the matched account, and transactions that the account already holds are skipped. Accounts without a match are created. Bank code and account number compare as "Bank and number of an account" states.
+The app SHALL match an account of the source with an existing account of the app by IBAN, or by bank code and account number. Transactions go into the matched account, and transactions that the account already holds are skipped. Accounts without a match are created. Bank code and account number compare as "Bank and number of an account" states, and they match only an account of the same currency and type, only when exactly one account matches, and never a subaccount by its plain number.
 
 #### Scenario: Account already set up through FinTS
 
@@ -554,9 +554,15 @@ The app SHALL match an account of the source with an existing account of the app
 - **WHEN** the migration finishes
 - **THEN** the transactions of the source go into the FinTS account, and the app creates no second account
 
+#### Scenario: Same number, another account
+
+- **GIVEN** the app has the FinTS giro account 1234567 in EUR and the FinTS savings subaccounts 9/01 and 9/02, all with the Bankleitzahl 12030000 and no IBAN
+- **WHEN** the source has the portfolio "Depot" 1234567, the giro account "Giro USD" 1234567 in USD, and the savings account "Spar" 9, all with the Bankleitzahl 12030000
+- **THEN** the migration creates "Depot", "Giro USD", and "Spar" as new accounts, and the FinTS accounts keep only their own transactions
+
 ### Requirement: Bank and number of an account
 
-The app SHALL compare the bank and the number of two accounts by their Bankleitzahl and their account number without leading zeros. A German IBAN gives the Bankleitzahl and the account number of its account, also when the account number holds the IBAN and the bank code holds a BIC. When one of the two accounts has no Bankleitzahl, the first 8 characters of their BIC take its place.
+The app SHALL compare the bank and the number of two accounts by their Bankleitzahl and their account number without leading zeros. A German IBAN gives the Bankleitzahl and the account number of its account, also when the account number holds the IBAN and the bank code holds a BIC. When one of the two accounts has no Bankleitzahl, their BICs take its place with all 11 characters, and a BIC of 8 characters counts as the one that ends in XXX. A number of only zeros matches nothing.
 
 #### Scenario: The bank lists no IBAN
 
@@ -573,9 +579,9 @@ The app SHALL compare the bank and the number of two accounts by their Bankleitz
 #### Scenario: A portfolio with a number and a BIC
 
 - **GIVEN** the migrated portfolio "Depot" with the account number 7654321, BYLADEM1001 as its bank code, and no IBAN
-- **WHEN** the bank with the Bankleitzahl 12030000 and the BIC BYLADEM1XXX reports the portfolio 7654321 in EUR
+- **WHEN** the bank with the Bankleitzahl 12030000 and the BIC BYLADEM1001 reports the portfolio 7654321 in EUR
 - **THEN** the assistant offers to connect "Depot"
-- **AND** when the bank reports the BIC BYLADEMMXXX, the assistant adds the portfolio as a new account and leaves "Depot" without an access
+- **AND** when a bank with the Bankleitzahl 76350000 and the BIC BYLADEM1ERH reports the portfolio 7654321, the assistant adds it as a new account and leaves "Depot" without an access
 
 ### Requirement: Connect a migrated account to its bank
 
@@ -650,7 +656,7 @@ The app SHALL offer "Connect..." in a notice in the header of an open migrated a
 
 ### Requirement: Bank entry of an account with only a BIC
 
-The app SHALL start "Connect..." of a migrated account without an IBAN and without a Bankleitzahl, but with a BIC, with a Bankleitzahl of that BIC from the bank directory. It takes the lowest Bankleitzahl of the banks with that BIC and a FinTS address, and only when all of them share one FinTS address. Else the entry stays empty.
+The app SHALL start "Connect..." of a migrated account without an IBAN and without a Bankleitzahl, but with a BIC, with a Bankleitzahl of that BIC from the bank directory. It takes the lowest Bankleitzahl of the banks with that BIC, all 11 characters of it, and a FinTS address, and only when all of them share one FinTS address. Else the entry stays empty.
 
 #### Scenario: Connect from an account with only a BIC
 

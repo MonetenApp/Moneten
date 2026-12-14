@@ -258,16 +258,17 @@ struct BankAccessTests {
 		#expect(ledger.setupMatch(for: elsewhere, listed: [elsewhere]) == .new)
 	}
 
-	@Test("A migrated account with a number and a BIC connects to that number at a bank with the same first 8 characters of the BIC",
+	@Test("A migrated account with a number and a BIC connects to that number at a bank with the same BIC, all 11 characters of it",
 		arguments: [AccountKind.savings, .portfolio])
 	func numberAndBIC(kind: AccountKind) {
 		let migrated = Self.exported("Konto", kind: kind, number: "7654321")
 		let ledger = Ledger(accounts: [migrated])
-		for bic in ["BYLADEM1001", "BYLADEM1XXX", "byladem1"] {
+		for bic in ["BYLADEM1001", "byladem1001", " BYLADEM1001 "] {
 			let listed = Self.listed("Konto", kind: kind, number: "7654321", bic: bic)
 			#expect(ledger.setupMatch(for: listed, listed: [listed]) == .connects(migrated))
 		}
-		for bic in ["BYLADEMMXXX", nil] {
+		// The first 8 characters name a group of banks, such as the Sparkassen of one region, so the branch code counts.
+		for bic in ["BYLADEM1ERH", "BYLADEM1XXX", "BYLADEM1", "BYLADEMMXXX", nil] {
 			let listed = Self.listed("Konto", kind: kind, number: "7654321", bic: bic)
 			#expect(ledger.setupMatch(for: listed, listed: [listed]) == .new)
 		}
@@ -276,6 +277,30 @@ struct BankAccessTests {
 		withCode.bankCode = "10010010"
 		let listed = Self.listed("Konto", kind: kind, number: "7654321")
 		#expect(Ledger(accounts: [withCode]).setupMatch(for: listed, listed: [listed]) == .new)
+	}
+
+	@Test("A BIC of 8 characters is the same as the one with XXX at its end")
+	func shortBIC() {
+		let migrated = Self.exported("Konto", kind: .savings, number: "7654321", bankCode: "MUSTDEFF")
+		let listed = Self.listed("Konto", kind: .savings, number: "7654321", bic: "MUSTDEFFXXX")
+		#expect(Ledger(accounts: [migrated]).setupMatch(for: listed, listed: [listed]) == .connects(migrated))
+	}
+
+	@Test("A savings account of one bank never connects to the same number at a Sparkasse whose BIC starts with the same 8 characters")
+	func bicGroup() {
+		let dkb = Self.exported("DKB TG", kind: .savings, number: "7654321")
+		var sparkasse = Self.listed("Sparkonto", kind: .savings, number: "7654321", bic: "BYLADEM1ERH")
+		sparkasse.bankCode = "76350000"
+		#expect(Ledger(accounts: [dkb]).setupMatch(for: sparkasse, listed: [sparkasse]) == .new)
+	}
+
+	@Test("A number of only zeros is no number and matches nothing")
+	func zeroNumber() {
+		let migrated = Self.exported("Konto", kind: .savings, number: "000")
+		let listed = Self.listed("Konto", kind: .savings, number: "0")
+		#expect(Ledger(accounts: [migrated]).setupMatch(for: listed, listed: [listed]) == .new)
+		let other = Self.listed("Konto", kind: .savings, number: "4711")
+		#expect(Ledger(accounts: [migrated]).setupMatch(for: other, listed: [other]) == .new)
 	}
 
 	@Test("A listed account with an IBAN matches a migrated account by its plain number also when the number inside the IBAN has more digits")

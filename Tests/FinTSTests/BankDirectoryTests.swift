@@ -181,11 +181,17 @@ struct LoginHintTests {
 		func entry(_ code: String, _ bic: String?, _ url: String?) -> BankDirectory.Entry {
 			BankDirectory.Entry(code: code, city: "Musterstadt", bank: FinTSBank(name: "Musterbank", bic: bic, url: url.flatMap(URL.init(string:))))
 		}
-		let shared = BankDirectory([entry("12030001", "BYLADEM1001", "https://fints.musterbank.example/"), entry("12030000", "BYLADEM1XXX", "https://fints.musterbank.example/"),
-			entry("12030002", "BYLADEM1001", nil)])
+		let shared = BankDirectory([entry("12030001", "BYLADEM1001", "https://fints.musterbank.example/"), entry("12030000", "BYLADEM1001", "https://fints.musterbank.example/"),
+			entry("12030002", "BYLADEM1001", nil), entry("76350000", "BYLADEM1ERH", "https://fints.sparkasse.example/"),
+			entry("76350001", "BYLADEM1ERX", "https://fints.sparkasse.example/"), entry("10010010", "MUSTDEFF", "https://fints.muster.example/")])
 		#expect(shared.code(bic: "BYLADEM1001") == "12030000")
-		#expect(shared.code(bic: "byladem1") == "12030000")
-		#expect(shared.code(bic: "BYLADEMMXXX") == nil)
+		#expect(shared.code(bic: "byladem1001") == "12030000")
+		// The first 8 characters name a group of banks, so the branch code counts.
+		#expect(shared.code(bic: "BYLADEM1ERH") == "76350000")
+		#expect(shared.code(bic: "BYLADEM1XXX") == nil)
+		#expect(shared.code(bic: "BYLADEM1") == nil)
+		// A BIC of 8 characters is the one with XXX at its end.
+		#expect(shared.code(bic: "MUSTDEFFXXX") == "10010010")
 		let apart = BankDirectory([entry("12030001", "BYLADEM1001", "https://fints.musterbank.example/"), entry("12030000", "BYLADEM1001", "https://fints.other.example/")])
 		#expect(apart.code(bic: "BYLADEM1001") == nil)
 		#expect(BankDirectory([entry("12030000", "BYLADEM1001", nil)]).code(bic: "BYLADEM1001") == nil)
