@@ -135,6 +135,8 @@ enum PositionColumns {
 	/// The day over the ribbon, as wide as the date of a transaction, so the ribbon of 113 points ends in the gap before
 	/// the name as the category ribbon of a transaction does, and the name starts 118 points from the edge as there.
 	static let quoteDay: CGFloat = DateCell.columnWidth
+	/// The narrowest name column, which is also the narrowest comment line of an open position: `CommentLine.width`.
+	static let minName: CGFloat = 160
 	static let quantity: CGFloat = 70
 	static let prices: CGFloat = 104
 	/// The value over the profit or loss, with the 14 points that bring its end 20 points from the right edge.
@@ -248,7 +250,7 @@ struct HoldingsTable: View {
 					NameCell(model: model, key: key, holding: h, line: commentLine).positionCell(alignment: .topLeading).positionDrag(model, h.id, drags)
 				}
 			}
-			.width(min: 160, ideal: 360)
+			.width(min: PositionColumns.minName, ideal: 360)
 			TableColumn("Quantity") { h in
 				ClassHeading(model: model, heading: headings[h.id], column: .middle, colors: colors, isSelected: headedSelection(h)) {
 					VStack(alignment: .trailing, spacing: PositionColumns.lineGap) {
@@ -390,7 +392,6 @@ struct NameCell: View {
 						.lineLimit(nil)
 						.lineSpacing(2)
 						.fixedSize(horizontal: false, vertical: true)
-						.frame(maxWidth: .infinity, alignment: .leading)
 				}
 				// A width of its own: the table measures a row with the ideal width of its cells, which gives the text one line.
 				.frame(width: line.width, alignment: .leading)
@@ -418,9 +419,11 @@ final class CommentLine {
 	var table: CGFloat = 0
 	var scroller: CGFloat = 0
 
+	/// At least the narrowest name column, so a row that draws before the table has its width, or a table narrower than
+	/// its columns, never measures the comment one word per line.
 	var width: CGFloat {
 		let before = 2 * PositionColumns.cellInset + PositionColumns.quoteDay + PositionColumns.gap + PositionColumns.trailing
-		return max(0, table - scroller - before)
+		return max(PositionColumns.minName, table - scroller - before)
 	}
 }
 

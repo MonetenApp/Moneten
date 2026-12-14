@@ -907,6 +907,33 @@ struct AllDataTests {
 		#expect(earlier.holdings[0].comment == nil)
 	}
 
+	@Test("A very long comment of a holding survives the round trip exactly, and a holding whose comment was removed has none after it")
+	func holdingCommentRoundTrip() throws {
+		let source = try filledStore()
+		let ledger = try source.loadLedger()
+		let depot = try #require(ledger.accounts.first { $0.name == "Depot" })
+		let commented = try #require(ledger.holdings(of: [depot.id]).first)
+		// 2,000 lines with umlauts, a euro sign, and an empty line in between, about 100,000 characters: the sheet sets no limit.
+		let long = (1...2_000).map { $0 % 100 == 0 ? "" : "Zeile \($0): Nachkaufen unter 70 €, Rücksprache mit Erika Mustermann." }.joined(separator: "\n")
+		try source.setComment(long, ofHolding: commented.id)
+		let removed = Holding(accountID: depot.id, security: Security(name: "Muster Anleihe 2030", isin: "DE0000000002"), quantity: 1_000, isNominal: true,
+			nominalCurrency: "EUR", quote: Quote(amount: Decimal(string: "99.5")!, currency: nil, day: Day(year: 2026, month: 11, day: 13)))
+		try source.write { db in try HoldingRecord(removed).insert(db) }
+		try source.setComment("Verkaufen", ofHolding: removed.id)
+		try source.setComment(nil, ofHolding: removed.id)
+		let file = try source.exportAllData().json()
+		let json = try JSONSerialization.jsonObject(with: file) as! [String: Any]
+		let rows = json["holdings"] as! [[String: Any]]
+		// The file leaves the key out for a holding without a comment.
+		#expect(rows.first { $0["name"] as? String == "Muster Anleihe 2030" }.map { $0.keys.contains("comment") } == false)
+		let target = try emptyStore("target")
+		try target.importAllData(try AllData(json: file))
+		let after = try target.loadLedger()
+		let comments = Dictionary(uniqueKeysWithValues: after.holdings(of: after.accounts.map(\.id)).map { ($0.id, $0.comment) })
+		#expect(comments[commented.id] == .some(long))
+		#expect(comments[removed.id] == .some(nil))
+	}
+
 	@Test("The colors of the asset classes travel with the file, a file without them reads with the defaults, and a broken color is refused")
 	func assetClassColors() throws {
 		let file = try filledStore().exportAllData().json()

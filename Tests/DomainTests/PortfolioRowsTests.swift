@@ -189,6 +189,32 @@ struct PortfolioRowsTests {
 		}
 	}
 
+	@Test("Profit/Loss reads the profit of a position in US dollars as the row shows it in euros, the currency of its account")
+	func filterByGainInAccountCurrency() {
+		// 1 € = 1,25 US$. The bank sends quotes and purchase prices in US dollars and no market value, so the row converts both.
+		let rate = ExchangeRate(base: "EUR", quoted: "USD", rate: Decimal(string: "1.25")!)
+		func dollars(_ name: String, quote: Decimal, purchase: Decimal) -> Holding {
+			Holding(accountID: depot, security: Security(name: name), quantity: 10, quote: Quote(amount: quote, currency: "USD", day: Day(year: 2026, month: 11, day: 27)),
+				purchasePrice: Quote(amount: purchase, currency: "USD"), exchangeRate: rate)
+		}
+		// A profit of 0,006 US$, which shows as +0,01 US$ but as 0,00 € in the euro account.
+		let tiny = dollars("Muster Inc.", quote: Decimal(string: "100.0006")!, purchase: 100)
+		let profit = dollars("Beispiel Corp.", quote: 110, purchase: 100)
+		let loss = dollars("Example Holdings", quote: 90, purchase: 100)
+		#expect(tiny.gain(in: "EUR")?.amount == Money(minorUnits: 0, currency: "EUR"))
+		#expect(tiny.gain(in: "USD")?.amount == Money(minorUnits: 1, currency: "USD"))
+		#expect(profit.gain(in: "EUR")?.amount == Money(minorUnits: 8_000, currency: "EUR"))
+		#expect(loss.gain(in: "EUR")?.amount == Money(minorUnits: -8_000, currency: "EUR"))
+		let all = [tiny, profit, loss]
+		var filter = TransactionFilter()
+		filter.gain = .gains
+		#expect(names(filter.positions(of: all, currency: eur)) == ["Beispiel Corp."])
+		// The currency of the position would show the profit of 0,01 US$ under "Gains".
+		#expect(names(filter.positions(of: all) { _ in "USD" }) == ["Muster Inc.", "Beispiel Corp."])
+		filter.gain = .losses
+		#expect(names(filter.positions(of: all, currency: eur)) == ["Example Holdings"])
+	}
+
 	@Test("Outdated shows the positions with a quote older than the newest of their portfolio and the quotes of 0")
 	func filterByQuote() {
 		let current = Day(year: 2026, month: 11, day: 27)
