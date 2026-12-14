@@ -72,6 +72,17 @@ public struct BankDirectory: Sendable {
 		byCode[code]
 	}
 
+	/// The Bankleitzahl of a BIC, for "Connect..." of an account that has only a BIC: the lowest of the banks with
+	/// that BIC and a FinTS address, when all of them share one address. Banks with one BIC and different addresses
+	/// are different logins, so the user chooses. The BIC counts with all 11 characters, because the first 8 can name a
+	/// group of banks, such as the Sparkassen of one region.
+	public func code(bic: String) -> String? {
+		guard let wanted = BankAccountKey.bic11(bic) else { return nil }
+		let banks = entries.map(\.entry).filter { $0.bank.url != nil && $0.bank.bic.flatMap(BankAccountKey.bic11) == wanted }
+		guard Set(banks.compactMap(\.bank.url)).count == 1 else { return nil }
+		return banks.map(\.code).min()
+	}
+
 	/// The banks that the app reaches through FinTS: those with a FinTS address. Without a query they come
 	/// in the order of their names, and with one in the order of `search(_:)`.
 	public func reachable(_ query: String) -> [Entry] {

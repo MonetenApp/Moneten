@@ -42,6 +42,17 @@ public final class BankLookup {
 		state = Self.usable(bank)
 	}
 
+	/// Fills an empty entry with the Bankleitzahl of `bic`, for "Connect..." of an account that has only a BIC
+	/// ("Bank entry of an account with only a BIC"). An entry that the user typed meanwhile stays, and a BIC that
+	/// names no single bank leaves the entry empty. The step looks the new entry up as it looks up a typed one.
+	public func enter(bic: String) async {
+		guard entry.isEmpty else { return }
+		let code = try? await directory().code(bic: bic)
+		guard entry.isEmpty else { return }
+		if state == .searching { state = .none }
+		if let code { entry = code }
+	}
+
 	/// Looks up the bank of the entry. While the user types, `showingErrors` is false, so that half an
 	/// IBAN is not an error.
 	public func lookUp(showingErrors: Bool) async {

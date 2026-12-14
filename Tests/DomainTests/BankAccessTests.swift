@@ -212,10 +212,13 @@ struct BankAccessTests {
 		let giro = Self.migrated("Giro")
 		let ledger = Ledger(accounts: [depot, giro])
 		let listedGiro = Self.candidate("Girokonto", number: "202051")
-		#expect(ledger.setupMatch(for: listedGiro, listed: [listedGiro]) == .new)
+		// The row takes the migrated giro account, whose IBAN holds that number, and never the portfolio.
+		#expect(ledger.setupMatch(for: listedGiro, listed: [listedGiro]) == .connects(giro))
+		#expect(Ledger(accounts: [depot]).setupMatch(for: listedGiro, listed: [listedGiro]) == .new)
 		#expect(SetupListing([listedGiro], in: ledger).connecting(depot) == [:])
 		// Not even a choice that the picker could not offer connects them.
-		#expect(ledger.accountsToAdd([listedGiro], listed: [listedGiro], connecting: [listedGiro.id: depot.id]).map(\.id) == [listedGiro.id])
+		#expect(ledger.accountsToAdd([listedGiro], listed: [listedGiro], connecting: [listedGiro.id: depot.id]).map(\.id) == [giro.id])
+		#expect(Ledger(accounts: [depot]).accountsToAdd([listedGiro], listed: [listedGiro], connecting: [listedGiro.id: depot.id]).map(\.id) == [listedGiro.id])
 
 		var listedDepot = Self.candidate("Depot", iban: "DE02120300000000202051", number: "202051")
 		listedDepot.kind = .portfolio
@@ -225,6 +228,94 @@ struct BankAccessTests {
 		ibanDepot.kind = .portfolio
 		let listedIBAN = Self.candidate("Girokonto", iban: "DE02120300000000202051", number: "202051")
 		#expect(Ledger(accounts: [ibanDepot]).setupMatch(for: listedIBAN, listed: [listedIBAN]) == .new)
+	}
+
+	// MARK: Bank and number of an account
+
+	/// A migrated account as the source gives it: the IBAN, if any, as its account number and the BIC as its bank code.
+	static func exported(_ name: String, kind: AccountKind = .giro, iban: IBAN? = nil, number: String? = nil, bankCode: String? = "BYLADEM1001") -> Account {
+		Account(position: 0, name: name, kind: kind, source: .migrated, iban: iban, bic: bankCode, accountNumber: iban?.electronic ?? number, bankCode: bankCode)
+	}
+
+	/// An account as the FinTS setup lists it: the number of the bank, the Bankleitzahl of the access, and the BIC of the bank.
+	static func listed(_ name: String, kind: AccountKind = .giro, iban: IBAN? = nil, number: String, bic: String? = "BYLADEM1001") -> Account {
+		Account(position: 0, name: name, kind: kind, source: .bank, iban: iban, bic: bic, accountNumber: number, bankCode: "12030000",
+			accessID: accessID, remoteID: iban?.electronic ?? number)
+	}
+
+	@Test("A migrated account with its IBAN as account number and a BIC as bank code connects to the account that the bank lists without an IBAN")
+	func ibanAsAccountNumber() {
+		let giro = Self.exported("Giro", iban: "DE02120300000000202051")
+		let ledger = Ledger(accounts: [giro])
+		let listed = Self.listed("Girokonto", number: "0000202051")
+		#expect(ledger.setupMatch(for: listed, listed: [listed]) == .connects(giro))
+		#expect(ledger.accountsToAdd([listed], listed: [listed]).map(\.id) == [giro.id])
+		// Another number or another Bankleitzahl is another account.
+		let other = Self.listed("Girokonto", number: "202052")
+		#expect(ledger.setupMatch(for: other, listed: [other]) == .new)
+		var elsewhere = Self.listed("Girokonto", number: "202051")
+		elsewhere.bankCode = "10010010"
+		#expect(ledger.setupMatch(for: elsewhere, listed: [elsewhere]) == .new)
+	}
+
+	@Test("A migrated account with a number and a BIC connects to that number at a bank with the same BIC, all 11 characters of it",
+		arguments: [AccountKind.savings, .portfolio])
+	func numberAndBIC(kind: AccountKind) {
+		let migrated = Self.exported("Konto", kind: kind, number: "7654321")
+		let ledger = Ledger(accounts: [migrated])
+		for bic in ["BYLADEM1001", "byladem1001", " BYLADEM1001 "] {
+			let listed = Self.listed("Konto", kind: kind, number: "7654321", bic: bic)
+			#expect(ledger.setupMatch(for: listed, listed: [listed]) == .connects(migrated))
+		}
+		// The first 8 characters name a group of banks, such as the Sparkassen of one region, so the branch code counts.
+		for bic in ["BYLADEM1ERH", "BYLADEM1XXX", "BYLADEM1", "BYLADEMMXXX", nil] {
+			let listed = Self.listed("Konto", kind: kind, number: "7654321", bic: bic)
+			#expect(ledger.setupMatch(for: listed, listed: [listed]) == .new)
+		}
+		// The BIC only stands in for a Bankleitzahl that one side lacks: two Bankleitzahlen decide on their own.
+		var withCode = migrated
+		withCode.bankCode = "10010010"
+		let listed = Self.listed("Konto", kind: kind, number: "7654321")
+		#expect(Ledger(accounts: [withCode]).setupMatch(for: listed, listed: [listed]) == .new)
+	}
+
+	@Test("A BIC of 8 characters is the same as the one with XXX at its end")
+	func shortBIC() {
+		let migrated = Self.exported("Konto", kind: .savings, number: "7654321", bankCode: "MUSTDEFF")
+		let listed = Self.listed("Konto", kind: .savings, number: "7654321", bic: "MUSTDEFFXXX")
+		#expect(Ledger(accounts: [migrated]).setupMatch(for: listed, listed: [listed]) == .connects(migrated))
+	}
+
+	@Test("A savings account of one bank never connects to the same number at a Sparkasse whose BIC starts with the same 8 characters")
+	func bicGroup() {
+		let dkb = Self.exported("DKB TG", kind: .savings, number: "7654321")
+		var sparkasse = Self.listed("Sparkonto", kind: .savings, number: "7654321", bic: "BYLADEM1ERH")
+		sparkasse.bankCode = "76350000"
+		#expect(Ledger(accounts: [dkb]).setupMatch(for: sparkasse, listed: [sparkasse]) == .new)
+	}
+
+	@Test("A number of only zeros is no number and matches nothing")
+	func zeroNumber() {
+		let migrated = Self.exported("Konto", kind: .savings, number: "000")
+		let listed = Self.listed("Konto", kind: .savings, number: "0")
+		#expect(Ledger(accounts: [migrated]).setupMatch(for: listed, listed: [listed]) == .new)
+		let other = Self.listed("Konto", kind: .savings, number: "4711")
+		#expect(Ledger(accounts: [migrated]).setupMatch(for: other, listed: [other]) == .new)
+	}
+
+	@Test("A listed account with an IBAN matches a migrated account by its plain number also when the number inside the IBAN has more digits")
+	func plainNumberBesideIBAN() {
+		let migrated = Account(position: 0, name: "Giro", kind: .giro, source: .migrated, accountNumber: "1234567", bankCode: "12030000")
+		// The IBAN holds the number with the subaccount 00, as some banks build it.
+		let listed = Self.listed("Girokonto", iban: "DE91120300000123456700", number: "1234567")
+		#expect(Ledger(accounts: [migrated]).setupMatch(for: listed, listed: [listed]) == .connects(migrated))
+	}
+
+	@Test("The BIC never pairs a portfolio with an account of another type")
+	func numberAndBICKeepsPortfolioApart() {
+		let depot = Self.exported("Depot", kind: .portfolio, number: "7654321")
+		let listed = Self.listed("Konto", kind: .giro, number: "7654321")
+		#expect(Ledger(accounts: [depot]).setupMatch(for: listed, listed: [listed]) == .new)
 	}
 
 	/// The account after a refresh that reports the value of a securities account, as `Reconcile` makes it.

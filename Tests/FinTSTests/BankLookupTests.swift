@@ -154,4 +154,26 @@ struct BankLookupTests {
 		#expect(lookup.bank == Self.musterbank)
 		#expect(loads.withLock { $0 } == 2)
 	}
+
+	@Test("An empty entry takes the Bankleitzahl of a BIC, and an entry that the user typed meanwhile stays")
+	func entryOfBIC() async {
+		let lookup = BankLookup { Self.directory }
+		await lookup.enter(bic: "MUSTDEXXXXX")
+		#expect(lookup.entry == "12030000")
+
+		let typed = BankLookup {
+			try await Task.sleep(for: .milliseconds(50))
+			return Self.directory
+		}
+		let late = Task { await typed.enter(bic: "MUSTDEXXXXX") }
+		for _ in 0..<100 where typed.state != .searching { await Task.yield() }
+		typed.entry = "Beispiel"
+		await late.value
+		#expect(typed.entry == "Beispiel")
+
+		let unknown = BankLookup { Self.directory }
+		await unknown.enter(bic: "NONEDEXXXXX")
+		#expect(unknown.entry == "")
+		#expect(unknown.state == .none)
+	}
 }
