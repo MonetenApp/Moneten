@@ -271,7 +271,7 @@ public struct MoneyMoneyMigration: Sendable {
 			}
 			plan.notes += Self.ruleNotes(c, accountNumbers: accountNumbers)
 		}
-		plan.notes += try Self.groupSumNotes(rawAccounts)
+		try Self.markClosedAccounts(rawAccounts, plan: &plan, ledger: ledger, map: accountMap, reportNames: reportNames)
 		for portfolio in plan.portfolios {
 			let name = portfolio.name
 			plan.notes.append(portfolio.connected
@@ -629,37 +629,123 @@ public struct MoneyMoneyMigration: Sendable {
 		}
 	}
 
-	/// Lists the groups whose balance in MoneyMoney differs from the sum of their accounts.
-	/// MoneyMoney leaves closed accounts out of the sum of their group, and the export does not say
-	/// which accounts are closed.
-	static func groupSumNotes(_ raw: [[String: Any]]) throws -> [String] {
-		func balances(_ item: [String: Any]) throws -> [String: Decimal] {
-			var r: [String: Decimal] = [:]
+	/// What the balance of a group in the export says about the closed accounts directly in it.
+	enum ClosedAccounts: Equatable {
+		/// Exactly one set of the accounts of the group adds up to the difference: the source IDs of these accounts.
+		case found([String])
+		/// Several sets add up to the difference: the source IDs of every account in any of them.
+		case candidates([String])
+		/// No set adds up to the difference.
+		case unexplained
+		/// The group has more accounts with a balance than `closedSearchLimit`.
+		case notSearched
+	}
+
+	/// The most accounts with a balance in one group that `closedAccounts(_:)` tries every set of, about a million sets.
+	static let closedSearchLimit = 20
+
+	/// The source leaves closed accounts out of the balance of their group and adds the balance of a nested group, per
+	/// currency and without conversion, and its export has no key for a closed account. So the balances of the accounts
+	/// directly in a group, plus the balances of its nested groups, minus its own balance, are the balances of its closed
+	/// accounts. A closed account with a balance of zero leaves no trace. Each group with a difference gets one result,
+	/// in the order of the export.
+	static func closedAccounts(_ raw: [[String: Any]]) throws -> [(group: String, result: ClosedAccounts)] {
+		func balance(_ item: [String: Any]) throws -> [String: Int128] {
+			var r: [String: Int128] = [:]
 			let name = item["name"] as? String ?? ""
 			let what: Failure.Amount = (item["group"] as? Bool) == true ? .groupBalance(name) : .accountBalance(name)
 			for case let entry as [Any] in (item["balance"] as? [Any]) ?? [] where entry.count >= 2 {
 				if let amount = entry[0] as? Double, let currency = entry[1] as? String {
-					r[currency, default: 0] += try money(amount, currency, what).decimal
+					r[currency, default: 0] += Int128(try money(amount, currency, what).minorUnits)
 				}
 			}
-			return r
+			return r.filter { $0.value != 0 }
 		}
-		var notes: [String] = []
+		func adding(_ a: [String: Int128], _ b: [String: Int128], sign: Int128 = 1) -> [String: Int128] {
+			a.merging(b.mapValues { $0 * sign }, uniquingKeysWith: +).filter { $0.value != 0 }
+		}
+		var results: [(group: String, result: ClosedAccounts)] = []
 		for (i, item) in raw.enumerated() where (item["group"] as? Bool) == true {
 			let indentation = (item["indentation"] as? Int) ?? 0
-			var sum: [String: Decimal] = [:]
+			var difference = try balance(item).mapValues { -$0 }
+			var accounts: [(source: String, balance: [String: Int128])] = []
 			for child in raw[(i + 1)...] {
-				if ((child["indentation"] as? Int) ?? 0) <= indentation { break }
-				if (child["group"] as? Bool) == true { continue }
-				for (c, v) in try balances(child) { sum[c, default: 0] += v }
+				let depth = (child["indentation"] as? Int) ?? 0
+				if depth <= indentation { break }
+				guard depth == indentation + 1 else { continue }
+				let b = try balance(child)
+				difference = adding(difference, b)
+				if (child["group"] as? Bool) != true, !b.isEmpty, let source = child["uuid"] as? String { accounts.append((source, b)) }
 			}
-			let shown = try balances(item)
-			let currencies = Set(shown.keys).union(sum.keys)
-			if currencies.contains(where: { shown[$0, default: 0] != sum[$0, default: 0] }) {
-				notes.append(String(localized: "The group \"\(item["name"] as? String ?? "")\" has a different balance in MoneyMoney than the sum of its accounts. MoneyMoney leaves closed accounts out of the sum, and its export does not say which accounts are closed. Turn on \"The account has been closed\" in the settings of each closed account of this group."))
+			guard !difference.isEmpty else { continue }
+			guard accounts.count <= closedSearchLimit else {
+				results.append((item["name"] as? String ?? "", .notSearched))
+				continue
+			}
+			// Gray code: each step adds or removes one account, so every set costs one addition.
+			var sum: [String: Int128] = [:]
+			var matches = 0
+			var found = 0
+			var union = 0
+			for step in 1..<(1 << accounts.count) {
+				let k = step.trailingZeroBitCount
+				let set = step ^ (step >> 1)
+				sum = adding(sum, accounts[k].balance, sign: set & (1 << k) != 0 ? 1 : -1)
+				if sum == difference {
+					matches += 1
+					found = set
+					union |= set
+				}
+			}
+			let sources = { (mask: Int) in accounts.indices.filter { mask & (1 << $0) != 0 }.map { accounts[$0].source } }
+			let result: ClosedAccounts = switch matches {
+			case 0: .unexplained
+			case 1: .found(sources(found))
+			default: .candidates(sources(union))
+			}
+			results.append((item["name"] as? String ?? "", result))
+		}
+		return results
+	}
+
+	/// Marks the accounts that `closedAccounts(_:)` found as closed, when this run creates them, and names every group
+	/// with a difference. An account of an earlier run stays as the user left it, also when the user opened it again.
+	private static func markClosedAccounts(_ raw: [[String: Any]], plan: inout Plan, ledger: Ledger, map: [String: UUID],
+		reportNames: [String: String]) throws {
+		func names(_ sources: [String]) -> [String] { sources.map { "\"\(reportNames[$0] ?? "")\"" } }
+		for (group, result) in try closedAccounts(raw) {
+			switch result {
+			case let .found(sources):
+				var marked: [String] = []
+				var open: [String] = []
+				for source in sources {
+					guard let id = map[source] else { continue }
+					if let i = plan.accounts.firstIndex(where: { $0.id == id }) {
+						plan.accounts[i].isClosed = true
+						marked.append(source)
+					} else if ledger.account(id)?.isClosed == false {
+						open.append(source)
+					}
+				}
+				let markedNames = names(marked), openNames = names(open)
+				switch markedNames.count {
+				case 0: break
+				case 1: plan.notes.append(String(localized: "MoneyMoney leaves \(markedNames[0]) out of the balance of the group \"\(group)\", as it does with a closed account, so Moneten marked \(markedNames[0]) as closed. If it is open, turn off \"The account has been closed\" in its settings."))
+				default: plan.notes.append(String(localized: "MoneyMoney leaves \(markedNames.formatted(.list(type: .and))) out of the balance of the group \"\(group)\", as it does with closed accounts, so Moneten marked them as closed. If one of them is open, turn off \"The account has been closed\" in its settings."))
+				}
+				switch openNames.count {
+				case 0: break
+				case 1: plan.notes.append(String(localized: "MoneyMoney leaves \(openNames[0]) out of the balance of the group \"\(group)\", as it does with a closed account, but \(openNames[0]) is open in Moneten. If it is closed, turn on \"The account has been closed\" in its settings."))
+				default: plan.notes.append(String(localized: "MoneyMoney leaves \(openNames.formatted(.list(type: .and))) out of the balance of the group \"\(group)\", as it does with closed accounts, but they are open in Moneten. Turn on \"The account has been closed\" in the settings of each one that is closed."))
+				}
+			case let .candidates(sources):
+				plan.notes.append(String(localized: "The group \"\(group)\" has a different balance in MoneyMoney than the sum of its accounts, because MoneyMoney leaves closed accounts out. \(names(sources).formatted(.list(type: .or))) can explain the difference, so Moneten left them open. Turn on \"The account has been closed\" in the settings of each one that is closed."))
+			case .unexplained:
+				plan.notes.append(String(localized: "The group \"\(group)\" has a different balance in MoneyMoney than the sum of its accounts, and no set of its accounts adds up to the difference. Compare the accounts of this group with MoneyMoney."))
+			case .notSearched:
+				plan.notes.append(String(localized: "The group \"\(group)\" has a different balance in MoneyMoney than the sum of its accounts. MoneyMoney leaves closed accounts out of the sum, and its export does not say which accounts are closed. Turn on \"The account has been closed\" in the settings of each closed account of this group."))
 			}
 		}
-		return notes
 	}
 
 	/// An amount of the export, named by `what` in the error, such as the transaction 4711. A number that is

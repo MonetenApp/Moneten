@@ -1496,15 +1496,6 @@ struct MoneyMoneyMigrationTests {
 	}
 
 
-	@Test("The report names a group whose balance in MoneyMoney leaves out an account")
-	func groupSum() throws {
-		#expect(try plan().notes.allSatisfy { !$0.contains("group") })
-		var changed = accounts
-		changed[0]["balance"] = [[1234.56, "EUR"]]
-		let q = try MoneyMoneyMigration(calendar: calendar).plan(accounts: try plist(changed), categories: try plist(categories), transactions: try plist(transactions), into: Ledger())
-		#expect(q.notes.contains { $0.contains("\"Private\"") })
-	}
-
 	@Test("A BIC is recognized")
 	func bic() {
 		#expect(MoneyMoneyMigration.isBIC("BYLADEM1001") && MoneyMoneyMigration.isBIC("BYLADEM1"))

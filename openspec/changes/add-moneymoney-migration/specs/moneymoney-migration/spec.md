@@ -92,6 +92,49 @@ The app SHALL create the account groups and accounts of the source with their na
 - **THEN** the header shows the notice "This account has no bank access yet, so it cannot be refreshed."
 - **AND** the notice has "Connect..." as a button filled with the blue of the system and a white label, at the normal size of a button, also in a window that is not active
 
+### Requirement: Closed accounts of a group
+
+The app SHALL mark a migrated account as closed when its group shows that the source leaves it out of the balance of the group, and exactly one set of the accounts directly in the group explains the difference. The source leaves closed accounts out of the balance of their group, adds the balance of each nested group, and compares per currency in minor units without conversion. The report names every group with a difference. It names each account that the app marked as closed and says how to undo it. When several sets of accounts explain the difference, the app marks none and the report names every account of these sets. An account that an earlier run created keeps its state, and the report names it while it is open.
+
+#### Scenario: One closed account
+
+- **GIVEN** the source has the group "Private" with a balance of 1.734,56 € and the accounts "Giro" with 1.234,56 €, "Savings" with 500,00 €, and "Giro (alt)" with 80,00 €
+- **WHEN** the migration finishes
+- **THEN** "Giro (alt)" is closed, and "Giro" and "Savings" are open
+- **AND** the report says that the source leaves "Giro (alt)" out of the balance of "Private", that the app marked it as closed, and that turning off "The account has been closed" in its settings undoes the mark
+
+#### Scenario: Several sets explain the difference
+
+- **GIVEN** the source has the group "Private" with a balance of 1.280,00 € and the accounts "Giro" with 1.000,00 €, "Old 1" with 30,00 €, "Old 2" with 50,00 €, "Old 3" with 80,00 €, and "Savings" with 200,00 €
+- **WHEN** the migration finishes
+- **THEN** every account is open
+- **AND** the report says that "Old 1", "Old 2", or "Old 3" can explain the difference of "Private" and asks to turn on "The account has been closed" for each one that is closed
+
+#### Scenario: A nested group
+
+- **GIVEN** the group "Private" with 1.300,00 € holds the account "Giro" with 1.000,00 € and the group "Old" with 300,00 €, and "Old" holds "Savings" with 300,00 € and "Giro (alt)" with 80,00 €
+- **WHEN** the migration finishes
+- **THEN** "Giro (alt)" is closed, and the report names it for "Old" and names no difference for "Private"
+
+#### Scenario: No set explains the difference
+
+- **GIVEN** the group "Private" with 1.000,02 € holds "Giro" with 1.000,00 € and "Savings" with 0,01 €
+- **WHEN** the migration finishes
+- **THEN** every account is open, and the report says that no set of the accounts of "Private" adds up to the difference
+
+#### Scenario: A large group
+
+- **GIVEN** the group "Private" holds 21 accounts with a balance other than zero, and its balance differs from their sum
+- **WHEN** the migration finishes
+- **THEN** every account is open, and the report asks to turn on "The account has been closed" for each closed account of "Private"
+
+#### Scenario: A later run
+
+- **GIVEN** an earlier run marked "Giro (alt)" as closed and the user opened it again
+- **WHEN** the migration runs again with the same export
+- **THEN** "Giro (alt)" stays open, and the report says that the source leaves it out of the balance of "Private" while it is open in the app
+- **AND** once the user closes it again, a later run names no difference for "Private"
+
 ### Requirement: Categories
 
 The app SHALL create the categories and category groups of the source with their names, order, and nesting. The default category of the source maps to "Uncategorized". A category that already exists at the same place in the tree is used and not created twice.
