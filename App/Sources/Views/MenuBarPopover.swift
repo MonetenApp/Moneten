@@ -80,6 +80,7 @@ struct MenuBarAccountRow: View {
 		let newCount = model.ledger.newTransactionCounts[account.id] ?? 0
 		HStack(spacing: 6) {
 			Label { Text(account.name).lineLimit(1).atLeastEllipsisWide() } icon: { AccountIcon(account: account) }
+				.connectionNote(of: account)
 			if newCount > 0 {
 				Text("\(newCount)")
 					.font(.caption.weight(.semibold))
