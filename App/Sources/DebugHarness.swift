@@ -1186,6 +1186,35 @@ final class DebugHarness {
 				}
 				log("columnwidth", ("widths", .list(table.tableColumns.map { .count(Int($0.width)) })))
 			}
+		#if DEBUG || PERF_HARNESS
+		// "hide <id>" and "show <id>" change the visibility of a column of the transaction table by its customization ID,
+		// as the header menu of a table does. "move <id> <index>" moves a column to that index, as a drag of its header
+		// does. Each logs the IDs of the visible columns in their order, the x of each column, and the x of each cell of the
+		// second row (#529).
+		case "columns":
+			let parts = argument.split(separator: " ").map(String.init)
+			switch parts.first {
+			case "hide" where parts.count == 2: model.transactionColumns[visibility: parts[1]] = .hidden
+			case "show" where parts.count == 2: model.transactionColumns[visibility: parts[1]] = .visible
+			case "move" where parts.count == 3:
+				for table in transactionTables() {
+					guard let from = table.tableColumns.firstIndex(where: { columnID($0) == parts[1] }), let to = Int(parts[2]) else { continue }
+					table.moveColumn(from, toColumn: to)
+					// A window of the harness is not in front, and there the cells of a row kept their old places after the move.
+					table.reloadData()
+				}
+			default: break
+			}
+			Task {
+				try? await Task.sleep(for: .milliseconds(300))
+				for table in transactionTables() {
+					let shown = table.tableColumns.filter { !$0.isHidden }
+					log("columns", ("shown", .list(shown.map { .choice(columnID($0), of: ["date", "name", "amount"]) })),
+						("columnX", .list(table.tableColumns.indices.map { .count(Int(table.rect(ofColumn: $0).minX)) })),
+						("cellX", .list(table.tableColumns.indices.map { table.view(atColumn: $0, row: 1, makeIfNecessary: false).map { .count(Int($0.frame.minX)) } ?? .presence(false) })))
+				}
+			}
+		#endif
 		// "end" scrolls past the last row to the lines of the active filters.
 		case "scrolltable":
 			if argument == "end" {
@@ -2321,6 +2350,18 @@ final class DebugHarness {
 	/// SwiftUI gives a column a new random identifier in each run, so the harness finds a table by the title of a column,
 	/// in the language of this run.
 	func transactionTables() -> [NSTableView] { tables(withColumn: String(localized: "Amount")) }
+
+	#if DEBUG || PERF_HARNESS
+	/// The customization ID of a column of the transaction table, found by its title, which follows the language.
+	private func columnID(_ column: NSTableColumn) -> String {
+		switch column.title {
+		case String(localized: "Date"): "date"
+		case String(localized: "Name / Purpose"): "name"
+		case String(localized: "Amount"): "amount"
+		default: ""
+		}
+	}
+	#endif
 
 	/// The tables of positions in all windows.
 	func holdingsTables() -> [NSTableView] { tables(withColumn: String(localized: "Quantity")) }
