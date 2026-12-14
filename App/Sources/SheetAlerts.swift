@@ -138,6 +138,10 @@ final class SheetAlerts {
 		if let action = message.action {
 			panel.addButton(withTitle: action.title)
 			panel.addButton(withTitle: String(localized: "Cancel"))
+		} else {
+			// The OK button that NSAlert adds to an alert without buttons ends the sheet with the response 0, not with
+			// `alertFirstButtonReturn`, so its own button gives the click a known response.
+			panel.addButton(withTitle: String(localized: "OK"))
 		}
 		self.panel = panel
 		shown = message.id
@@ -147,8 +151,11 @@ final class SheetAlerts {
 			shown = nil
 			closing = panel.window
 			didClose(panel.window)
-			// Only a button removes the message here. `closeFirst` removed it already, and a hidden one stays first.
-			if response == .alertFirstButtonReturn || response == .alertSecondButtonReturn, line.first?.id == message.id {
+			// Every close but `.abort` is an answer and removes the message here, also one with a response that AppKit
+			// chose. An answer that left the message first showed the alert again after each OK, without end.
+			// `closeFirst` removed it already, and a hidden one, closed with `.abort` at the lock or for the dialog of the
+			// bank, stays first.
+			if response != .abort, line.first?.id == message.id {
 				line.removeFirst()
 				if line.isEmpty { Trail.log("alert closed") }
 			}
