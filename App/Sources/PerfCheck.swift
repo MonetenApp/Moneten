@@ -459,6 +459,50 @@ struct PerfScenario {
 				c.model.filter.groupsByAssetClass = false
 				await c.settle()
 			}),
+		// 500 positions with a comment each: the first draw of their rows, each with the speech bubble and the comment as its
+		// tooltip, a scroll through all of them, a click that opens the long comment of the first, and a narrower and a wider
+		// window with the open row, which measures the comment again at each width (#619, #620).
+		PerfScenario(name: "comments-on-many-positions", budget: halfSecond,
+			setUp: { c in
+				await c.model.addOfflineAccount(name: "Perf Comment Depot", kind: .portfolio, currency: "EUR", groupID: nil)
+				guard let depot = c.model.ledger.accounts.first(where: { $0.name == "Perf Comment Depot" }) else { return }
+				try? await c.model.sync.deliver(depot.id, RefreshResult(balance: nil, transactions: nil, isPortfolio: true, holdings: PerfScenario.bought(depot.id, 500, losses: 100)))
+				// A refresh drops a comment of the source, so each comment goes in as the sheet stores it, while another view shows.
+				for (i, h) in c.model.ledger.holdings(of: [depot.id]).sorted(by: Holding.isOrdered).enumerated() {
+					c.model.setComment(i == 0 ? PerfScenario.longComment : "Sparplan \(i), 50 € am 1.", ofPosition: h.id)
+				}
+				await c.settle()
+			},
+			run: { c in
+				guard let depot = c.model.ledger.accounts.first(where: { $0.name == "Perf Comment Depot" }),
+					let first = c.model.ledger.holdings(of: [depot.id]).sorted(by: Holding.isOrdered).first else { return c.fail("the portfolio is missing") }
+				if first.comment != PerfScenario.longComment { c.fail("the long comment did not reach the ledger") }
+				await c.select("Perf Comment Depot")
+				guard let table = c.harness.holdingsTables().first, let window = table.window else { return c.fail("the portfolio shows no table of positions") }
+				if table.numberOfRows != 500 { c.fail("the portfolio does not show its 500 positions", ("rows", .count(table.numberOfRows))) }
+				table.scrollRowToVisible(table.numberOfRows - 1)
+				await c.settle()
+				table.scrollRowToVisible(0)
+				await c.settle()
+				let closed = table.rect(ofRow: 0).height
+				c.model.clickPosition(first.id, in: c.model.tableKey)
+				await c.settle()
+				let opened = table.rect(ofRow: 0).height
+				if opened <= closed { c.fail("the open position does not show its comment", ("closed", .count(Int(closed))), ("open", .count(Int(opened)))) }
+				// The smallest main window, which wraps the comment into more lines, and the frame from before, which gives them back.
+				let frame = window.frame
+				window.setContentSize(NSSize(width: 900, height: 560))
+				await c.settle()
+				let narrow = table.rect(ofRow: 0).height
+				if narrow <= opened { c.fail("the narrow window did not measure the comment again", ("open", .count(Int(opened))), ("narrow", .count(Int(narrow)))) }
+				window.setFrame(frame, display: true)
+				await c.settle()
+				let wide = table.rect(ofRow: 0).height
+				if wide != opened { c.fail("the wide window did not give the lines back", ("open", .count(Int(opened))), ("wide", .count(Int(wide)))) }
+				if c.harness.holdingsTables().first.map(ObjectIdentifier.init) != ObjectIdentifier(table) { c.fail("the comment started the table over") }
+				c.model.clickPosition(first.id, in: c.model.tableKey)
+				await c.settle()
+			}),
 		// A refresh in which the bank sends another class for a shown position, while the filter "Asset class" is on, starts
 		// the table of positions over. When the class of the filter loses its last position, the filter goes back to "Show
 		// All" with the same new table.
@@ -896,6 +940,10 @@ struct PerfScenario {
 				quote: Quote(amount: Decimal(100 + i), currency: "EUR", day: Day.today()))
 		}
 	}
+
+	/// A comment of about 3,000 characters, which an open position wraps into a dozen lines or more.
+	static let longComment = (1...24).map { "Notiz \($0): Nachkaufen unter 70 €, wenn der Kurs nach der Hauptversammlung fällt, und die Dividende im Mai prüfen." }
+		.joined(separator: " ")
 
 	/// `positions(_:_:)` bought at 90 euros each below their quotes of 100 euros or more, so each of them is in profit, except
 	/// the first `losses`, quoted at 50 euros.

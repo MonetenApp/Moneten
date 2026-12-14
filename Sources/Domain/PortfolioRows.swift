@@ -43,8 +43,8 @@ extension Holding {
 
 extension TransactionFilter {
 	/// The positions of `holdings`, all those of the view, that the list shows: those of the selected asset class, profit
-	/// or loss, and quote whose name, ISIN, or security number contains the search text. `currency` gives the currency of
-	/// the account of a position, in which the row shows its profit or loss.
+	/// or loss, and quote whose name, ISIN, security number, or comment contains the search text. `currency` gives the
+	/// currency of the account of a position, in which the row shows its profit or loss.
 	public func positions(of holdings: [Holding], currency: (Holding) -> String) -> [Holding] {
 		let search = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
 		let oldDays = quote == .outdated ? Holding.oldQuoteDays(in: holdings) : [:]

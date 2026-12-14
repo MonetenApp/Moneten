@@ -237,7 +237,8 @@ struct HeaderIcon: View {
 	}
 }
 
-/// A menu of a filter bar: its label, and the menu with the chosen entry as its title.
+/// A menu of a filter bar: its label, and the menu with the chosen entry as its title. VoiceOver reads the label as the
+/// name of the menu and the chosen entry as its value, so "Profit/Loss" and "Quote" are told apart at "Show All".
 struct FilterMenu<Content: View>: View {
 	let label: LocalizedStringKey
 	let title: String
@@ -251,10 +252,13 @@ struct FilterMenu<Content: View>: View {
 
 	var body: some View {
 		HStack(spacing: 4) {
-			Text(label).foregroundStyle(Palette.detail).fixedSize()
+			// The menu names itself with the label, so VoiceOver skips the text.
+			Text(label).foregroundStyle(Palette.detail).fixedSize().accessibilityHidden(true)
 			Menu(title) { content }
 				.menuStyle(.borderlessButton)
 				.fixedSize()
+				.accessibilityLabel(Text(label))
+				.accessibilityValue(title)
 		}
 		.hoverHighlight()
 	}
