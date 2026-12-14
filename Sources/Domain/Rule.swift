@@ -58,13 +58,6 @@ public struct RuleSubject: Sendable {
 		}
 	}
 
-	/// The texts that a regular expression reads: an account in each of its forms, any other field as it is. The forms are
-	/// made when the first regular expression reads the field, so many rules parse an IBAN once.
-	func patternTexts(of field: RuleField) -> [String] {
-		guard field == .localAccount || field == .remoteAccount else { return text(of: field) }
-		return derived.patternTexts(of: field) { text(of: field).flatMap(IBAN.patternTexts) }
-	}
-
 	func text(of field: RuleField) -> [String] {
 		switch field {
 		case .name: [name]
@@ -81,13 +74,12 @@ public struct RuleSubject: Sendable {
 	}
 }
 
-/// The amount, the folded words, and the account forms of one `RuleSubject`, made on first use. A subject usually stays on
+/// The amount and the folded words of one `RuleSubject`, made on first use. A subject usually stays on
 /// one thread, so the lock is never contended.
 private final class Derived: Sendable {
 	private struct Values {
 		var amount: Decimal?
 		var words: [RuleField: [[Substring]]] = [:]
-		var patternTexts: [RuleField: [String]] = [:]
 	}
 
 	private let values = Mutex(Values())
@@ -107,13 +99,6 @@ private final class Derived: Sendable {
 		let words = fold()
 		values.withLock { $0.words[field] = words }
 		return words
-	}
-
-	func patternTexts(of field: RuleField, _ make: () -> [String]) -> [String] {
-		if let texts = values.withLock({ $0.patternTexts[field] }) { return texts }
-		let texts = make()
-		values.withLock { $0.patternTexts[field] = texts }
-		return texts
 	}
 }
 
@@ -182,6 +167,10 @@ public struct RegexBox: @unchecked Sendable {
 	/// field takes this answer, found at the first empty field of a run under the watch of the run. The parser runs no
 	/// regular expression, so a rule with many of them costs no watched call each time it is read.
 	let matchesEmpty = EmptyTextAnswer()
+	/// Many rows share a counterparty or an own account, so the answer for each account text is kept for the life of the
+	/// parsed rule, one run. A count over 50,000 rows of 500 counterparties otherwise parsed 50,000 IBANs and made
+	/// 100,000 calls, for 1,000 different texts (issue #625).
+	let accountAnswers = AccountAnswers()
 }
 
 /// Whether a regular expression of one parsed rule matches the empty text, once it is known. The categorizer can test
@@ -198,6 +187,16 @@ final class EmptyTextAnswer: Sendable {
 	}
 
 	func store(_ found: Bool) { answer.store(found ? 2 : 1, ordering: .relaxed) }
+}
+
+/// Whether a regular expression of one parsed rule matches each account text, in any of its forms, once it is known. The
+/// categorizer can test one rule on more than one thread, so it is locked.
+final class AccountAnswers: Sendable {
+	private let answers = Mutex<[String: Bool]>([:])
+
+	func answer(for text: String) -> Bool? { answers.withLock { $0[text] } }
+
+	func store(_ found: Bool, for text: String) { answers.withLock { $0[text] = found } }
 }
 
 /// One call of a regular expression on one text: whether it matched, the processor time it took, and whether it
@@ -407,6 +406,17 @@ public struct Rule: Sendable {
 			if stop?.position == nil { box.matchesEmpty.store(found) }
 			return found
 		}
+
+		/// Whether the regular expression matches an account text as stored or, for a valid IBAN, in one of its other
+		/// forms. The answer for an ASCII text is kept, as the search keeps it: Swift calls some other texts equal that a
+		/// regular expression tells apart.
+		mutating func matches(_ box: RegexBox, account: String) -> Bool {
+			let kept = isCacheable(account)
+			if kept, let known = box.accountAnswers.answer(for: account) { return known }
+			let found = IBAN.patternTexts(of: account).contains { $0.isEmpty ? matchesEmpty(box) : firstMatch(box, $0) }
+			if kept, stop?.position == nil { box.accountAnswers.store(found, for: account) }
+			return found
+		}
 	}
 
 	private static func evaluate(_ e: RuleExpression, _ s: RuleSubject, watch: inout Watch) -> Bool {
@@ -423,7 +433,11 @@ public struct Rule: Sendable {
 		case let .regex(box, field):
 			let fields = field.map { [$0] } ?? RuleField.unqualified
 			for f in fields {
-				for text in s.patternTexts(of: f) where text.isEmpty ? watch.matchesEmpty(box) : watch.firstMatch(box, text) { return true }
+				if f == .localAccount || f == .remoteAccount {
+					for account in s.text(of: f) where watch.matches(box, account: account) { return true }
+				} else {
+					for text in s.text(of: f) where text.isEmpty ? watch.matchesEmpty(box) : watch.firstMatch(box, text) { return true }
+				}
 			}
 			return false
 		case let .phrase(patterns, field):

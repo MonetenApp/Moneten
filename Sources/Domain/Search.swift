@@ -647,8 +647,8 @@ private struct AmountBounds {
 /// Whether two texts that Swift calls equal are also equal for a regular expression. Swift calls "é" and "e" with a
 /// combining accent equal, and a bridged text with an unpaired UTF-16 surrogate equal to one with a replacement
 /// character, but a regular expression tells them apart. ASCII has neither case, and an IBAN or an account number is
-/// ASCII, so the caches of a pass keep only ASCII texts.
-private func isCacheable(_ text: String) -> Bool { text.utf8.allSatisfy { $0 < 0x80 } }
+/// ASCII, so the caches of a search pass and of a parsed rule keep only ASCII texts.
+func isCacheable(_ text: String) -> Bool { text.utf8.allSatisfy { $0 < 0x80 } }
 
 /// The texts that a regular expression reads for each distinct account text, `IBAN.patternTexts(of:)` made once per
 /// search pass. A pass runs on one thread.
