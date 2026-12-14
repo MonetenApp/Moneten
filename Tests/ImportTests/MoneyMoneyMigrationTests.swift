@@ -1378,6 +1378,42 @@ struct MoneyMoneyMigrationTests {
 		#expect(ledger.accountsToAdd([first, second], listed: [first, second], connecting: [first.id: sparen.id]).map(\.id) == [sparen.id, second.id])
 	}
 
+	@Test("A giro account, a savings account, and a portfolio of the export connect to the accounts that the bank lists without an IBAN")
+	func connectWithoutListedIBAN() throws {
+		let source: [[String: Any]] = [
+			["uuid": "A1", "name": "Giro", "group": false, "indentation": 0, "type": "Giro account", "accountNumber": "DE02120300000000202051",
+				"bankCode": "BYLADEM1001", "currency": "EUR", "portfolio": false, "balance": [[1234.56, "EUR"]]],
+			["uuid": "T1", "name": "Tagesgeld", "group": false, "indentation": 0, "type": "Savings account", "accountNumber": "7654321",
+				"bankCode": "BYLADEM1001", "currency": "EUR", "portfolio": false, "balance": [[100.0, "EUR"]]],
+			["uuid": "D1", "name": "Depot", "group": false, "indentation": 0, "type": "Portfolio", "accountNumber": "7654322",
+				"bankCode": "BYLADEM1001", "currency": "EUR", "portfolio": true, "balance": [[10000.0, "EUR"]]],
+		]
+		let p = try MoneyMoneyMigration(calendar: calendar).plan(accounts: try plist(source), categories: try plist(categories),
+			transactions: try plist(["transactions": [] as [Any]]), into: Ledger())
+		let ledger = Ledger(accounts: p.accounts)
+		let giro = try #require(p.accounts.first { $0.name == "Giro" })
+		#expect(giro.accountNumber == "DE02120300000000202051" && giro.bankCode == "BYLADEM1001" && giro.iban == "DE02120300000000202051")
+		let listed = [("Girokonto", AccountKind.giro, "0000202051"), ("Tagesgeld", .savings, "7654321"), ("Depot", .portfolio, "7654322")].map { name, kind, number in
+			Account(position: 0, name: name, kind: kind, source: .bank, bic: "BYLADEM1001", accountNumber: number, bankCode: "12030000", accessID: UUID(), remoteID: number)
+		}
+		#expect(listed.map { ledger.setupMatch(for: $0, listed: listed) } == p.accounts.map { .connects($0) })
+		#expect(ledger.accountsToAdd(listed, listed: listed).map(\.id) == p.accounts.map(\.id))
+	}
+
+	@Test("An account of the export with its IBAN as account number goes into the FinTS account that has no IBAN")
+	func migrateIntoAccountWithoutIBAN() throws {
+		let fints = Account(position: 0, name: "Girokonto", kind: .giro, source: .bank, bic: "BYLADEM1001", accountNumber: "202051", bankCode: "12030000",
+			accessID: UUID(), remoteID: "202051")
+		let p = try plan(into: Ledger(accounts: [fints]))
+		#expect(!p.accounts.contains { $0.name == "Giro" })
+		#expect(p.sources.first { $0.sourceID == "A1" }?.accountID == fints.id)
+		#expect(p.transactions.filter { $0.accountID == fints.id }.count == 3)
+		// Another account number at the same bank stays apart.
+		var other = fints
+		other.accountNumber = "202052"
+		#expect(try plan(into: Ledger(accounts: [other])).accounts.contains { $0.name == "Giro" })
+	}
+
 	@Test("Export errors name a refused permission, a lock, a stopped process, or another failure")
 	func exporterFailures() {
 		#expect(MoneyMoneyExporter.Failure.of(code: -1743, message: "Not authorized") == .notAllowed)

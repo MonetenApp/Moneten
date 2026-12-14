@@ -460,12 +460,14 @@ public struct MoneyMoneyMigration: Sendable {
 			let color = (item["icon"] as? Data).flatMap(Self.iconColor)
 			defer { if let id = map[source] { plan.sources.append(SourceAccount(sourceID: source, name: name, accountID: id, balance: balanceMinor.map { Money(minorUnits: $0, currency: currency) })) } }
 			// The MoneyMoney identifier decides. IBAN or account number match only accounts without one,
-			// so that two MoneyMoney accounts with the same IBAN stay apart.
+			// so that two MoneyMoney accounts with the same IBAN stay apart. Bank and number compare as the setup
+			// compares them, so a German IBAN in `accountNumber` finds an account that its bank listed without an IBAN.
+			let key = BankAccountKey(iban: iban, accountNumber: number, bankCode: bankCode, bic: bic)
 			if var existing = ledger.accounts.first(where: { $0.sourceID == source }) ?? ledger.accounts.first(where: { a in
 				a.sourceID == nil && (
 					(iban != nil && a.iban == iban)
 						|| (invalidIBAN != nil && a.iban == nil && a.accountNumber.map { TextFolding.accountKey($0) } == invalidIBAN)
-						|| (bankCode != nil && number != nil && a.bankCode == bankCode && a.accountNumber == number))
+						|| (key.namesBank && a.bankAccountKey.matches(key)))
 			}) {
 				map[source] = existing.id
 				plan.skippedAccounts += 1

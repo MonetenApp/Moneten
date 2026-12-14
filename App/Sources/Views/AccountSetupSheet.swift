@@ -117,6 +117,8 @@ final class AccountSetup {
 		}
 		// The bank step looks up the entry as soon as it shows.
 		if let account { lookup.entry = account.setupEntry }
+		// An account with only a BIC, such as a migrated portfolio, starts with the Bankleitzahl of its BIC.
+		if let account, lookup.entry.isEmpty, let bic = account.bic { Task { [lookup] in await lookup.enter(bic: bic) } }
 	}
 
 	/// Takes the bank of the access from the bank directory, with its BIC and place, and returns it. Until the

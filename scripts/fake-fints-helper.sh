@@ -26,6 +26,8 @@
 # places, and a bond with a nominal amount and accrued interest; all but the share in US dollars with a CFI code
 # of their asset class), "Leeres Depot", which is empty, and
 # "Fondsdepot", which the bank does not offer through FinTS.
+# The login "ohneiban" lists "Girokonto" by its number 0000202051, "Tagesgeld", and "Depot" (7654321), all without an IBAN
+# and a BIC, as a bank can list its accounts, so the setup compares them by number and Bankleitzahl.
 # The login "langtext" lists only "Tagesgeld". Its refresh sends the transactions of "Tagesgeld" with the
 # error 9210 of the balance request, and then a notice of 100 lines. The refresh of the login "wartung" sends a
 # notice about maintenance and then fails the login with 9800. The login "setupwartung" does the same in the setup.
@@ -162,6 +164,11 @@ case "$cmd" in
 	;;
 	*'"user":"unterkonten"'*)
 		echo '{"type":"accounts","accounts":[{"number":"9","subnumber":"01","product":"Sparkonto","kind":"10","currency":"EUR"},{"number":"9","subnumber":"02","product":"Sparkonto Plus","kind":"10","currency":"EUR"}]}'
+		echo '{"type":"state","data":"MA=="}'
+		exit 0
+	;;
+	*'"user":"ohneiban"'*)
+		echo '{"type":"accounts","accounts":[{"number":"0000202051","product":"Girokonto","kind":"1","owner":"Erika Mustermann","currency":"EUR"},{"number":"1234567890","product":"Tagesgeld","kind":"10","owner":"Erika Mustermann","currency":"EUR"},{"number":"7654321","product":"Depot","kind":"30","owner":"Erika Mustermann","currency":"EUR"}]}'
 		echo '{"type":"state","data":"MA=="}'
 		exit 0
 	;;

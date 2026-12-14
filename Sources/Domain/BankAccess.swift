@@ -151,11 +151,10 @@ extension Ledger {
 	/// connection is established: a refresh of the same login can make it a portfolio, and a setup of that
 	/// login lists it with a new access ID that the store replaces by the known one.
 	fileprivate static func isSame(_ account: Account, as candidate: Account) -> Bool {
-		func number(_ a: Account) -> String? { a.accountNumber.map { String($0.drop { $0 == "0" }) } }
 		guard account.currency == candidate.currency else { return false }
 		guard account.accessID != nil || (account.kind == .portfolio) == (candidate.kind == .portfolio) else { return false }
 		if let mine = account.iban, let theirs = candidate.iban { return mine == theirs }
-		guard account.bankCode == candidate.bankCode, let mine = number(account), mine == number(candidate) else { return false }
+		guard account.bankAccountKey.matches(candidate.bankAccountKey) else { return false }
 		return account.remoteID.map { $0 == candidate.remoteID } ?? true
 	}
 
@@ -191,6 +190,64 @@ extension Ledger {
 			return account
 		}
 	}
+}
+
+// MARK: Bank and number of an account
+
+/// The bank and the number of an account, as two accounts compare when they do not both have an IBAN
+/// ("Bank and number of an account"). A source can give the IBAN of an account as its account number and the
+/// BIC as its bank code, and a bank can list an account without its IBAN, so a German IBAN gives a Bankleitzahl
+/// and a number, and the BIC stands in for a Bankleitzahl that one side lacks. The setup and the migration
+/// compare by this one key, so an account that one of them pairs the other pairs too.
+public struct BankAccountKey: Sendable {
+	/// The 8 digits of the bank code, else the Bankleitzahl inside a German IBAN.
+	let bankleitzahl: String?
+	/// The first 8 characters of the BIC in capitals: the bank and its place, without the branch.
+	let bic: String?
+	/// A bank code that is neither a Bankleitzahl nor a BIC, as stored.
+	let otherBankCode: String?
+	/// The account numbers without leading zeros: the stored one and the one inside a German IBAN. They can differ,
+	/// because some banks put the subaccount into the IBAN.
+	let numbers: Set<String>
+
+	public init(iban: IBAN?, accountNumber: String?, bankCode: String?, bic: String?) {
+		let numberIBAN = accountNumber.flatMap(IBAN.init)
+		let ibans = [iban, numberIBAN].compactMap(\.self)
+		let isBankleitzahl = bankCode.map { $0.count == 8 && $0.allSatisfy { $0.isASCII && $0.isNumber } } ?? false
+		bankleitzahl = isBankleitzahl ? bankCode : ibans.lazy.compactMap(\.germanBankCode).first
+		let codeBIC = bankCode.flatMap(Self.bic8)
+		self.bic = bic.flatMap(Self.bic8) ?? codeBIC
+		otherBankCode = isBankleitzahl || codeBIC != nil ? nil : bankCode
+		let plain = numberIBAN == nil ? accountNumber : nil
+		numbers = Set(([plain] + ibans.map(\.germanAccountNumber)).compactMap { $0.map { String($0.drop { $0 == "0" }) } })
+	}
+
+	/// Whether the key names a bank at all. Without one, only the number is left to compare.
+	public var namesBank: Bool { bankleitzahl != nil || bic != nil || otherBankCode != nil }
+
+	/// The same number at the same bank: by the Bankleitzahl when both have one, else by the BIC when both have one.
+	/// Two keys without a Bankleitzahl and a BIC compare their bank codes as stored, so two accounts without any
+	/// bank code match by the number alone, as an account of an extension does.
+	public func matches(_ other: BankAccountKey) -> Bool {
+		guard !numbers.isDisjoint(with: other.numbers) else { return false }
+		if let mine = bankleitzahl, let theirs = other.bankleitzahl { return mine == theirs }
+		if let mine = bic, let theirs = other.bic { return mine == theirs }
+		guard bankleitzahl == nil, other.bankleitzahl == nil, bic == nil, other.bic == nil else { return false }
+		return otherBankCode == other.otherBankCode
+	}
+
+	/// The first 8 characters of a BIC in capitals, or nil for text that is no BIC: 8 or 11 letters and digits, of which
+	/// the first 6 are letters.
+	public static func bic8(_ text: String) -> String? {
+		let s = text.trimmingCharacters(in: .whitespaces).uppercased()
+		guard s.count == 8 || s.count == 11, s.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }), s.prefix(6).allSatisfy(\.isLetter) else { return nil }
+		return String(s.prefix(8))
+	}
+}
+
+extension Account {
+	/// The bank and the number that the setup and the migration compare when the two accounts do not both have an IBAN.
+	public var bankAccountKey: BankAccountKey { BankAccountKey(iban: iban, accountNumber: accountNumber, bankCode: bankCode, bic: bic) }
 }
 
 // MARK: Refresh commands

@@ -539,13 +539,43 @@ The app SHALL recognize accounts, categories, and transactions from an earlier r
 
 ### Requirement: Migration into a database with accounts
 
-The app SHALL match an account of the source with an existing account of the app by IBAN, or by bank code and account number. Transactions go into the matched account, and transactions that the account already holds are skipped. Accounts without a match are created.
+The app SHALL match an account of the source with an existing account of the app by IBAN, or by bank code and account number. Transactions go into the matched account, and transactions that the account already holds are skipped. Accounts without a match are created. Bank code and account number compare as "Bank and number of an account" states.
 
 #### Scenario: Account already set up through FinTS
 
 - **GIVEN** the app has a FinTS account with the IBAN DE02120300000000202051 and transactions since August 2026, and the source has the same account with transactions since 2014
 - **WHEN** the migration finishes
 - **THEN** the account holds the history since 2014 and no transaction twice
+
+#### Scenario: The source gives the IBAN as account number
+
+- **GIVEN** the app has a FinTS account with the account number 202051 and the Bankleitzahl 12030000 and no IBAN
+- **AND** the source has an account with DE02120300000000202051 as its account number and BYLADEM1001 as its bank code
+- **WHEN** the migration finishes
+- **THEN** the transactions of the source go into the FinTS account, and the app creates no second account
+
+### Requirement: Bank and number of an account
+
+The app SHALL compare the bank and the number of two accounts by their Bankleitzahl and their account number without leading zeros. A German IBAN gives the Bankleitzahl and the account number of its account, also when the account number holds the IBAN and the bank code holds a BIC. When one of the two accounts has no Bankleitzahl, the first 8 characters of their BIC take its place.
+
+#### Scenario: The bank lists no IBAN
+
+- **GIVEN** the migrated account "Giro" with DE02120300000000202051 as its account number, BYLADEM1001 as its bank code, and the IBAN DE02120300000000202051
+- **WHEN** the bank with the Bankleitzahl 12030000 reports the giro account 0000202051 in EUR without an IBAN
+- **THEN** the assistant offers to connect "Giro"
+
+#### Scenario: A savings account with a number and a BIC
+
+- **GIVEN** the migrated savings account "Tagesgeld" with the account number 7654321, BYLADEM1001 as its bank code, and no IBAN
+- **WHEN** the bank with the Bankleitzahl 12030000 and the BIC BYLADEM1001 reports the savings account 7654321 in EUR without an IBAN
+- **THEN** the assistant offers to connect "Tagesgeld"
+
+#### Scenario: A portfolio with a number and a BIC
+
+- **GIVEN** the migrated portfolio "Depot" with the account number 7654321, BYLADEM1001 as its bank code, and no IBAN
+- **WHEN** the bank with the Bankleitzahl 12030000 and the BIC BYLADEM1XXX reports the portfolio 7654321 in EUR
+- **THEN** the assistant offers to connect "Depot"
+- **AND** when the bank reports the BIC BYLADEMMXXX, the assistant adds the portfolio as a new account and leaves "Depot" without an access
 
 ### Requirement: Connect a migrated account to its bank
 
@@ -617,6 +647,18 @@ The app SHALL offer "Connect..." in a notice in the header of an open migrated a
 - **WHEN** the user selects the closed migrated account "Giro (alt)"
 - **THEN** the header says that the account came from the source app and is not connected to a bank
 - **AND** it shows no notice and no "Connect...", because the assistant leaves a closed account as it is
+
+### Requirement: Bank entry of an account with only a BIC
+
+The app SHALL start "Connect..." of a migrated account without an IBAN and without a Bankleitzahl, but with a BIC, with a Bankleitzahl of that BIC from the bank directory. It takes the lowest Bankleitzahl of the banks with that BIC and a FinTS address, and only when all of them share one FinTS address. Else the entry stays empty.
+
+#### Scenario: Connect from an account with only a BIC
+
+- **GIVEN** the migrated portfolio "Depot" with the account number 7654321, BYLADEM1001 as its bank code, and no IBAN
+- **AND** the bank directory lists the BIC BYLADEM1001 for the Bankleitzahlen 12030000 and 12030001 with one FinTS address
+- **WHEN** the user selects "Depot" and clicks "Connect..."
+- **THEN** the add account assistant opens with 12030000 as the bank entry
+- **AND** when the two Bankleitzahlen have different FinTS addresses, the entry stays empty
 
 ### Requirement: Mark of an account without a bank access in the sidebar
 

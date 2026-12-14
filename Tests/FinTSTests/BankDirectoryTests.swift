@@ -176,6 +176,21 @@ struct LoginHintTests {
 		#expect(BankDirectory([]).bank(of: access) == BankDirectory.Entry(code: "76030080", city: "", bank: FinTSBank(name: "Consorsbank", bic: nil, url: url)))
 	}
 
+	@Test("A BIC names the lowest Bankleitzahl of its banks with a FinTS address when they share one address, and none when they do not")
+	func codeOfBIC() {
+		func entry(_ code: String, _ bic: String?, _ url: String?) -> BankDirectory.Entry {
+			BankDirectory.Entry(code: code, city: "Musterstadt", bank: FinTSBank(name: "Musterbank", bic: bic, url: url.flatMap(URL.init(string:))))
+		}
+		let shared = BankDirectory([entry("12030001", "BYLADEM1001", "https://fints.musterbank.example/"), entry("12030000", "BYLADEM1XXX", "https://fints.musterbank.example/"),
+			entry("12030002", "BYLADEM1001", nil)])
+		#expect(shared.code(bic: "BYLADEM1001") == "12030000")
+		#expect(shared.code(bic: "byladem1") == "12030000")
+		#expect(shared.code(bic: "BYLADEMMXXX") == nil)
+		let apart = BankDirectory([entry("12030001", "BYLADEM1001", "https://fints.musterbank.example/"), entry("12030000", "BYLADEM1001", "https://fints.other.example/")])
+		#expect(apart.code(bic: "BYLADEM1001") == nil)
+		#expect(BankDirectory([entry("12030000", "BYLADEM1001", nil)]).code(bic: "BYLADEM1001") == nil)
+	}
+
 	@Test("Every hint names a public page of the bank as its source")
 	func sources() {
 		let hints = Array(LoginHint.byCode.values) + [LoginHint.savingsBank]
