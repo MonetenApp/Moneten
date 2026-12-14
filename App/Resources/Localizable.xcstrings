@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "\"%@\"" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“"
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
     "\"Apply to all transactions\" also replaces categories that you assigned by hand, and transactions that no longer match leave this category." : {
       "localizations" : {
         "de" : {
@@ -6491,12 +6502,12 @@
       },
       "extractionState" : "manual"
     },
-    "Login data was not migrated, because the AppleScript export of MoneyMoney does not contain it. Connect a migrated account to its bank with \"Add Account...\" and enter the login data there." : {
+    "Login data was not migrated, because the AppleScript export of MoneyMoney does not contain it. Connect each migrated account to its bank with \"Connect...\" in the header of the account, and enter the login data there." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Zugangsdaten wurden nicht übernommen, weil der AppleScript-Export von MoneyMoney sie nicht enthält. Verbinden Sie ein übernommenes Konto mit „Konto hinzufügen...“ mit seiner Bank und geben Sie dort die Zugangsdaten ein."
+            "value" : "Die Zugangsdaten wurden nicht übernommen, weil der AppleScript-Export von MoneyMoney sie nicht enthält. Verbinden Sie jedes übernommene Konto mit „Verbinden...“ oben im Konto mit seiner Bank und geben Sie dort die Zugangsdaten ein."
           }
         }
       },
@@ -7227,6 +7238,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "MoneyMoney läuft nicht. Öffnen und entsperren Sie MoneyMoney und wählen Sie dann „Erneut prüfen“."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "MoneyMoney leaves %@ out of the balance of the group \"%@\", as it does with a closed account, but %@ is open in Moneten. If it is closed, turn on \"The account has been closed\" in its settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MoneyMoney lässt %1$@ aus dem Saldo der Gruppe „%2$@“ weg, wie bei einem aufgelösten Konto, aber %3$@ ist in Moneten offen. Wenn es aufgelöst ist, schalten Sie „Das Konto wurde aufgelöst“ in seinen Einstellungen ein."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "MoneyMoney leaves %@ out of the balance of the group \"%@\", as it does with a closed account, so Moneten marked %@ as closed. If it is open, turn off \"The account has been closed\" in its settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MoneyMoney lässt %1$@ aus dem Saldo der Gruppe „%2$@“ weg, wie bei einem aufgelösten Konto, deshalb hat Moneten %3$@ als aufgelöst markiert. Wenn es offen ist, schalten Sie „Das Konto wurde aufgelöst“ in seinen Einstellungen aus."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "MoneyMoney leaves %@ out of the balance of the group \"%@\", as it does with closed accounts, but they are open in Moneten. Turn on \"The account has been closed\" in the settings of each one that is closed." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MoneyMoney lässt %1$@ aus dem Saldo der Gruppe „%2$@“ weg, wie bei aufgelösten Konten, aber sie sind in Moneten offen. Schalten Sie „Das Konto wurde aufgelöst“ in den Einstellungen jedes aufgelösten Kontos ein."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "MoneyMoney leaves %@ out of the balance of the group \"%@\", as it does with closed accounts, so Moneten marked them as closed. If one of them is open, turn off \"The account has been closed\" in its settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MoneyMoney lässt %1$@ aus dem Saldo der Gruppe „%2$@“ weg, wie bei aufgelösten Konten, deshalb hat Moneten sie als aufgelöst markiert. Wenn eines davon offen ist, schalten Sie „Das Konto wurde aufgelöst“ in seinen Einstellungen aus."
           }
         }
       },
@@ -11140,6 +11195,17 @@
         }
       }
     },
+    "The asset classes of MoneyMoney were not migrated, because Moneten has its own. Each position shows under \"Others\" until you choose its asset class." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Anlageklassen von MoneyMoney wurden nicht übernommen, weil Moneten eigene hat. Jede Position steht unter „Sonstige“, bis Sie ihre Anlageklasse wählen."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
     "The automatic refresh paused after %lld attempts. After the login on the website, refresh the account by hand." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11980,6 +12046,17 @@
       },
       "extractionState" : "manual"
     },
+    "The difference in the balance of the group \"%@\" in MoneyMoney comes from accounts that Moneten did not migrate, so it marked no account of the group as closed." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Unterschied im Saldo der Gruppe „%@“ in MoneyMoney kommt von Konten, die Moneten nicht übernommen hat, deshalb hat es kein Konto der Gruppe als aufgelöst markiert."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
     "The end lies before the start" : {
       "localizations" : {
         "de" : {
@@ -12509,6 +12586,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Der FinTS-Server der Bank akzeptiert keine %1$@ mit %2$lld Zeichen mehr. Legen Sie zuerst im Online-Banking der Bank eine längere %3$@ fest."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "The group \"%@\" has a different balance in MoneyMoney than the sum of its accounts, and Moneten cannot tell which of its accounts are closed, so it marked none of them. Compare the accounts of this group with MoneyMoney." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Gruppe „%@“ hat in MoneyMoney einen anderen Saldo als die Summe ihrer Konten, und Moneten kann nicht erkennen, welche ihrer Konten aufgelöst sind, deshalb hat es keines davon markiert. Vergleichen Sie die Konten dieser Gruppe mit MoneyMoney."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "The group \"%@\" has a different balance in MoneyMoney than the sum of its accounts, because MoneyMoney leaves closed accounts out. %@ can explain the difference, so Moneten left them open. Turn on \"The account has been closed\" in the settings of each one that is closed." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Gruppe „%1$@“ hat in MoneyMoney einen anderen Saldo als die Summe ihrer Konten, weil MoneyMoney aufgelöste Konten weglässt. %2$@ kann den Unterschied erklären, deshalb hat Moneten sie offen gelassen. Schalten Sie „Das Konto wurde aufgelöst“ in den Einstellungen jedes aufgelösten Kontos ein."
           }
         }
       },
@@ -13055,23 +13154,56 @@
         }
       }
     },
-    "The positions of \"%@\" were not migrated, because the portfolio export format is not verified. Connect the portfolio to its bank to fetch its positions." : {
+    "The position \"%@\" was not migrated, because it names no portfolio of the export." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Positionen von „%@“ wurden nicht übernommen, weil das Exportformat von Depots nicht geprüft ist. Verbinden Sie das Depot mit seiner Bank, um seine Positionen abzurufen."
+            "value" : "Die Position „%@“ wurde nicht übernommen, weil sie kein Depot des Exports nennt."
           }
         }
       },
       "extractionState" : "manual"
     },
-    "The positions of \"%@\" were not migrated, because the portfolio export format is not verified. Its bank access fetches them with each refresh." : {
+    "The positions of \"%@\" were not migrated, because MoneyMoney did not export them. Connect the portfolio to its bank to fetch its positions." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Positionen von „%@“ wurden nicht übernommen, weil das Exportformat von Depots nicht geprüft ist. Sein Bankzugang ruft sie bei jeder Aktualisierung ab."
+            "value" : "Die Positionen von „%@“ wurden nicht übernommen, weil MoneyMoney sie nicht exportiert hat. Verbinden Sie das Depot mit seiner Bank, um seine Positionen abzurufen."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "The positions of \"%@\" were not migrated, because the export has positions that name no portfolio. Connect the portfolio to its bank to fetch its positions." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Positionen von „%@“ wurden nicht übernommen, weil der Export Positionen enthält, die kein Depot nennen. Verbinden Sie das Depot mit seiner Bank, um seine Positionen abzurufen."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "The positions of \"%@\" were not migrated, because the export of the positions cannot be read. Connect the portfolio to its bank to fetch its positions." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Positionen von „%@“ wurden nicht übernommen, weil der Export der Positionen nicht lesbar ist. Verbinden Sie das Depot mit seiner Bank, um seine Positionen abzurufen."
+          }
+        }
+      },
+      "extractionState" : "manual"
+    },
+    "The positions of \"%@\" were not migrated, because the position \"%@\" cannot be read. Connect the portfolio to its bank to fetch its positions." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Positionen von „%1$@“ wurden nicht übernommen, weil die Position „%2$@“ nicht lesbar ist. Verbinden Sie das Depot mit seiner Bank, um seine Positionen abzurufen."
           }
         }
       },
@@ -13130,12 +13262,12 @@
       },
       "extractionState" : "manual"
     },
-    "The report contains account names, balances, and account numbers and IBANs from rules." : {
+    "The report contains account names, balances, the end of the account number of accounts with the same name, and account numbers and IBANs from rules." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Bericht enthält Kontonamen, Salden sowie Kontonummern und IBANs aus Regeln."
+            "value" : "Der Bericht enthält Kontonamen, Salden, das Ende der Kontonummer von Konten mit gleichem Namen sowie Kontonummern und IBANs aus Regeln."
           }
         }
       }
@@ -13274,17 +13406,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Die Regel von „%1$@“ liest „%2$@“ an Position %3$lld als Konstante, die auf keinen Umsatz passt. Schreiben Sie „%4$@“ in Anführungszeichen, um nach dem Wort selbst zu suchen."
-          }
-        }
-      },
-      "extractionState" : "manual"
-    },
-    "The rule of \"%@\" reads \"%@\" at position %lld as an operator. Write \"%@\" in quotation marks to search the word itself." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Regel von „%1$@“ liest „%2$@“ an Position %3$lld als Operator. Schreiben Sie „%4$@“ in Anführungszeichen, um nach dem Wort selbst zu suchen."
           }
         }
       },
@@ -14612,6 +14733,17 @@
           }
         }
       }
+    },
+    "Waiting for positions..." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warten auf die Positionen..."
+          }
+        }
+      },
+      "extractionState" : "manual"
     },
     "Waiting for the approval in the app of the bank..." : {
       "localizations" : {

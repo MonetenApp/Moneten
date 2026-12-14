@@ -19,6 +19,7 @@ struct MigrationProgressTests {
 		#expect(MoneyMoneyMigration.Progress(step: .importing, completed: 0, total: 5000).shouldPublish(after: next, elapsed: .zero))
 		#expect(MoneyMoneyMigration.Progress(step: .transactions, completed: 0, total: 0).shouldPublish(after: nil, elapsed: .zero))
 		#expect(MoneyMoneyMigration.Progress(step: .waitingTransactions).text() == "Waiting for transactions...")
+		#expect(MoneyMoneyMigration.Progress(step: .waitingPositions).text() == "Waiting for positions...")
 		#expect(MoneyMoneyMigration.Progress(step: .preparing).text() == "Preparing import...")
 	}
 

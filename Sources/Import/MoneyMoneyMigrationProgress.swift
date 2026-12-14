@@ -3,7 +3,7 @@ import Foundation
 extension MoneyMoneyMigration {
 	public struct Progress: Sendable, Equatable {
 		public enum Step: Int, Sendable {
-			case accounts, categories, waitingTransactions, preparing, transactions, reconciling, importing, finishing
+			case accounts, categories, waitingTransactions, waitingPositions, preparing, transactions, reconciling, importing, finishing
 		}
 
 		public var step: Step
@@ -23,6 +23,7 @@ extension MoneyMoneyMigration {
 			case .accounts: String(localized: "Reading accounts...")
 			case .categories: String(localized: "Reading categories...")
 			case .waitingTransactions: String(localized: "Waiting for transactions...")
+			case .waitingPositions: String(localized: "Waiting for positions...")
 			case .preparing: String(localized: "Preparing import...")
 			case .transactions: String(localized: "Transactions")
 			case .reconciling: String(localized: "Comparing transactions")

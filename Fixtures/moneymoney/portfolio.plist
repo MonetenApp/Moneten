@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>creator</key>
+	<string>MoneyMoney</string>
+	<key>portfolio</key>
+	<array>
+		<dict>
+			<key>accountUuid</key>
+			<string>A3</string>
+			<key>amount</key>
+			<real>1003.13</real>
+			<key>assetClass</key>
+			<string>Funds</string>
+			<key>currencyOfAmount</key>
+			<string>EUR</string>
+			<key>currencyOfPrice</key>
+			<string>EUR</string>
+			<key>currencyOfPurchasePrice</key>
+			<string>EUR</string>
+			<key>currencyOfQuantity</key>
+			<string></string>
+			<key>id</key>
+			<integer>1</integer>
+			<key>isin</key>
+			<string>DE000A0SYN01</string>
+			<key>name</key>
+			<string>Example Fund</string>
+			<key>price</key>
+			<real>80.25</real>
+			<key>purchasePrice</key>
+			<real>70.1</real>
+			<key>quantity</key>
+			<real>12.5</real>
+			<key>securityNumber</key>
+			<string>A0SYN0</string>
+			<key>tradeTimestamp</key>
+			<date>2026-11-03T23:00:00Z</date>
+			<key>type</key>
+			<string>share</string>
+		</dict>
+		<dict>
+			<key>accountUuid</key>
+			<string>A3</string>
+			<key>amount</key>
+			<real>8996.87</real>
+			<key>assetClass</key>
+			<string>Funds</string>
+			<key>currencyOfAmount</key>
+			<string>EUR</string>
+			<key>currencyOfPrice</key>
+			<string>%</string>
+			<key>currencyOfPurchasePrice</key>
+			<string>%</string>
+			<key>currencyOfQuantity</key>
+			<string>EUR</string>
+			<key>id</key>
+			<integer>2</integer>
+			<key>isin</key>
+			<string>DE0007654321</string>
+			<key>name</key>
+			<string>Example Bond 2030</string>
+			<key>price</key>
+			<real>99.9652</real>
+			<key>purchasePrice</key>
+			<real>99.0</real>
+			<key>quantity</key>
+			<real>9000.0</real>
+			<key>type</key>
+			<string>bond</string>
+		</dict>
+	</array>
+</dict>
+</plist>

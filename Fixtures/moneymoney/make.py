@@ -38,6 +38,15 @@ transactions = {"creator": "MoneyMoney", "transactions": [
 	{"id": 5, "accountUuid": "A2", "bookingDate": day(2026, 1, 1), "amount": 0.01, "currency": "EUR", "name": "Zinsen", "purpose": "",
 		"booked": True, "categoryUuid": "C9", "checkmark": False},
 ]}
-for name, value in [("accounts", accounts), ("categories", categories), ("transactions", transactions)]:
+# One dictionary for each security. A quantity with currencyOfQuantity is a nominal amount, and its prices are percentages.
+portfolio = {"creator": "MoneyMoney", "portfolio": [
+	{"type": "share", "accountUuid": "A3", "assetClass": "Funds", "name": "Example Fund", "isin": "DE000A0SYN01", "securityNumber": "A0SYN0",
+		"quantity": 12.5, "currencyOfQuantity": "", "price": 80.25, "currencyOfPrice": "EUR", "purchasePrice": 70.10,
+		"currencyOfPurchasePrice": "EUR", "amount": 1003.13, "currencyOfAmount": "EUR", "tradeTimestamp": day(2026, 11, 4), "id": 1},
+	{"type": "bond", "accountUuid": "A3", "assetClass": "Funds", "name": "Example Bond 2030", "isin": "DE0007654321",
+		"quantity": 9000.0, "currencyOfQuantity": "EUR", "price": 99.9652, "currencyOfPrice": "%", "purchasePrice": 99.0,
+		"currencyOfPurchasePrice": "%", "amount": 8996.87, "currencyOfAmount": "EUR", "id": 2},
+]}
+for name, value in [("accounts", accounts), ("categories", categories), ("transactions", transactions), ("portfolio", portfolio)]:
 	with open(os.path.join(here, name + ".plist"), "wb") as f:
 		plistlib.dump(value, f, fmt=plistlib.FMT_XML, sort_keys=True)

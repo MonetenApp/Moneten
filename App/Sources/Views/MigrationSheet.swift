@@ -138,7 +138,7 @@ struct MigrationSheet: View {
 		// The warning, the save panel, and the alert each hold a dialog of the bank that comes while they show, until the
 		// user answers them, and each waits for a dialog that shows (`AlertGate`). The save panel is a sheet of this sheet,
 		// so it closes with it, for example at the lock, and the report goes with it.
-		.alert("The report contains account names, balances, and account numbers and IBANs from rules.", isPresented: model.presents(.saveReport)) {
+		.alert("The report contains account names, balances, the end of the account number of accounts with the same name, and account numbers and IBANs from rules.", isPresented: model.presents(.saveReport)) {
 			Button("Save Report...") {
 				if case let .done(_, report) = step { reportText = report.text() }
 				model.ask(.savePanel)
@@ -286,12 +286,16 @@ struct MigrationSheet: View {
 				let categories = try await export("categories", MoneyMoneyExporter.exportCategories)
 				step = .working(.init(step: .waitingTransactions))
 				let transactions = try await export("transactions", MoneyMoneyExporter.exportTransactions)
+				step = .working(.init(step: .waitingPositions))
+				// Without an export of the positions, the plan names each portfolio, and the rest still migrates.
+				let portfolio = try? await export("portfolio", MoneyMoneyExporter.exportPortfolio)
 				try Task.checkCancellation()
 				let ledger = model.ledgerForMigration
 				let deleted = try model.deletedTransactions()
 				let plan = try await withProgress { publish in
 					let work = Task.detached {
-						try MoneyMoneyMigration().plan(accounts: accounts, categories: categories, transactions: transactions, into: ledger, deleted: deleted, progress: publish)
+						try MoneyMoneyMigration().plan(accounts: accounts, categories: categories, transactions: transactions, portfolio: portfolio,
+							into: ledger, deleted: deleted, progress: publish)
 					}
 					return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
 				}

@@ -155,10 +155,10 @@ struct MoneyMoneyMigrationTests {
 		#expect(p.portfolios.map(\.name) == ["Depot"])
 	}
 
-	@Test("An unverified portfolio export names missing positions on first and repeated runs")
+	@Test("Without an export of the positions, a portfolio keeps its balance and history and is named on first and repeated runs")
 	func missingPortfolioPositions() throws {
 		let first = try plan()
-		let note = "The positions of \"Depot\" were not migrated, because the portfolio export format is not verified. Connect the portfolio to its bank to fetch its positions."
+		let note = "The positions of \"Depot\" were not migrated, because MoneyMoney did not export them. Connect the portfolio to its bank to fetch its positions."
 		#expect(first.notes.contains(note))
 		let depot = try #require(first.accounts.first { $0.kind == .portfolio })
 		#expect(depot.bankBalanceMinor == 1_000_000)
@@ -170,7 +170,7 @@ struct MoneyMoneyMigrationTests {
 		#expect(second.accounts.isEmpty)
 	}
 
-	@Test("A connected portfolio gets a note on its bank access instead of a request to connect it")
+	@Test("A connected portfolio gets no note on its positions, which its bank access fetches")
 	func connectedPortfolioNote() throws {
 		let first = try plan()
 		var accounts = first.accounts
@@ -179,9 +179,7 @@ struct MoneyMoneyMigrationTests {
 		accounts[index].accessID = UUID()
 		let ledger = Ledger(groups: first.groups, accounts: accounts, categories: first.categories, transactions: first.transactions)
 		let second = try plan(into: ledger)
-		let prefix = "The positions of \"Depot\" were not migrated, because the portfolio export format is not verified."
-		#expect(second.notes.contains("\(prefix) Its bank access fetches them with each refresh."))
-		#expect(!second.notes.contains { $0.contains("Connect the portfolio") })
+		#expect(!second.notes.contains { $0.contains("\"Depot\"") })
 		#expect(second.portfolios.map(\.name) == ["Depot"])
 	}
 
@@ -1004,22 +1002,23 @@ struct MoneyMoneyMigrationTests {
 		}
 	}
 
-	@Test("Lower case and mixed case operators are named without changing the rule", arguments: [
-		("\"Lohn\" or \"Gehalt\"", "or", 8),
-		("\"Lohn\" and \"Gehalt\"", "and", 8),
-		("not \"Gehalt\"", "not", 1),
-		("\"Lohn\" AnD \"Gehalt\"", "AnD", 8),
+	@Test("Operators in any letter case keep the meaning of the source, so the report names no rule for them", arguments: [
+		("\"Lohn\" or \"Gehalt\"", "Gehalt Oktober", true),
+		("\"Lohn\" and \"Gehalt\"", "Gehalt Oktober", false),
+		("not \"Gehalt\"", "Gehalt Oktober", false),
+		("\"Lohn\" AnD \"Gehalt\"", "Lohn Gehalt Oktober", true),
+		("\"Krieg\" \"and\" \"Frieden\"", "Krieg and Frieden", true),
+		("\"Krieg\" \"and\" \"Frieden\"", "Krieg Frieden", false),
 	])
-	func operatorRuleNotes(rule: String, word: String, position: Int) throws {
+	func operatorRulesWithoutNote(rule: String, purpose: String, matches: Bool) throws {
 		let p = try plan(rules: ["Salary": rule])
 		#expect(p.categories.first { $0.name == "Salary" }?.rule == rule)
-		#expect(p.notes.contains("The rule of \"Salary\" reads \"\(word)\" at position \(position) as an operator. Write \"\(word)\" in quotation marks to search the word itself."))
-		#expect(try Rule(parsing: rule).matches(RuleSubject(purpose: "Lohn Gehalt Oktober")) == (word != "not"))
+		#expect(!p.notes.contains { $0.hasPrefix("The rule of \"Salary\"") })
+		#expect(try Rule(parsing: rule).matches(RuleSubject(purpose: purpose)) == matches)
 	}
 
 	@Test("An unchanged repeat offers each migrated rule note in the report and saved text", arguments: [
 		("true OR \"Smoothie\"", "The rule of \"Review\" reads \"true\" at position 1 as a constant that matches every transaction. Write \"true\" in quotation marks to search the word itself."),
-		("\"Lohn\" or \"Gehalt\"", "The rule of \"Review\" reads \"or\" at position 8 as an operator. Write \"or\" in quotation marks to search the word itself."),
 		("DE02120300000000202051", "The rule of \"Review\" has an account term at position 1 that does not search account fields. Use remote_account:DE02120300000000202051 to search the account of the counterparty."),
 	])
 	func unchangedRuleReport(rule: String, notice: String) throws {
@@ -1069,7 +1068,7 @@ struct MoneyMoneyMigrationTests {
 	@Test("The report names login data, templates, standing orders, and statements as not migrated")
 	func notMigrated() throws {
 		let notes = try plan().notes
-		#expect(notes.contains("Login data was not migrated, because the AppleScript export of MoneyMoney does not contain it. Connect a migrated account to its bank with \"Add Account...\" and enter the login data there."))
+		#expect(notes.contains("Login data was not migrated, because the AppleScript export of MoneyMoney does not contain it. Connect each migrated account to its bank with \"Connect...\" in the header of the account, and enter the login data there."))
 		#expect(notes.contains("Transfer templates were not migrated, because the AppleScript export of MoneyMoney does not contain them. Use \"Export Transfer Templates...\" in MoneyMoney to keep them."))
 		#expect(notes.contains("Standing orders were not migrated, because the AppleScript export of MoneyMoney does not contain them. Your bank keeps them, so they continue as before."))
 		#expect(notes.contains("Statements were not migrated, because the AppleScript export of MoneyMoney does not contain them. Use \"Show in Finder...\" on \"Statements\" in MoneyMoney to find the statement files and copy them to keep them."))
@@ -1119,6 +1118,40 @@ struct MoneyMoneyMigrationTests {
 		#expect(report.rows.map(\.sourceBalance) == [Money(minorUnits: 123_456, currency: "EUR"), Money(minorUnits: 50_000, currency: "EUR"),
 			Money(minorUnits: 1_000_000, currency: "EUR")])
 		#expect(report.rows.map(\.matches) == [true, true, true])
+	}
+
+	@Test("The report tells accounts with the same name apart by their group, else by the end of their account number")
+	func reportOfSameNames() throws {
+		let raw: [[String: Any]] = [
+			["uuid": "G1", "name": "Private", "group": true, "indentation": 0, "balance": [[300.0, "EUR"]]],
+			["uuid": "A1", "name": "Giro", "group": false, "indentation": 1, "type": "Giro account", "currency": "EUR",
+				"accountNumber": "DE02120300000000202051", "balance": [[100.0, "EUR"]]],
+			["uuid": "A2", "name": "Giro", "group": false, "indentation": 1, "type": "Giro account", "currency": "EUR",
+				"accountNumber": "1234567890", "balance": [[200.0, "EUR"]]],
+			["uuid": "G2", "name": "Business", "group": true, "indentation": 0, "balance": [[50.0, "EUR"]]],
+			["uuid": "A3", "name": "Giro", "group": false, "indentation": 1, "type": "Giro account", "currency": "EUR", "balance": [[50.0, "EUR"]]],
+			["uuid": "A4", "name": "Savings", "group": false, "indentation": 0, "type": "Savings account", "currency": "EUR", "balance": [[10.0, "EUR"]]],
+		]
+		let p = try MoneyMoneyMigration(calendar: calendar).plan(accounts: try plist(raw), categories: try plist(categories),
+			transactions: try plist(["transactions": [Any]()]), into: Ledger())
+		let ledger = Ledger(groups: p.groups, accounts: p.accounts, categories: p.categories, transactions: p.transactions)
+		#expect(p.report(after: ledger).rows.map(\.name) == ["Giro (Private, …2051)", "Giro (Private, …7890)", "Giro (Business)", "Savings"])
+		#expect(p.accounts.map(\.name) == ["Giro", "Giro", "Giro", "Savings"])
+	}
+
+	@Test("The report numbers accounts with the same name in one group that no account number tells apart")
+	func reportOfSameNamesWithoutNumbers() throws {
+		let raw: [[String: Any]] = [
+			["uuid": "G1", "name": "Private", "group": true, "indentation": 0, "balance": [[30.0, "EUR"]]],
+			["uuid": "A1", "name": "Savings", "group": false, "indentation": 1, "type": "Savings account", "currency": "EUR", "balance": [[10.0, "EUR"]]],
+			["uuid": "A2", "name": "Savings", "group": false, "indentation": 1, "type": "Savings account", "currency": "EUR", "balance": [[20.0, "EUR"]]],
+			["uuid": "A3", "name": "Cash", "group": false, "indentation": 0, "type": "Cash account", "currency": "EUR", "balance": [[1.0, "EUR"]]],
+			["uuid": "A4", "name": "Cash", "group": false, "indentation": 0, "type": "Cash account", "currency": "EUR", "balance": [[2.0, "EUR"]]],
+		]
+		let p = try MoneyMoneyMigration(calendar: calendar).plan(accounts: try plist(raw), categories: try plist(categories),
+			transactions: try plist(["transactions": [Any]()]), into: Ledger())
+		let ledger = Ledger(groups: p.groups, accounts: p.accounts, categories: p.categories, transactions: p.transactions)
+		#expect(p.report(after: ledger).rows.map(\.name) == ["Savings (Private)", "Savings (Private, 2)", "Cash", "Cash (2)"])
 	}
 
 	@Test("The report keeps each source when two accounts merge into one existing account")
@@ -1280,7 +1313,7 @@ struct MoneyMoneyMigrationTests {
 			Depot: 0 transactions, balance 10,000.00 EUR. MoneyMoney: 0 transactions, balance 10,000.00 EUR. Matches.
 
 			Notes
-			The positions of "Depot" were not migrated, because the portfolio export format is not verified.
+			The positions of "Depot" were not migrated, because MoneyMoney did not export them.
 			"""))
 		#expect(text.hasSuffix("Statements were not migrated, because the AppleScript export of MoneyMoney does not contain them. Use \"Show in Finder...\" on \"Statements\" in MoneyMoney to find the statement files and copy them to keep them.\n"))
 	}
@@ -1475,15 +1508,6 @@ struct MoneyMoneyMigrationTests {
 		#expect(MoneyMoneyExporter.Failure.of(code: -1, message: " Unknown failure \n") == .failed("Unknown failure"))
 	}
 
-
-	@Test("The report names a group whose balance in MoneyMoney leaves out an account")
-	func groupSum() throws {
-		#expect(try plan().notes.allSatisfy { !$0.contains("group") })
-		var changed = accounts
-		changed[0]["balance"] = [[1234.56, "EUR"]]
-		let q = try MoneyMoneyMigration(calendar: calendar).plan(accounts: try plist(changed), categories: try plist(categories), transactions: try plist(transactions), into: Ledger())
-		#expect(q.notes.contains { $0.contains("\"Private\"") })
-	}
 
 	@Test("A BIC is recognized")
 	func bic() {
