@@ -108,6 +108,15 @@ struct MigrationClosedAccountTests {
 		#expect(groupNotes(p) == ["The group \"Private\" has a different balance in MoneyMoney than the sum of its accounts, and no set of its accounts adds up to the difference. Compare the accounts of this group with MoneyMoney."])
 	}
 
+	@Test("A group with 20 accounts with a balance is searched")
+	func largestSearchedGroup() throws {
+		let accounts = (1...19).map { accountEntry("A\($0)", "Account \($0)", [[Double(1 << $0) / 100, "EUR"]]) }
+			+ [accountEntry("A20", "Giro (alt)", [[0.01, "EUR"]])]
+		let total = (1...19).reduce(0) { $0 + (1 << $1) }
+		let p = try plan([groupEntry("G1", "Private", [[Double(total) / 100, "EUR"]])] + accounts)
+		#expect(closed(p) == ["Giro (alt)"])
+	}
+
 	@Test("A group with more than 20 accounts with a balance is not searched")
 	func tooManyAccounts() throws {
 		let p = try plan([groupEntry("G1", "Private", [[20.0, "EUR"]])] + (1...21).map { accountEntry("A\($0)", "Account \($0)", [[1.0, "EUR"]]) })

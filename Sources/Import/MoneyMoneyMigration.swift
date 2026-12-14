@@ -661,8 +661,8 @@ public struct MoneyMoneyMigration: Sendable {
 			}
 			return r.filter { $0.value != 0 }
 		}
-		func adding(_ a: [String: Int128], _ b: [String: Int128], sign: Int128 = 1) -> [String: Int128] {
-			a.merging(b.mapValues { $0 * sign }, uniquingKeysWith: +).filter { $0.value != 0 }
+		func adding(_ a: [String: Int128], _ b: [String: Int128]) -> [String: Int128] {
+			a.merging(b, uniquingKeysWith: +).filter { $0.value != 0 }
 		}
 		var results: [(group: String, result: ClosedAccounts)] = []
 		for (i, item) in raw.enumerated() where (item["group"] as? Bool) == true {
@@ -682,16 +682,20 @@ public struct MoneyMoneyMigration: Sendable {
 				results.append((item["name"] as? String ?? "", .notSearched))
 				continue
 			}
-			// Gray code: each step adds or removes one account, so every set costs one addition.
-			var sum: [String: Int128] = [:]
+			// Gray code: each step adds or removes one account, so every set costs one addition per currency.
+			let currencies = Array(Set(difference.keys).union(accounts.flatMap(\.balance.keys)))
+			let target = currencies.map { difference[$0, default: 0] }
+			let vectors = accounts.map { a in currencies.map { a.balance[$0, default: 0] } }
+			var sum = [Int128](repeating: 0, count: currencies.count)
 			var matches = 0
 			var found = 0
 			var union = 0
 			for step in 1..<(1 << accounts.count) {
 				let k = step.trailingZeroBitCount
 				let set = step ^ (step >> 1)
-				sum = adding(sum, accounts[k].balance, sign: set & (1 << k) != 0 ? 1 : -1)
-				if sum == difference {
+				let adds = set & (1 << k) != 0
+				for c in currencies.indices { sum[c] += adds ? vectors[k][c] : -vectors[k][c] }
+				if sum == target {
 					matches += 1
 					found = set
 					union |= set
