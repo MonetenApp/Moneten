@@ -13241,12 +13241,12 @@
       },
       "extractionState" : "manual"
     },
-    "The regular expression stopped because it is too slow" : {
+    "The regular expression stopped because it is too slow." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der reguläre Ausdruck wurde angehalten, weil er zu langsam ist"
+            "value" : "Der reguläre Ausdruck wurde angehalten, weil er zu langsam ist."
           }
         }
       }

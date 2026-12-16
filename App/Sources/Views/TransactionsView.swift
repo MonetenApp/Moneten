@@ -37,7 +37,7 @@ struct TransactionsView: View {
 			} else {
 				FilterBar()
 				// The bordered table draws the lines above and below itself.
-				TransactionTable(key: key, holds: model.tableHolds > 0, rows: rows)
+				TransactionTable(key: key, holds: model.tableHolds > 0, rows: rows, gaveUp: result.gaveUp)
 				StatusLine(rows: rows, gaveUp: result.gaveUp)
 			}
 		}
@@ -498,6 +498,8 @@ struct TransactionTable: View {
 	/// The placeholder of `AppModel.replacingTable` stands in for the table.
 	let holds: Bool
 	let rows: [Transaction]
+	/// The search stopped, which leaves the rows empty, see `TransactionSearchResult`.
+	let gaveUp: Bool
 	/// The rows of "Group transactions by account" of the last update, see `GroupedRows`.
 	@State private var grouped = GroupedRows()
 	/// Where the cell of each column stands in a row, for the headings of "Group transactions by account".
@@ -572,7 +574,8 @@ struct TransactionTable: View {
 
 	/// The text of an empty list. A group without accounts says so, also while a filter is active.
 	private var emptyText: String {
-		switch model.ledger.emptyList(in: key.selection?.scope ?? .all, filtered: key.filter.isActive || !key.filter.searchText.isEmpty) {
+		if gaveUp { return String(localized: "The regular expression stopped because it is too slow.") }
+		return switch model.ledger.emptyList(in: key.selection?.scope ?? .all, filtered: key.filter.isActive || !key.filter.searchText.isEmpty) {
 		case .emptyGroup: String(localized: "The account group is empty.")
 		case .noMatches: String(localized: "No matching transactions found.")
 		case .noTransactions: String(localized: "No transactions found.")
@@ -1442,22 +1445,20 @@ struct StatusLine: View {
 		// As in MoneyMoney, the count is centered in 11 points. The refresh note takes the leading third
 		// and truncates before it reaches the count.
 		HStack(spacing: 12) {
-			if gaveUp {
-				Text("The regular expression stopped because it is too slow")
-					.frame(maxWidth: .infinity)
-			} else {
-				Group {
-					if let status = model.refreshStatus {
-						HStack(spacing: 6) {
-							ProgressView().controlSize(.mini)
-							Text(status).lineLimit(1)
-						}
-						.foregroundStyle(Palette.secondaryText)
-					} else if let problem = model.backgroundProblem {
-						BackgroundProblemButton(problem: problem)
+			Group {
+				if let status = model.refreshStatus {
+					HStack(spacing: 6) {
+						ProgressView().controlSize(.mini)
+						Text(status).lineLimit(1)
 					}
+					.foregroundStyle(Palette.secondaryText)
+				} else if let problem = model.backgroundProblem {
+					BackgroundProblemButton(problem: problem)
 				}
-				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+			// A stopped search says so in the empty list. A count and a sum of no rows would read as a result.
+			if !gaveUp {
 				HStack(spacing: 12) {
 					Text(selected.count > 1 ? "\(selected.count) of \(rows.count) transactions" : (rows.count == 1 ? "1 transaction" : "\(rows.count.formatted()) transactions"))
 						.foregroundStyle(Palette.detail)
