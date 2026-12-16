@@ -745,6 +745,22 @@ struct OpeningTests {
 		#expect(ledger.transactions.count == 3)
 	}
 
+	/// Issue #628: the random key went into the Keychain under "/private/tmp/…" and was looked up under "/tmp/…".
+	@Test("Setting the first password works for a data folder under /private/tmp")
+	func setPasswordUnderPrivateTmp() throws {
+		let folder = DataFolder(root: URL(fileURLWithPath: "/private/tmp/MonetenTests-\(UUID().uuidString)", isDirectory: true))
+		let vault = Vault(testing: folder)
+		defer {
+			try? vault.keyKeychain.delete(account: folder.keychainAccount)
+			try? FileManager.default.removeItem(at: folder.root)
+		}
+		let store = try vault.create(password: nil, starterCategories: [])
+		try vault.setPassword(Self.password, on: store)
+		try store.close()
+		#expect(try vault.state() == .password)
+		#expect(try vault.keyKeychain.read(account: folder.keychainAccount) == nil)
+	}
+
 	@Test("Setting the first password encrypts the copies in the database folder before the random key goes")
 	func firstPasswordRekeysCopies() throws {
 		let vault = Vault(testing: folder)
