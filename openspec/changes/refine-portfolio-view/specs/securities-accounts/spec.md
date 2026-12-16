@@ -23,9 +23,20 @@ The app SHALL show the asset class of a position as a ribbon below the day of th
 - **THEN** the row shows the ribbon "STOCKS" in the muted color of "Stocks" below the day of the quote
 - **AND** the ribbon is as wide and as high as the ribbon of a category in the transaction list
 
+### Requirement: Asset class ribbon lights up under the pointer
+
+The app SHALL show the asset class ribbon of a position lighter while the pointer is over it, so that it reads as a control, as the category ribbon of a transaction does.
+
+#### Scenario: Pointer over the ribbon
+
+- **GIVEN** the position "Musterwerke AG" with the ribbon "STOCKS"
+- **WHEN** the user moves the pointer over the ribbon
+- **THEN** the ribbon shows lighter
+- **AND** after the pointer leaves it the ribbon shows in the muted color of "Stocks" again
+
 ### Requirement: Asset class from the ribbon
 
-The app SHALL let the user choose the asset class of a position with its ribbon, as the category of a transaction with its ribbon. The ribbon lights up under the pointer. A click on it opens the entries of the submenu "Asset Class" at the pointer, with the same marks, and a choice works as the same entry of the submenu. When the row is one of two or more selected positions, the choice applies to all selected positions, else to the position of the row. The click does not open the position.
+The app SHALL open the entries of the submenu "Asset Class" at the pointer when the user clicks the asset class ribbon of a position. The entries have the same marks and work as the same entries of the submenu.
 
 #### Scenario: Choose a class with the ribbon
 
@@ -33,6 +44,10 @@ The app SHALL let the user choose the asset class of a position with its ribbon,
 - **WHEN** the user clicks its ribbon "BONDS"
 - **THEN** a menu at the pointer lists "Automatic", the eight classes, and "Asset Class Settings...", and marks "Automatic"
 - **AND** after the user chooses "Stocks" the row shows the ribbon "STOCKS"
+
+### Requirement: Ribbon choice for the selected positions
+
+The app SHALL apply a choice from the asset class ribbon of a row that is one of two or more selected positions to all selected positions, and a choice from the ribbon of any other row only to the position of that row.
 
 #### Scenario: Ribbon of a selected row
 
@@ -46,11 +61,21 @@ The app SHALL let the user choose the asset class of a position with its ribbon,
 - **WHEN** the user clicks the ribbon of "Anleihe Musterland 2030" and chooses "Bonds"
 - **THEN** only "Anleihe Musterland 2030" has the class "Bonds" as the user's choice
 
+### Requirement: A click on the ribbon does not open the position
+
+The app SHALL neither open nor close a position when the user clicks its asset class ribbon. A click elsewhere in the row opens or closes it as before.
+
 #### Scenario: The click does not open the position
 
 - **GIVEN** the position "Musterwerke AG" with the comment "Langfristig halten" is closed
 - **WHEN** the user clicks its ribbon and closes the menu with Escape
 - **THEN** the row does not show the comment line
+
+#### Scenario: A click beside the ribbon opens the position
+
+- **GIVEN** the position "Musterwerke AG" with the comment "Langfristig halten" is closed
+- **WHEN** the user clicks the row 2 points right of the end of its ribbon
+- **THEN** the row shows the comment line "Langfristig halten"
 
 ### Requirement: One font for each kind of text in positions and transactions
 

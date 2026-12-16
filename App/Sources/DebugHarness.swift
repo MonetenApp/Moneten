@@ -1696,13 +1696,13 @@ final class DebugHarness {
 		// as the mouse sends it: it opens the position of the row, or closes it when it is open. Then it logs whether a
 		// position is open, the hash of its name, and which rows are selected. The table of a window in the background takes
 		// no selection from such a click. "<row>|top" clicks near the top of the row, on the heading of a class, and
-		// "<row>|bottom" near its end.
+		// "<row>|bottom" near its end. "<row>|beside" clicks 2 points right of the asset class ribbon, at its middle.
 		case "holdingclick": holdingClick(argument)
-		// "<row>|<class>" moves the pointer onto the asset class ribbon of the row and clicks it as a person does, logs the
-		// entries of the menu at the pointer by their classes with their marks, and chooses "<class>", or closes the menu
-		// with "-". Then it logs the class of the row, whether the pointer counted as over the ribbon, and whether the click
-		// opened the position. "<row>|<class>|<count>" first selects the first <count> rows. Only for the list without
-		// "Group by asset class".
+		// "<row>|<class>" clicks the middle of the asset class ribbon of the row: the watcher of the clicks gets the mouse-down
+		// there, and the button whose frame holds the point is pressed. It logs the entries of the menu at the pointer by
+		// their classes with their marks, and chooses "<class>", or closes the menu with "-". Then it logs whether a button
+		// was at the point, the class of the row, and whether the click opened the position. "<row>|<class>|<count>" first
+		// selects the first <count> rows. Only for the list without "Group by asset class".
 		case "ribbonmenu": ribbonMenu(argument)
 		// "classes ...": the checks of the asset classes of a portfolio view (refine-portfolio-view, #613). "state" logs the rows, the classes
 		// of the headings of "Group by asset class" with their counts, and whether the pin saved the filter bar.
@@ -2943,8 +2943,14 @@ final class DebugHarness {
 		let frame = table.rect(ofRow: row)
 		// "<row>|top" clicks 10 points below the top of the row, where the heading of a class stands under "Group by asset class",
 		// and "<row>|bottom" 10 points above its end, on the position below the heading.
-		let y = switch parts.dropFirst().first { case "top": frame.minY + 10; case "bottom": frame.maxY - 10; default: frame.midY }
-		let point = table.convert(NSPoint(x: frame.midX, y: y), to: nil)
+		let beside = parts.dropFirst().first == "beside"
+		let y = switch parts.dropFirst().first {
+		case "top": frame.minY + 10
+		case "bottom": frame.maxY - 10
+		case "beside": frame.minY + RowChrome.inset + PositionColumns.ribbonTop + Ribbon.height / 2
+		default: frame.midY
+		}
+		let point = table.convert(NSPoint(x: beside ? frame.minX + Ribbon.width + 2 : frame.midX, y: y), to: nil)
 		func event(_ type: NSEvent.EventType) -> NSEvent? {
 			NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
 				context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
@@ -2986,19 +2992,17 @@ final class DebugHarness {
 		}
 		table.scrollRowToVisible(row)
 		let frame = table.rect(ofRow: row)
-		// The middle of the ribbon: the inset of the row, the space above the day, the day of 15 points, and the gap to the ribbon.
-		let y = frame.minY + RowChrome.inset + PositionColumns.top + 1 + 15 + PositionColumns.dayGap + Ribbon.height / 2
+		let y = frame.minY + RowChrome.inset + PositionColumns.ribbonTop + Ribbon.height / 2
 		let point = table.convert(NSPoint(x: frame.minX + Ribbon.width / 2, y: y), to: nil)
-		func event(_ type: NSEvent.EventType) -> NSEvent? {
-			NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-				context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown ? 1 : 0)
+		guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+			windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return log("ribbonmenu refused") }
+		// The button at the point. A window in the background takes a click as the one that brings it to the front and hands
+		// it to no control, so the check presses the button through accessibility, as `classes allocation` does.
+		let screen = window.convertPoint(toScreen: point)
+		let ribbon = accessibility(in: window).first { element in
+			let element = element as AnyObject
+			return element.accessibilityRole?() == .button && (element.accessibilityFrame?() ?? .zero).contains(screen)
 		}
-		guard let moved = event(.mouseMoved), let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return log("ribbonmenu refused") }
-		window.sendEvent(moved)
-		// A moved event of the harness reaches no tracking area of SwiftUI, so the check stands in for the pointer when the
-		// ribbon did not hear it, and says so.
-		let hovered = model.ribbonUnderPointer == id
-		if !hovered { model.ribbonUnderPointer = id }
 		nonisolated(unsafe) var observer: NSObjectProtocol?
 		observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
 			nonisolated(unsafe) let menu = note.object as? NSMenu
@@ -3022,15 +3026,17 @@ final class DebugHarness {
 			}
 		}
 		func watchers(in view: NSView) -> [PositionClickWatcher] { (view as? PositionClickWatcher).map { [$0] } ?? view.subviews.flatMap(watchers) }
-		window.contentView.map(watchers)?.first?.handle(down)
-		NSApp.postEvent(up, atStart: false)
-		window.sendEvent(down)
 		Task { @MainActor in
-			try? await Task.sleep(for: .milliseconds(600))
+			// The table hands a new selection to the model a moment later, and the menu reads it there.
+			try? await Task.sleep(for: .milliseconds(300))
+			// The watcher decides for the mouse-down as for the click of a person, and it opens the position unless the point
+			// is on the ribbon.
+			window.contentView.map(watchers)?.first?.handle(down)
+			let pressed = (ribbon as AnyObject?)?.accessibilityPerformPress?() ?? false
+			try? await Task.sleep(for: .milliseconds(300))
 			if let observer { NotificationCenter.default.removeObserver(observer) }
-			if !hovered, model.ribbonUnderPointer == id { model.ribbonUnderPointer = nil }
 			let shown = model.ledger.holding(id)
-			self.log("ribbonmenu", ("class", shown.map { .state($0.assetClass) } ?? .word("-")), ("hover", .word(hovered ? "ribbon" : "simulated")),
+			self.log("ribbonmenu", ("pressed", .flag(pressed)), ("class", shown.map { .state($0.assetClass) } ?? .word("-")),
 				("open", .flag(model.openedPosition?.id == id)))
 		}
 	}

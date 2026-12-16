@@ -155,6 +155,10 @@ enum PositionColumns {
 	static let valueGap: CGFloat = 1
 	/// Between the day of the quote and the ribbon, as in `DateCell`.
 	static let dayGap: CGFloat = 5
+	/// How far the asset class ribbon stands below the top of the cells of a row: the space above the day, the day of
+	/// `QuoteDayCell` one point lower, its line of 15 points in `ListFont.day`, and the gap. The ribbon starts at the edge of
+	/// the row.
+	static let ribbonTop: CGFloat = top + 1 + 15 + dayGap
 }
 
 /// The header of the positions in two lines, above the table, whose own header has only one. A click on a line sorts the
@@ -302,13 +306,15 @@ struct HoldingsTable: View {
 		// A plain click opens a position and a second one closes it, behind the table and not on its rows.
 		.background(PositionClicks(click: { [model, key, rows] row in
 			if rows.indices.contains(row) { model.clickPosition(rows[row].id, in: key) }
-		}, opens: { [model, rows, headings] row, y in
+		}, opens: { [rows, headings] row, point in
 			guard rows.indices.contains(row) else { return true }
-			// A click on the ribbon opens its menu and not the position.
-			if model.ribbonUnderPointer == rows[row].id { return false }
 			// The heading of a class stands in the cells of the first row of the class, and a click on it opens nothing.
-			guard let heading = headings[rows[row].id] else { return true }
-			return y >= ClassHeading<EmptyView>.depth(isFirst: heading.isFirst)
+			let cells = headings[rows[row].id].map { ClassHeading<EmptyView>.depth(isFirst: $0.isFirst) }
+			if let cells, point.y < cells { return false }
+			// A click on the ribbon opens its menu and not the position. The place decides, because the pointer can rest
+			// while a scroll moves a ribbon under it, and no hover event comes then.
+			let ribbon = (cells ?? RowChrome.inset) + PositionColumns.ribbonTop
+			return !((0..<Ribbon.width).contains(point.x) && (ribbon..<ribbon + Ribbon.height).contains(point.y))
 		}, drags: { [model] in model.positionDrags }, scrollerWidth: scrollerWidth))
 	}
 
@@ -378,16 +384,13 @@ struct AssetClassRibbon: View {
 
 	var body: some View {
 		let id = holding.id
-		RibbonButton(help: String(localized: "Assign Asset Class"), hovers: { [model] over in
-			if over { model.ribbonUnderPointer = id } else if model.ribbonUnderPointer == id { model.ribbonUnderPointer = nil }
-		}) {
+		RibbonButton(help: String(localized: "Assign Asset Class")) {
 			let selection = model.selectedPositions
 			let ids = selection.contains(id) && selection.count > 1 ? selection : [id]
 			AssetClassMenu.popUp(model: model, positions: ids.compactMap { model.ledger.holding($0) })
 		} label: { hovered in
 			Ribbon(text: holding.assetClass.name, color: color, isLit: hovered)
 		}
-		.onDisappear { [model] in if model.ribbonUnderPointer == id { model.ribbonUnderPointer = nil } }
 		.accessibilityLabel(holding.assetClass.name)
 		.accessibilityHint("Assign Asset Class")
 	}
@@ -521,8 +524,8 @@ extension Ledger {
 /// `drags` counts the drags of positions that started, `AppModel.positionDrags`, so a drag opens nothing.
 struct PositionClicks: NSViewRepresentable {
 	let click: @MainActor (Int) -> Void
-	/// Whether a click at this height in the row, from its top, opens its position.
-	let opens: @MainActor (Int, CGFloat) -> Bool
+	/// Whether a click at this point of the row, from its top left corner, opens its position.
+	let opens: @MainActor (Int, CGPoint) -> Bool
 	let drags: @MainActor () -> Int
 	let scrollerWidth: @MainActor (CGFloat) -> Void
 
@@ -554,7 +557,7 @@ struct PositionClicks: NSViewRepresentable {
 /// the harness sends never passes the monitor of the window.
 final class PositionClickWatcher: NSView {
 	var click: @MainActor (Int) -> Void = { _ in }
-	var opens: @MainActor (Int, CGFloat) -> Bool = { _, _ in true }
+	var opens: @MainActor (Int, CGPoint) -> Bool = { _, _ in true }
 	var drags: @MainActor () -> Int = { 0 }
 	var scrollerWidth: @MainActor (CGFloat) -> Void = { _ in }
 	var monitor: Any?
@@ -586,8 +589,10 @@ final class PositionClickWatcher: NSView {
 		let point = table.convert(event.locationInWindow, from: nil)
 		guard table.visibleRect.contains(point) else { return }
 		let row = table.row(at: point)
+		guard row >= 0 else { return }
 		// The table is flipped, so the height counts down from the top of the row.
-		guard row >= 0, opens(row, point.y - table.rect(ofRow: row).minY) else { return }
+		let frame = table.rect(ofRow: row)
+		guard opens(row, CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)) else { return }
 		stopWaiting()
 		pending = (row, drags(), event.timestamp)
 		RunLoop.main.perform(inModes: [.default]) { [weak self] in
