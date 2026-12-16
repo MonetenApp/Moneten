@@ -83,8 +83,21 @@ final class FilterHintsAnchor: NSView {
 			linesHeight = hints.isEmpty ? 0 : host.fittingSize.height
 		}
 		self.hints = hints
+		if table != nil, rowCount != self.rowCount {
+			DispatchQueue.main.async { [weak self] in self?.measureVisibleRows() }
+		}
 		self.rowCount = rowCount
 		placeSoon()
+	}
+
+	/// A row that a refresh adds in place in view keeps the default height of 24 points, and the next row covers it,
+	/// until something else, such as a new width, measures the rows again (issue #512). So on the turn after the rows
+	/// change, the table measures the visible rows again. A row outside the view gets its height when it comes into view.
+	private func measureVisibleRows() {
+		guard let table else { return }
+		let visible = table.rows(in: table.visibleRect)
+		guard visible.length > 0 else { return }
+		table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: visible.location..<(visible.location + visible.length)))
 	}
 
 	override func viewDidMoveToWindow() {

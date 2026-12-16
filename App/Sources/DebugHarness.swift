@@ -1167,14 +1167,16 @@ final class DebugHarness {
 				await DemoData.bulk(model, count: numbers.first ?? 30_000, newAccounts: numbers.dropFirst().first ?? 0)
 				log("bulk done")
 			}
-		// The number and the row count of each transaction table on screen. A new number means a new table.
+		// The number and the row count of each transaction table on screen. A new number means a new table. The heights
+		// of the first two rows show a row that a refresh added in place at the default height (issue #512).
 		case "tables":
 			for table in transactionTables() {
 				if tableNumbers.object(forKey: table) == nil {
 					tableNumbers.setObject(NSNumber(value: nextTableNumber), forKey: table)
 					nextTableNumber += 1
 				}
-				log("table", ("number", .count(tableNumbers.object(forKey: table)?.intValue ?? 0)), ("rows", .count(table.numberOfRows)))
+				let heights = (0..<min(2, table.numberOfRows)).map { LogValue.count(Int(table.rect(ofRow: $0).height)) }
+				log("table", ("number", .count(tableNumbers.object(forKey: table)?.intValue ?? 0)), ("rows", .count(table.numberOfRows)), ("heights", .list(heights)))
 			}
 		case "columnwidth":
 			// "<title> <width>" sets a column of the transaction table, "" logs every width.
