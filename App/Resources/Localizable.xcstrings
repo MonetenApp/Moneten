@@ -10972,6 +10972,16 @@
         }
       }
     },
+    "the account number %@ at the BIC %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "die Kontonummer %1$@ mit der BIC %2$@"
+          }
+        }
+      }
+    },
     "the account number %@ at the bank code %@" : {
       "localizations" : {
         "de" : {
