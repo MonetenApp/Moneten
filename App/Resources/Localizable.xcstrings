@@ -1534,6 +1534,28 @@
       },
       "extractionState" : "manual"
     },
+    "Account blocked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konto gesperrt"
+          }
+        }
+      }
+    },
+    "Account closed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konto erloschen"
+          }
+        }
+      }
+    },
     "Account group" : {
       "localizations" : {
         "de" : {
@@ -1574,6 +1596,17 @@
         }
       }
     },
+    "Account holder deceased" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontoinhaber verstorben"
+          }
+        }
+      }
+    },
     "Account number" : {
       "localizations" : {
         "de" : {
@@ -1605,6 +1638,17 @@
         }
       },
       "extractionState" : "manual"
+    },
+    "Account or identification of the payer missing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konto oder Kennung des Zahlers fehlt"
+          }
+        }
+      }
     },
     "Account owner" : {
       "localizations" : {
@@ -2854,6 +2898,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gesperrt"
+          }
+        }
+      }
+    },
+    "Blocked by a service of the payer's bank" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durch einen Dienst der Bank des Zahlers gesperrt"
           }
         }
       }
@@ -4176,6 +4231,17 @@
         }
       }
     },
+    "Creditor ID incorrect" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gläubiger-ID fehlerhaft"
+          }
+        }
+      }
+    },
     "Cryptocurrencies" : {
       "localizations" : {
         "de" : {
@@ -4714,6 +4780,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Getränke"
+          }
+        }
+      }
+    },
+    "Duplicate payment" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doppelte Zahlung"
           }
         }
       }
@@ -5999,6 +6076,17 @@
         }
       }
     },
+    "Incorrect account number" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontonummer fehlerhaft"
+          }
+        }
+      }
+    },
     "Incorrect password!" : {
       "localizations" : {
         "de" : {
@@ -6131,6 +6219,17 @@
         }
       }
     },
+    "Insufficient funds" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine ausreichende Deckung"
+          }
+        }
+      }
+    },
     "Insurance" : {
       "localizations" : {
         "de" : {
@@ -6157,6 +6256,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Internet"
+          }
+        }
+      }
+    },
+    "Invalid file format" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ungültiges Dateiformat"
           }
         }
       }
@@ -7431,6 +7541,28 @@
         }
       }
     },
+    "Name or address of the payee missing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name oder Adresse des Zahlungsempfängers fehlt"
+          }
+        }
+      }
+    },
+    "Name or address of the payer missing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name oder Adresse des Zahlers fehlt"
+          }
+        }
+      }
+    },
     "Name taken at the top level." : {
       "localizations" : {
         "de" : {
@@ -7933,6 +8065,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Keine Umsätze, kein Tortendiagramm."
+          }
+        }
+      }
+    },
+    "No valid mandate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein gültiges Mandat"
           }
         }
       }
@@ -8522,6 +8665,17 @@
       },
       "extractionState" : "manual"
     },
+    "Payer's account is a consumer account" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konto des Zahlers ist ein Verbraucherkonto"
+          }
+        }
+      }
+    },
     "Pending" : {
       "localizations" : {
         "de" : {
@@ -9033,6 +9187,17 @@
       },
       "extractionState" : "manual"
     },
+    "Reason not specified" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Grund angegeben"
+          }
+        }
+      }
+    },
     "Red" : {
       "localizations" : {
         "de" : {
@@ -9139,6 +9304,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Konten werden aktualisiert"
+          }
+        }
+      }
+    },
+    "Refund requested by the payer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erstattung auf Verlangen des Zahlers"
+          }
+        }
+      }
+    },
+    "Refused by the customer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vom Kunden abgelehnt"
+          }
+        }
+      }
+    },
+    "Regulatory reason" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regulatorischer Grund"
           }
         }
       }
@@ -14162,6 +14360,17 @@
         }
       },
       "extractionState" : "manual"
+    },
+    "Transaction forbidden on this account" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf diesem Konto nicht zulässig"
+          }
+        }
+      }
     },
     "Transaction Import" : {
       "localizations" : {

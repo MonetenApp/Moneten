@@ -987,6 +987,11 @@ The app SHALL read these transaction fields. `amount` and `bookingDate` are requ
 - **THEN** the list shows a withdrawal of 89,00 € to "Stadtwerke Musterstadt" with a purpose of two lines
 - **AND** the details show the IBAN, the BIC, and the end-to-end reference
 
+#### Scenario: Returned transaction
+
+- **WHEN** a transaction has `amount=89.00`, `bookingDate=1794182400`, and `returnReason="AC04"`
+- **THEN** the details show the return reason "AC04 (Account closed)"
+
 #### Scenario: Missing amount
 
 - **WHEN** one transaction in the array has no `amount`

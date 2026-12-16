@@ -151,7 +151,7 @@ import Testing
 		let row = try #require(try result(["balance": .integer(0), "transactions": .array([.object([
 			"name": .string("Stadtwerke Musterstadt"), "accountNumber": .string("DE02120300000000202051"), "bankCode": .string("BYLADEM1001"), "amount": .number(-89.00),
 			"currency": .string("EUR"), "bookingDate": .integer(1794182400), "purpose": .string("Abschlag\nNovember"), "endToEndReference": .string("E2E-1"),
-			"transactionId": .string("T-1")])])]).transactions?.rows.first)
+			"returnReason": .string("AC04"), "transactionId": .string("T-1")])])]).transactions?.rows.first)
 		#expect(row.amountMinor == -8900)
 		#expect(row.name == "Stadtwerke Musterstadt")
 		#expect(row.purpose == "Abschlag\nNovember")
@@ -159,6 +159,7 @@ import Testing
 		#expect(row.counterpartyIBAN == "DE02120300000000202051")
 		#expect(row.counterpartyBIC == "BYLADEM1001")
 		#expect(row.endToEndReference == "E2E-1")
+		#expect(row.returnReason == "AC04")
 		#expect(row.sourceID == "T-1")
 	}
 

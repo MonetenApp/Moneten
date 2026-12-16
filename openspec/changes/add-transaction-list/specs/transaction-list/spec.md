@@ -67,6 +67,31 @@ The app SHALL show each detail that the bank delivered for a transaction with it
 - **WHEN** a transaction has no end-to-end reference
 - **THEN** its help tag and its transaction sheet show no line for the end-to-end reference
 
+### Requirement: Meaning of a return reason
+
+The app SHALL show a short meaning after a return reason that is a common ISO 20022 code, in the help tag of the row and in the transaction sheet. Any other return reason shows only its text. A copied row keeps the code alone.
+
+#### Scenario: Known code
+
+- **GIVEN** the language of the app is English
+- **AND** a returned direct debit with the return reason "AC04"
+- **WHEN** the user opens its transaction sheet
+- **THEN** the sheet shows "Return reason" with "AC04 (Account closed)"
+- **AND** the help tag of its purpose shows "Return reason: AC04 (Account closed)"
+
+#### Scenario: Meaning in German
+
+- **GIVEN** the language of the app is German
+- **AND** a returned direct debit with the return reason "MD06"
+- **WHEN** the user opens its transaction sheet
+- **THEN** the sheet shows "Rückgabegrund" with "MD06 (Erstattung auf Verlangen des Zahlers)"
+
+#### Scenario: Unknown return reason
+
+- **GIVEN** a returned direct debit with the return reason "Konto erloschen" from the bank
+- **WHEN** the user opens its transaction sheet
+- **THEN** the sheet shows "Return reason" with "Konto erloschen" and no meaning
+
 ### Requirement: Account name in group and category views
 
 The app SHALL show the account of a selected transaction in a view that lists transactions of more than one account, in small text at the end of the line with the payee, so that the row keeps its height. The list has no account column. For an account group, the option "Group transactions by account" in the group settings puts the transactions of each account under a heading with the account name.

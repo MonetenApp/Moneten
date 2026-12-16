@@ -629,6 +629,26 @@ struct FileImportTests {
 		#expect(ts.map(\.isPending) == [false, false])
 	}
 
+	@Test("A camt.053 entry with the bank's own return reason and no code keeps that text")
+	func camtProprietaryReturnReason() throws {
+		func entry(_ reason: String) -> String {
+			"""
+			<Ntry><Amt Ccy="EUR">89.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-05</Dt></BookgDt>
+			<NtryDtls><TxDtls><RtrInf><Rsn>\(reason)</Rsn></RtrInf></TxDtls></NtryDtls></Ntry>
+			"""
+		}
+		let xml = """
+		<?xml version="1.0" encoding="UTF-8"?>
+		<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
+		\(entry("<Prtry>Konto erloschen</Prtry>"))
+		\(entry("<Prtry>Konto erloschen</Prtry><Cd>AC04</Cd>"))
+		\(entry("<Cd>AC04</Cd><Prtry>Konto erloschen</Prtry>"))
+		</Stmt></BkToCstmrStmt></Document>
+		"""
+		let ts = try TransactionFileImporter.parse(Data(xml.utf8), currency: "EUR").transactions
+		#expect(ts.map(\.returnReason) == ["Konto erloschen", "AC04", "AC04"])
+	}
+
 	@Test("A batch entry whose details give different return reasons has none", arguments: [("AC04", "MD06"), ("AC04", "")])
 	func camtBatchReturnReasons(first: String, second: String) throws {
 		func detail(_ code: String) -> String {
