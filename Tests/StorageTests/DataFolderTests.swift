@@ -59,6 +59,35 @@ struct DataFolderTests {
 	}
 }
 
+/// Issue #628: the Keychain entries of a data folder are found under one account, whether or not the database file
+/// exists yet. On macOS "/tmp" is a symlink to "/private/tmp".
+@Suite("The Keychain account of a data folder")
+struct DataFolderKeychainAccountTests {
+	@Test("A folder under /tmp has one account before and after its database file exists, through either path")
+	func sameAccountThroughSymlink() throws {
+		let name = "MonetenTests-\(UUID().uuidString)"
+		let resolved = DataFolder(root: URL(fileURLWithPath: "/private/tmp/\(name)", isDirectory: true))
+		let viaLink = DataFolder(root: URL(fileURLWithPath: "/tmp/\(name)", isDirectory: true))
+		defer { try? FileManager.default.removeItem(at: resolved.root) }
+		let expected = "/tmp/\(name)/Database/Moneten.sqlite"
+
+		#expect(resolved.keychainAccount == expected)
+		try resolved.createFolders()
+		#expect(resolved.keychainAccount == expected)
+		#expect(viaLink.keychainAccount == expected)
+		try Data("db".utf8).write(to: resolved.databaseFile)
+		#expect(resolved.keychainAccount == expected)
+		#expect(viaLink.keychainAccount == expected)
+	}
+
+	/// The account of a real data folder must never change, or the app no longer finds the key of its database.
+	@Test("A folder without a symlink in its path keeps the account it always had")
+	func realFolderKeepsAccount() {
+		let folder = DataFolder(root: URL(fileURLWithPath: "/Users/beispiel/Library/Application Support/Moneten", isDirectory: true))
+		#expect(folder.keychainAccount == "/Users/beispiel/Library/Application Support/Moneten/Database/Moneten.sqlite")
+	}
+}
+
 /// data-folder-and-backup "No environment variable moves the data folder of a release build" (issue #422). The paths are
 /// built in a temporary home folder, so no test opens or moves the real data folder.
 @Suite("Where the data folder lies")

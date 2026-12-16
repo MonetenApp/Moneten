@@ -98,8 +98,18 @@ public struct DataFolder: Sendable {
 		url.pathExtension.lowercased() == "sqlite"
 	}
 
-	/// An identifier for this data folder, so that Keychain entries of two folders do not mix.
-	var keychainAccount: String { databaseFile.standardizedFileURL.path }
+	/// An identifier for this data folder, so that Keychain entries of two folders do not mix. `standardizedFileURL`
+	/// drops a leading "/private" only when the shorter path exists, so a folder under "/private/tmp" would get one
+	/// account before its database file exists and another one after (issue #628). The nearest folder that exists is
+	/// standardized instead, which gives the same string that the file gives once it exists.
+	var keychainAccount: String {
+		var existing = databaseFile, rest: [String] = []
+		while !FileManager.default.fileExists(atPath: existing.path), existing.pathComponents.count > 1 {
+			rest.insert(existing.lastPathComponent, at: 0)
+			existing.deleteLastPathComponent()
+		}
+		return rest.reduce(existing.standardizedFileURL) { $0.appendingPathComponent($1) }.path
+	}
 
 	/// The identifier that the Keychain entries had before ADR 0013.
 	var legacyKeychainAccount: String {
