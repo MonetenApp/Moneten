@@ -141,12 +141,13 @@ struct LockView: View {
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.onAppear {
 			focused = true
-			// A method that macOS cannot use now, for example Touch ID with the lid closed, starts no request.
-			refreshAvailability()
-			if !available.isEmpty { model.unlock(with: available) }
+			requestUnlock()
 		}
+		// A refused unlock turns settings off, and their buttons go at once.
+		.onChange(of: model.unlockMethods()) { refreshAvailability() }
 		.task {
 			// Opening the lid or bringing the watch nearby brings back its button, without a new request.
+			// LocalAuthentication sends no event when a method becomes usable or stops being usable, so the screen asks again.
 			while !Task.isCancelled {
 				try? await Task.sleep(for: .seconds(2))
 				refreshAvailability()
@@ -174,14 +175,19 @@ struct LockView: View {
 	private var unlockButtons: some View {
 		HStack {
 			if !available.isEmpty {
-				Button {
-					model.unlock(with: available)
-				} label: {
+				Button(action: requestUnlock) {
 					Label("Open with \(UnlockMethod.names(available))", systemImage: available == [.appleWatch] ? "applewatch" : "touchid")
 				}
 			}
 			Button("Open", action: submit).keyboardShortcut(.defaultAction).disabled(password.isEmpty)
 		}
+	}
+
+	/// A method that macOS cannot use now, for example Touch ID after the lid closed, starts no request, and its
+	/// button goes before the request starts.
+	private func requestUnlock() {
+		refreshAvailability()
+		if !available.isEmpty { model.unlock(with: available) }
 	}
 
 	private func refreshAvailability() {

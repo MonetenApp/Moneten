@@ -12992,12 +12992,12 @@
       },
       "extractionState" : "manual"
     },
-    "The Keychain holds a password for an unlock setting that is off for this database, so the password does not unlock Moneten. Enter the database password." : {
+    "The Keychain held a password for an unlock setting that is off for this database, so the password does not unlock Moneten. Enter the database password." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Schlüsselbund enthält ein Passwort für eine Entsperr-Einstellung, die für diese Datenbank aus ist. Deshalb entsperrt das Passwort Moneten nicht. Geben Sie das Datenbankpasswort ein."
+            "value" : "Der Schlüsselbund enthielt ein Passwort für eine Entsperr-Einstellung, die für diese Datenbank aus ist. Deshalb entsperrt das Passwort Moneten nicht. Geben Sie das Datenbankpasswort ein."
           }
         }
       },

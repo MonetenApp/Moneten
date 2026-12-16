@@ -736,14 +736,18 @@ final class AppModel {
 		UnlockMethod.authenticate(methods) { ok in
 			Task { @MainActor in
 				guard ok else { return }
-				do {
-					let offered = Set(methods.map(\.entry))
-					guard let pw = try self.vault.unlockPassword(offered: offered) else { return }
-					if await self.unlock(password: pw, offered: offered) == .incorrectPassword { self.lockNotice = Self.staleKeychainNotice }
-				} catch {
-					self.lockNotice = String(describing: error)
-				}
+				await self.unlockWithStoredPassword(offered: Set(methods.map(\.entry)))
 			}
+		}
+	}
+
+	/// What a confirmed Touch ID or Apple Watch request does. The debug harness calls it without the request.
+	func unlockWithStoredPassword(offered: Set<Vault.PasswordEntry>) async {
+		do {
+			guard let pw = try vault.unlockPassword(offered: offered) else { return }
+			if await unlock(password: pw, offered: offered) == .incorrectPassword { lockNotice = Self.staleKeychainNotice }
+		} catch {
+			lockNotice = String(describing: error)
 		}
 	}
 
