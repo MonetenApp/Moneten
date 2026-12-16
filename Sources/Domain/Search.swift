@@ -231,12 +231,15 @@ struct SearchQuery {
 	/// The words of a text that the rule language rejects, read as if each open quotation mark, regular expression,
 	/// and parenthesis closed at the end, so the list keeps its rows while the user types. Operators and amounts give
 	/// no word. A word that the text excludes, as after NOT, `-`, or `name!=`, is left out, because it can only remove
-	/// rows. So is a word of a regular expression with a special character, which is no plain text.
+	/// rows. So is a word of a regular expression with a special character, which is no plain text. A false constant
+	/// empties the list only in a text without OR, because under OR it decides nothing.
 	private static func plainWords(of text: String) -> RuleExpression? {
 		var words: [Substring] = []
 		var excludedGroups: [Bool] = []
 		var negated = false
-		for token in RuleToken.ofUnfinished(text) {
+		let tokens = RuleToken.ofUnfinished(text)
+		let hasOr = tokens.contains(.or)
+		for token in tokens {
 			let excluded = negated != (excludedGroups.last ?? false)
 			switch token {
 			case .not:
@@ -252,7 +255,7 @@ struct SearchQuery {
 			case .close:
 				_ = excludedGroups.popLast()
 			case let .constant(value):
-				if value == excluded { return .constant(false) }
+				if value == excluded, !hasOr { return .constant(false) }
 			case .amount:
 				break
 			case let .word(w), let .quoted(w):

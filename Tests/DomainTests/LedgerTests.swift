@@ -352,7 +352,7 @@ struct LedgerTests {
 		#expect(found(#""true""#).isEmpty)
 	}
 
-	@Test("The fallback keeps constants and their negation")
+	@Test("The fallback keeps constants and their negation, and a constant under OR decides nothing")
 	func unfinishedSearchConstants() {
 		let account = Account(position: 0, name: "Giro", kind: .giro, source: .offline)
 		let ledger = Ledger(accounts: [account], transactions: [
@@ -364,6 +364,10 @@ struct LedgerTests {
 			(#"true "Stadtw"#, ["Stadtwerke Musterstadt"]),
 			(#"NOT false "Stadtw"#, ["Stadtwerke Musterstadt"]),
 			(#"true "Kiosk"#, []),
+			(#"false OR "Stadtw"#, ["Stadtwerke Musterstadt"]),
+			(#"(false OR Stadtwerke) "Muster"#, ["Stadtwerke Musterstadt"]),
+			("Stadtwerke OR false (", ["Stadtwerke Musterstadt"]),
+			(#"NOT true OR "Stadtw"#, ["Stadtwerke Musterstadt"]),
 		]
 		for (text, expected) in cases {
 			var filter = TransactionFilter()

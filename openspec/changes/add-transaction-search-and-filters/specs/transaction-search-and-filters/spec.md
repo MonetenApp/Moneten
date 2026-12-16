@@ -134,6 +134,8 @@ The app SHALL accept every expression of the categorization rule language in the
 - **THEN** the list shows no transaction, because the fallback keeps the constants and their negation
 - **WHEN** the user types `true "Stadtw` or `NOT false "Stadtw`
 - **THEN** the list shows the transaction
+- **WHEN** the user types `false OR "Stadtw`, `(false OR Stadtwerke) "Muster`, `Stadtwerke OR false (`, or `NOT true OR "Stadtw`
+- **THEN** the list shows the transaction, because a false constant under OR decides nothing
 
 #### Scenario: Rejected text with an excluded word
 
@@ -174,7 +176,7 @@ The app SHALL read a regular expression without a field name in the search field
 
 ### Requirement: A regular expression that does not end
 
-The app SHALL stop a regular expression in the search that reads one text for about 100 ms of processor time or spends 300 ms of processor time in all regular expression calls of one search, show no results for the whole search, and show "The regular expression stopped because it is too slow" without a sum in the status line.
+The app SHALL stop a regular expression in the search that reads one text for about 100 ms of processor time or spends 300 ms of processor time in all regular expression calls of one search, show no results for the whole search, say "The regular expression stopped because it is too slow." in the empty list, and show no count and no sum in the status line.
 
 #### Scenario: Lazy quantifier after an anchor
 
@@ -187,15 +189,22 @@ The app SHALL stop a regular expression in the search that reads one text for ab
 - **GIVEN** transactions with the purposes "Kundennummer: 4711" and "Abschlag Strom November 2026"
 - **WHEN** the user searches for `purpose:/(\w+\s?)*:/` or `NOT purpose:/(\w+\s?)*:/`
 - **THEN** the list shows no transaction, in either row order
-- **AND** the status line shows "The regular expression stopped because it is too slow" without a sum
+- **AND** the empty list says "The regular expression stopped because it is too slow." and not "No matching transactions found."
+- **AND** the status line shows no count and no sum
 
 #### Scenario: Many slow rows share one processor-time limit
 
 - **GIVEN** 100 transactions whose purpose is "aaaaaaaaaaaaaaaaaaaa!"
 - **WHEN** the user searches for `purpose:/^(a+)+$/`
 - **THEN** the search stops after about 300 ms of processor time spent on regular expressions on the searching thread
-- **AND** the list shows no transaction and the status line shows "The regular expression stopped because it is too slow" without a sum
+- **AND** the empty list says "The regular expression stopped because it is too slow." and the status line shows no count and no sum
 - **AND** waiting for a processor on a busy Mac uses none of the limit
+
+#### Scenario: A refresh during a stopped search
+
+- **GIVEN** a refresh of the account "Girokonto" that runs
+- **WHEN** the user searches for `currency:/^+?49/` and the search stops
+- **THEN** the status line still shows the progress of the refresh
 
 ### Requirement: The search finds exact amounts
 
