@@ -238,7 +238,7 @@ struct HeaderIcon: View {
 	}
 }
 
-/// A menu of a filter bar: its label, and the menu with the chosen entry as its title. VoiceOver reads the label as the
+/// A menu of a filter bar: its label and the chosen entry, one control to click and hover. VoiceOver reads the label as the
 /// name of the menu and the chosen entry as its value, so "Profit/Loss" and "Quote" are told apart at "Show All".
 struct FilterMenu<Content: View>: View {
 	let label: LocalizedStringKey
@@ -252,15 +252,28 @@ struct FilterMenu<Content: View>: View {
 	}
 
 	var body: some View {
-		HStack(spacing: 4) {
-			// The menu names itself with the label, so VoiceOver skips the text.
-			Text(label).foregroundStyle(Palette.detail).fixedSize().accessibilityHidden(true)
-			Menu(title) { content }
-				.menuStyle(.borderlessButton)
-				.fixedSize()
-				.accessibilityLabel(Text(label))
-				.accessibilityValue(title)
+		// The label is part of the menu, so a click on it opens the menu as a click on the value does. A borderless menu
+		// draws only the first text of its label, so the plain style draws both, with the spacing, the color, and the
+		// chevron of the borderless menu.
+		Menu {
+			content
+		} label: {
+			HStack(spacing: 0) {
+				Text(label).foregroundStyle(Palette.detail)
+				Text(title).padding(.leading, 8)
+				Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).padding(.leading, 2)
+			}
+			.foregroundStyle(Color(nsColor: .textColor))
+			.contentShape(.rect)
+			// One element, so VoiceOver finds one menu and not one for each text.
+			.accessibilityElement(children: .combine)
 		}
+		.menuStyle(.button)
+		.buttonStyle(.plain)
+		.menuIndicator(.hidden)
+		.fixedSize()
+		.accessibilityLabel(Text(label))
+		.accessibilityValue(title)
 		.hoverHighlight()
 	}
 }
