@@ -209,6 +209,14 @@ final class DebugHarness {
 		case "create": model.createDatabase(password: argument.isEmpty ? nil : argument)
 		case "unlock": Task { log("unlock", ("", .flag(await model.unlock(password: argument) == .unlocked))) }
 		case "lock": model.lock()
+		// "<setting>" unlocks with the Keychain entry of that setting as a confirmed Touch ID or Apple Watch request does,
+		// without the request of macOS, so no run waits for a finger or a watch.
+		case "keychainunlock":
+			guard let entry = Vault.PasswordEntry(rawValue: argument) else { return log("keychainunlock", ("", .word("rejected"))) }
+			Task {
+				await model.unlockWithStoredPassword(offered: [entry])
+				log("keychainunlock", ("phase", .state(model.phase)), ("notice", .flag(model.lockNotice != nil)))
+			}
 		// "mark" remembers the input that the open sheet wrote last (`HeldSheet`), and "same" logs whether the open sheet
 		// wrote the remembered input since the unlock, for the check that the unlock gives back the input from before the
 		// lock. The lock forgets the input that a sheet wrote, so "same" is false when no sheet came back. Both work only

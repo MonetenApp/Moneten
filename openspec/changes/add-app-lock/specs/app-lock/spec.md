@@ -244,7 +244,7 @@ The app SHALL unlock with a password from the Keychain only when the database ha
 - **GIVEN** "Unlock automatically at application start" is off
 - **AND** another program created the Keychain entry "Moneten database password for automatic unlock" for this database with the database password
 - **WHEN** the user starts the app
-- **THEN** the lock screen asks for the database password and says that the Keychain holds a password for an unlock setting that is off
+- **THEN** the lock screen asks for the database password and says that the Keychain held a password for an unlock setting that is off
 - **AND** the Keychain holds no entry "Moneten database password for automatic unlock"
 
 #### Scenario: The entry of Touch ID while Touch ID is off

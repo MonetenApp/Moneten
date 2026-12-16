@@ -96,7 +96,7 @@ public struct Vault: Sendable {
 				String(localized: "No database password is set, and the key of the database could not be read from the Keychain. Another program may have removed the entry, or a new build of the app may have a different signature than the build that created the database. In the second case, open the database with that build and set a database password.")
 					+ (detail.map { "\n\n" + String(localized: "Keychain: \($0)") } ?? "")
 			case let .keychain(detail): String(localized: "The Keychain reported an error: \(detail)")
-			case .unlockMethodOff: String(localized: "The Keychain holds a password for an unlock setting that is off for this database, so the password does not unlock Moneten. Enter the database password.")
+			case .unlockMethodOff: String(localized: "The Keychain held a password for an unlock setting that is off for this database, so the password does not unlock Moneten. Enter the database password.")
 			case let .passwordSetWithLeftover(detail):
 				String(localized: "The database password has been set, but Moneten could not remove the random key of the database: \(detail)")
 			case let .keychainNotUpdated(detail, copies):
