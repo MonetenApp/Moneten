@@ -167,7 +167,9 @@ struct AccountQuestionView: View {
 	private var message: String {
 		let named = switch question.named {
 		case let .iban(iban): String(localized: "the IBAN \(iban.formatted)")
-		case let .number(bankCode, number, _): bankCode.map { String(localized: "the account number \(number) at the bank code \($0)") } ?? String(localized: "the account number \(number)")
+		case let .number(bankCode?, number, _): String(localized: "the account number \(number) at the bank code \(bankCode)")
+		case let .number(nil, number, bic?): String(localized: "the account number \(number) at the BIC \(bic)")
+		case let .number(nil, number, nil): String(localized: "the account number \(number)")
 		}
 		if let other = question.other {
 			return String(localized: "The file names \(named), which belongs to the account \"\(other.name)\". Do you want to import it into \"\(other.name)\" instead of \"\(question.selected.name)\"?")

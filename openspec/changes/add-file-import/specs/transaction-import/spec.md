@@ -8,7 +8,7 @@ A file import fills an account with transactions that no bank connection deliver
 
 ### Requirement: Import command
 
-The app SHALL offer "Import Transactions..." in the Account menu and in the context menu of an account. The command opens a file dialog in which the user can select several files. The command is disabled while an account group, a category, or a portfolio is selected.
+The app SHALL offer "Import Transactions..." in the Account menu and in the context menu of an account. The command opens a file dialog in which the user can select several files. The command is disabled while an account group, a category, or a portfolio is selected. While a dialog of the app is open, the command opens no file dialog and the app beeps.
 
 #### Scenario: Import into the selected account
 
@@ -1056,6 +1056,7 @@ The app SHALL compare the IBAN or account number inside a CAMT or MT940 file wit
 - **GIVEN** the selected account has BIC AAAADEFFXXX and number 202051, and another account has BIC BBBBDEFFXXX and number 202051
 - **WHEN** field 25 names BBBBDEFFXXX/202051
 - **THEN** the app asks before importing into the other account
+- **AND** the question names the account number 202051 at the BIC BBBBDEFFXXX
 - **AND** a file with both AAAADEFFXXX/202051 and BBBBDEFFXXX/202051 is refused as statements of several accounts
 
 #### Scenario: Repeated account identifiers
