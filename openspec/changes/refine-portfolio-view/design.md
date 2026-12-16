@@ -40,8 +40,8 @@ Measures of the draft, in points:
 |---|---|
 | Columns | 92, the rest, 70, 104, 132, with a gap of 16 (the table gives 17), and 20 at the right end. The first column is 95 since part 4, as the date column of a transaction. |
 | Inset | 20 from the left edge for the day, the name of the header, and the first filter of the filter bar |
-| Row | 9 above the first line, 10 below the second, 6 between the lines |
-| Fonts | 11.5 for the text, 12.5 bold for the name, 14 semibold for the value, 10.5 for the second lines and the header |
+| Row | 9 above the first line, 10 below the second, 6 between the lines (part 5: the gaps of the transaction cells, so a row is 55 high) |
+| Fonts | 11.5 for the text, 12.5 bold for the name, 14 semibold for the value, 10.5 for the second lines and the header (part 5: `ListFont`, see below) |
 | Ribbon | The category ribbon of a transaction: 113 wide and 14 high from the left edge of the row, with a notch of 7, its text 10 bold with a spacing of 0.2 and 4 from the edge (part 4, the owner's request of 27 November 2026) |
 
 The table starts its first cell 6 points from the edge of the row (`DateCell.cellInset`), so the first cell adds 14 points before the day, and the ribbon reaches back to the edge with a negative padding, as `CategoryRibbon` does. Since part 4 both use one view, `Ribbon`, with one size, one font, and one fill, and the first column of the positions is as wide as the date column of a transaction, 95 points, so the ribbon ends in the gap before the name and the name starts 118 points from the edge, as in the transaction list. The second lines use the color `Palette.detail` of the app, and the profit, the loss, and the old day use `Palette.green`, `Palette.red`, and `Palette.warning`, whose values are the light values of the draft. The dark values of the draft differ a little from the system colors that these colors keep in dark mode, which measured with enough contrast in #607.
@@ -111,6 +111,30 @@ Migration `v37` adds the table `assetClassColor` with the raw value of a class a
 `Allocation` in `Sources/Domain/PortfolioRows.swift` sums the values of all positions of the view by class and by currency, whatever the filters and the search show, with the share of each class in two places, and never converts a currency. The shares of a bar add up to exactly 100 %: each is rounded down, and the hundredths that are left go to the largest remainders, the first class in the order of the menu on a tie. The popover shows one stacked bar for each currency. Its button sits above the switch "D" and "M" in `App/Sources/Views/ChartArea.swift`, so the history chart keeps its place.
 
 In a portfolio view "Pie Chart" is disabled in the View menu and in the toolbar, and the mode "Pie Chart" of the account views shows the history chart there. The view does not change the mode that the app remembers for account views, so "Giro" still shows its pie chart.
+
+### One type for positions and transactions (part 5)
+
+On 16 December 2026 the owner asked in the Release build 445 that a portfolio and an account look the same: the same font for every kind of text, a larger header in one style, clean icons in the chart corner, and the asset class from its ribbon as the category from its ribbon.
+
+`ListFont` holds one font for each kind of text, and both tables use it. The sizes are those of the transaction list, which match the measures of MoneyMoney:
+
+| Kind of text | Before in a position | Now in both |
+|---|---|---|
+| Name | 12.5 bold | 13 bold |
+| ISIN and WKN, quantity, prices, comment | 11.5 | 13, as the purpose |
+| Day of the quote | 11.5 | 12, as the booking date |
+| Value | 14 semibold | 18 regular, as the amount |
+| Profit or loss, unit of the quantity | 10.5 | 11, as the balance below an amount |
+| Heading of a class | 11.5 semibold over 10.5 | 11 semibold over 11, as the heading of an account |
+| Header | 10.5, the first lines medium, the second lines lighter | 12 (`Font.callout`) regular in `Palette.detail` for every line |
+
+The header takes the size and the color of the labels of the filter bar right above it, 12 points. 13 points, the size of the row text, would compete with the names below it, and 11 points is the small system size that the owner found too small at 10.5. The transaction list has no header, as in MoneyMoney, so the header of the positions is the only one.
+
+The gaps between the two lines of a cell are those of the transaction cells: 4 points under the name, 1 under the value, as under an amount, 5 under the day, as under the booking date, and 6 under the quantity, whose unit is smaller. Every second line of a row then stands on about one baseline, and a row of a position is 55 points high, as a row of a transaction.
+
+The ribbon of a position is a control, as the category ribbon. `RibbonButton` holds what both share: the light under the pointer, the help tag, and the click. A click on the asset class ribbon opens the entries of the submenu "Asset Class" at the pointer. `AssetClassMenu.popUp` builds them on the click, with the marks of `AssetClassMenu.sharedChoice(of:)` that the submenu uses too, and each entry calls `AppModel.setAssetClass(_:of:)` as the submenu does. This is the way of `CategoryChoices.popUp`: a SwiftUI menu in every row would build its entries for every row. `PositionClickWatcher` opens a position on a plain click in its row, also on the ribbon. The ribbon tells `AppModel.ribbonUnderPointer` that the pointer is over it, and the watcher opens nothing for a click there.
+
+The owner looks at the app on displays without Retina. A border of 0.5 points covers half a pixel there, and SwiftUI draws it as a gray line at half strength over the edge of the fill, which looked grainy at the round corners of the allocation button and the switch "D" and "M" below it. The border is now one pixel of the display, `1 / displayScale`, so 0.5 points on Retina as before, and the fill is clipped to the shape one pixel inside, so no pixel of the fill lies under the edge of the border. Both shapes have circular corners. The outline symbol `chart.pie` read as a clock at 12 points without Retina, so the button shows `chart.pie.fill`. The hollow mark of an account without a bank access has a border of 1.5 points, which blurred without Retina too. It is now 1.5 points rounded to whole pixels: 3 on Retina, 2 without.
 
 ## Risks / Trade-offs
 

@@ -614,20 +614,20 @@ struct TransactionTable: View {
 								if let original = t.originalAmount {
 									let text = Format.foreignAmount(original)
 									Text(text)
-										.font(.system(size: 11))
+										.font(ListFont.small)
 										.monospacedDigit()
 										.foregroundStyle(Palette.detail)
 										.lineLimit(1)
 										.modifier(OriginalAmountHelp(original: original, text: text))
 								}
 								AmountText(money: t.amount)
-									.font(.system(size: 18))
+									.font(ListFont.amount)
 									.modifier(PendingValue(pending: t.isPending))
 									.layoutPriority(1)
 							}
 							if let balance = balances[t.id] {
 								Text(Format.money(balance))
-									.font(.system(size: 11))
+									.font(ListFont.small)
 									.monospacedDigit()
 									.foregroundStyle(Palette.detail)
 									.help("Balance at the end of \(Format.day(t.bookingDate))")
@@ -791,7 +791,7 @@ struct AccountHeading<Content: View>: View {
 								// each cell shows the part above itself and half of each gap. So the name stands whole in any
 								// order of the columns, and the background of a later cell never covers it (#526, #529).
 								Text(heading.account.name)
-									.font(.system(size: 11, weight: .semibold))
+									.font(ListFont.heading)
 									.foregroundStyle(Palette.secondaryText)
 									.lineLimit(1)
 									.truncationMode(.tail)
@@ -909,7 +909,7 @@ struct TransactionCell: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 4) {
 			HStack(spacing: 4) {
-				Text(transaction.shownName).fontWeight(.bold).lineLimit(1)
+				Text(transaction.shownName).font(ListFont.name).lineLimit(1)
 				if let comment = transaction.comment {
 					Image(systemName: "note.text").foregroundStyle(.yellow).help(comment).accessibilityLabel("Comment: \(comment)")
 					// The comment on one line after the icon. It gives way to the name first, and the help tag has the whole text.
@@ -931,7 +931,7 @@ struct TransactionCell: View {
 					Spacer(minLength: 12)
 					// The payee is cut first, so a long payee leaves the account name readable.
 					Text(account)
-						.font(.system(size: 11))
+						.font(ListFont.small)
 						.lineLimit(1)
 						.frame(maxWidth: 140, alignment: .trailing)
 						.layoutPriority(1)
@@ -942,7 +942,7 @@ struct TransactionCell: View {
 					Label("Part of \(Format.money(original.amount))", systemImage: "arrow.triangle.branch")
 					if let vat = part.vat { Text(vat.role == .net ? "(net)" : "(\(vat.rate.text) VAT)") }
 				}
-				.font(.system(size: 11)).foregroundStyle(Palette.detail)
+				.font(ListFont.small).foregroundStyle(Palette.detail)
 				.accessibilityElement(children: .combine)
 			}
 			// A row without a purpose keeps the empty line, so that every row is the same height.
@@ -953,7 +953,7 @@ struct TransactionCell: View {
 				.lineLimit(1)
 				.modifier(DetailsHelp(transaction: transaction))
 		}
-		.font(.system(size: 13))
+		.font(ListFont.text)
 		.textSelection(.enabled)
 	}
 
@@ -1015,7 +1015,7 @@ struct DateCell: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 5) {
 			Text(Format.day(transaction.bookingDate))
-				.font(.system(size: 12))
+				.font(ListFont.day)
 				.monospacedDigit()
 				.foregroundStyle(Palette.detail)
 				.padding(.leading, 17 - DateCell.cellInset)
@@ -1047,12 +1047,11 @@ struct DateCell: View {
 struct CategoryRibbon: View {
 	let transaction: Transaction
 	let model: AppModel
-	@State private var hovered = false
 
 	var body: some View {
 		let ledger = model.ledger
 		let category = ledger.effectiveCategoryID(of: transaction).flatMap { ledger.category($0) }.flatMap { $0.isDefault ? nil : $0 }
-		Button {
+		RibbonButton(help: category.map { ledger.categoryPath($0.id) } ?? String(localized: "Assign Category")) {
 			// Like the context menu, the ribbon of a selected row acts on the whole selection, but only on
 			// the rows that are still visible: a search keeps the selection of rows it hides.
 			var ids: Set<UUID> = [transaction.id]
@@ -1060,26 +1059,16 @@ struct CategoryRibbon: View {
 				ids = model.visibleSelection
 			}
 			CategoryChoices.popUp(model: model, ids: ids)
-		} label: {
-			Group {
-				if let category {
-					Ribbon(text: category.name, color: CategoryColors.color(of: category, in: ledger))
-						// The pointer lightens the ribbon, so that it reads as a control.
-						.overlay { RibbonShape().fill(.white.opacity(hovered ? 0.18 : 0)) }
-				} else {
-					// An uncategorized row shows a gray ribbon only under the pointer. Muted toward the gray 0.6, the gray 0.5
-					// gives about the gray 0.55 of before.
-					Ribbon(text: String(localized: "Category"), color: Color(white: 0.5))
-						.opacity(hovered ? 0.6 : 0)
-				}
+		} label: { hovered in
+			if let category {
+				Ribbon(text: category.name, color: CategoryColors.color(of: category, in: ledger), isLit: hovered)
+			} else {
+				// An uncategorized row shows a gray ribbon only under the pointer. Muted toward the gray 0.6, the gray 0.5
+				// gives about the gray 0.55 of before.
+				Ribbon(text: String(localized: "Category"), color: Color(white: 0.5))
+					.opacity(hovered ? 0.6 : 0)
 			}
-			.contentShape(Rectangle())
 		}
-		.buttonStyle(.plain)
-		.fixedSize()
-		.onHover { hovered = $0 }
-		.animation(.easeOut(duration: 0.15), value: hovered)
-		.help(category.map { ledger.categoryPath($0.id) } ?? String(localized: "Assign Category"))
 		// VoiceOver reads the category of the row, also where an uncategorized row shows no ribbon.
 		.accessibilityLabel(category.map { ledger.categoryPath($0.id) } ?? ledger.defaultCategory?.name ?? String(localized: "Uncategorized"))
 		.accessibilityHint("Assign Category")
@@ -1108,6 +1097,25 @@ struct CheckBox: View {
 		.accessibilityValue(isOn ? "Checked" : "Unchecked")
 		.accessibilityAddTraits(.isToggle)
 	}
+}
+
+/// The type of the transaction list and of the positions of a portfolio: one font for each kind of text, so that a
+/// portfolio reads like an account (owner decision of 16 December 2026). The sizes are those of the transaction list.
+enum ListFont {
+	/// The name of a transaction or of a security, the first line of a row.
+	static let name = Font.system(size: 13, weight: .bold)
+	/// The other text of a row: the purpose, the ISIN and the WKN, a quantity, a price, a comment.
+	static let text = Font.system(size: 13)
+	/// The day of a transaction or of a quote.
+	static let day = Font.system(size: 12)
+	/// The amount of a transaction and the value of a position.
+	static let amount = Font.system(size: 18)
+	/// The line below an amount, such as a balance or a profit or loss, and the other small texts of a row.
+	static let small = Font.system(size: 11)
+	/// The heading of an account under "Group transactions by account" and of a class under "Group by asset class".
+	static let heading = Font.system(size: 11, weight: .semibold)
+	/// The column header of the positions, in the size of the filter bar above it.
+	static let header = Font.callout
 }
 
 /// The background of every cell of a row: the line below the row, and diagonal bands when the bank

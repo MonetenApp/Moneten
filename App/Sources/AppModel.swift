@@ -1292,6 +1292,9 @@ final class AppModel {
 
 	/// The number of drags of positions that started, which `PositionClickWatcher` compares, so a drag opens no position.
 	@ObservationIgnored private(set) var positionDrags = 0
+	/// The position whose asset class ribbon is under the pointer. A click on the ribbon opens its menu, so
+	/// `PositionClickWatcher` opens no position for it.
+	@ObservationIgnored var ribbonUnderPointer: UUID?
 	/// The class whose heading a drag of positions is over, which lights up.
 	private(set) var positionDropTarget: AssetClass?
 

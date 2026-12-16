@@ -11,6 +11,8 @@ struct Ribbon: View {
 
 	let text: String
 	let color: Color
+	/// Lighter under the pointer, so that a ribbon that is a control reads as one.
+	var isLit = false
 
 	var body: some View {
 		Text(text.uppercased())
@@ -22,6 +24,29 @@ struct Ribbon: View {
 			.padding(.trailing, 10)
 			.frame(width: Self.width, height: Self.height, alignment: .leading)
 			.background(RibbonFill(color: color), in: RibbonShape())
+			.overlay { RibbonShape().fill(.white.opacity(isLit ? 0.18 : 0)) }
+	}
+}
+
+/// A ribbon in a row that is a control: the category of a transaction and the asset class of a position. The pointer
+/// lights it, and a click runs `action`, which opens the choices at the pointer. `hovers` hears when the pointer enters
+/// and leaves it.
+struct RibbonButton<Label: View>: View {
+	let help: String
+	var hovers: (Bool) -> Void = { _ in }
+	let action: () -> Void
+	@ViewBuilder let label: (_ hovered: Bool) -> Label
+	@State private var hovered = false
+
+	var body: some View {
+		Button(action: action) {
+			label(hovered).contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.fixedSize()
+		.onHover { hovered = $0; hovers($0) }
+		.animation(.easeOut(duration: 0.15), value: hovered)
+		.help(help)
 	}
 }
 

@@ -1698,6 +1698,12 @@ final class DebugHarness {
 		// no selection from such a click. "<row>|top" clicks near the top of the row, on the heading of a class, and
 		// "<row>|bottom" near its end.
 		case "holdingclick": holdingClick(argument)
+		// "<row>|<class>" moves the pointer onto the asset class ribbon of the row and clicks it as a person does, logs the
+		// entries of the menu at the pointer by their classes with their marks, and chooses "<class>", or closes the menu
+		// with "-". Then it logs the class of the row, whether the pointer counted as over the ribbon, and whether the click
+		// opened the position. "<row>|<class>|<count>" first selects the first <count> rows. Only for the list without
+		// "Group by asset class".
+		case "ribbonmenu": ribbonMenu(argument)
 		// "classes ...": the checks of the asset classes of a portfolio view (refine-portfolio-view, #613). "state" logs the rows, the classes
 		// of the headings of "Group by asset class" with their counts, and whether the pin saved the filter bar.
 		// "group on|off" sets the switch of the filter bar. "cmdk <n>" selects the first n rows and presses ⌘K as the keyboard
@@ -2960,6 +2966,72 @@ final class DebugHarness {
 			}
 			self.log("holdingclick", ("open", .flag(open != nil)), ("name", open.map { .hash($0.security.name) } ?? .word("-")),
 				("selected", .list(table.selectedRowIndexes.map { .position($0) })))
+		}
+	}
+
+	private func ribbonMenu(_ argument: String) {
+		let parts = argument.components(separatedBy: "|")
+		guard parts.count == 2 || parts.count == 3, let model, let portfolios = model.tableKey.portfolios, !model.filter.groupsByAssetClass,
+			let table = holdingsTables().first, let window = table.window, let row = Int(parts[0]), (0..<table.numberOfRows).contains(row) else {
+			return log("ribbonmenu refused")
+		}
+		let title = parts[1] == "-" ? nil : Self.localized(parts[1])
+		if let title, !HarnessRun.mayClick(title, allowed: Self.assetClassTitles, on: surface(of: window)) { return log("ribbonmenu refused") }
+		let ledger = model.ledger
+		let rows = model.tableKey.filter.shownSections(of: ledger.holdings(of: portfolios), sort: model.portfolioSort) { ledger.positionCurrency(of: $0) }.holdings
+		guard rows.indices.contains(row) else { return log("ribbonmenu refused") }
+		let id = rows[row].id
+		if parts.count == 3, let count = Int(parts[2]) {
+			table.selectRowIndexes(IndexSet(0..<max(0, min(count, table.numberOfRows))), byExtendingSelection: false)
+		}
+		table.scrollRowToVisible(row)
+		let frame = table.rect(ofRow: row)
+		// The middle of the ribbon: the inset of the row, the space above the day, the day of 15 points, and the gap to the ribbon.
+		let y = frame.minY + RowChrome.inset + PositionColumns.top + 1 + 15 + PositionColumns.dayGap + Ribbon.height / 2
+		let point = table.convert(NSPoint(x: frame.minX + Ribbon.width / 2, y: y), to: nil)
+		func event(_ type: NSEvent.EventType) -> NSEvent? {
+			NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+				context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown ? 1 : 0)
+		}
+		guard let moved = event(.mouseMoved), let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return log("ribbonmenu refused") }
+		window.sendEvent(moved)
+		// A moved event of the harness reaches no tracking area of SwiftUI, so the check stands in for the pointer when the
+		// ribbon did not hear it, and says so.
+		let hovered = model.ribbonUnderPointer == id
+		if !hovered { model.ribbonUnderPointer = id }
+		nonisolated(unsafe) var observer: NSObjectProtocol?
+		observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
+			nonisolated(unsafe) let menu = note.object as? NSMenu
+			MainActor.assumeIsolated {
+				observer.map(NotificationCenter.default.removeObserver)
+				observer = nil
+				guard let self, let menu else { return }
+				let entries = menu.items.filter { !$0.isSeparatorItem }
+				self.log("ribbonmenu menu", ("entries", .list(entries.map { entry in
+					entry.title == Self.localized("Automatic") ? .word("automatic")
+						: AssetClass.allCases.first { $0.name == entry.title }.map { .state($0) } ?? .hash(entry.title)
+				})), ("marked", .list(entries.map { .flag($0.state == .on) })))
+				let index = title.flatMap { title in menu.items.firstIndex { $0.title == title } }
+				// The menu tracks the mouse in a loop of its own, so the choice runs in that loop. RunLoop.perform takes a
+				// Sendable block, and the block runs on the main thread, as the menu needs.
+				nonisolated(unsafe) let close = {
+					if let index { menu.performActionForItem(at: index) }
+					menu.cancelTracking()
+				}
+				RunLoop.main.perform(inModes: [.eventTracking, .common]) { close() }
+			}
+		}
+		func watchers(in view: NSView) -> [PositionClickWatcher] { (view as? PositionClickWatcher).map { [$0] } ?? view.subviews.flatMap(watchers) }
+		window.contentView.map(watchers)?.first?.handle(down)
+		NSApp.postEvent(up, atStart: false)
+		window.sendEvent(down)
+		Task { @MainActor in
+			try? await Task.sleep(for: .milliseconds(600))
+			if let observer { NotificationCenter.default.removeObserver(observer) }
+			if !hovered, model.ribbonUnderPointer == id { model.ribbonUnderPointer = nil }
+			let shown = model.ledger.holding(id)
+			self.log("ribbonmenu", ("class", shown.map { .state($0.assetClass) } ?? .word("-")), ("hover", .word(hovered ? "ribbon" : "simulated")),
+				("open", .flag(model.openedPosition?.id == id)))
 		}
 	}
 
