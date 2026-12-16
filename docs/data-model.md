@@ -89,7 +89,7 @@ When the rules of several categories match a transaction, the first category in 
 | `counterpartyIBAN`, `counterpartyBIC` | `String?` | The account and the bank of the counterparty as the source gives them. The account can be an older account number or an invalid IBAN, so it stays text. `IBAN.electronicForm(of:)` stores a valid IBAN without spaces in upper case, and the details show it as an IBAN only when it is valid. A regular expression after `local_account:` or `remote_account:` reads the stored text and, for a valid IBAN, also its electronic form and its groups of four. |
 | `bookingText` | `String?` | The kind of booking as the bank names it, for example "SEPA-BASISLASTSCHRIFT". |
 | `endToEndReference`, `mandateReference`, `creditorID` | `String?` | SEPA references. |
-| `returnReason` | `String?` | The ISO 20022 code with which the bank returned the payment, for example "AC04". Read from a CAMT file. |
+| `returnReason` | `String?` | The ISO 20022 code with which the bank returned the payment, for example "AC04", or the bank's own text when a CAMT file gives no code. Read from a CAMT file or from the result of an extension. |
 | `originalAmountMinor`, `originalCurrency` | `Int64?`, `String?` | The amount in another currency that the bank converted, in the minor units of its own currency, with the sign of the booked amount. Read from FinTS, MT940, CAMT, and the card statement. `Transaction.original(_:booked:)` drops an amount in the currency of the booked amount. |
 | `deviatingParty` | `String?` | The deviating originator of a credit or the deviating recipient of a debit (ABWA+ and ABWE+ in MT940, UltmtDbtr and UltmtCdtr in CAMT). `name` stays the counterparty. |
 | `comment` | `String?` | A comment that the user writes. |

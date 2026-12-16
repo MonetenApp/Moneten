@@ -673,12 +673,17 @@ The app SHALL assign the category from a category column to each imported transa
 
 ### Requirement: CAMT import
 
-The app SHALL import camt.052 and camt.053 files with the booking date, the value date, the amount, the currency, the counterparty with IBAN and BIC, the purpose, the booking text, the end-to-end reference, the mandate reference, the creditor ID, and the return reason of each entry.
+The app SHALL import camt.052 and camt.053 files with the booking date, the value date, the amount, the currency, the counterparty with IBAN and BIC, the purpose, the booking text, the end-to-end reference, the mandate reference, the creditor ID, and the return reason of each entry. The return reason is the ISO 20022 code of the entry, or the bank's own text when the entry gives no code.
 
 #### Scenario: Statement with three entries
 
 - **WHEN** the user imports a camt.053 file with 3 booked entries
 - **THEN** the account has 3 new booked transactions with their references in the details
+
+#### Scenario: Return with the bank's own reason
+
+- **WHEN** the user imports a camt.053 entry whose return reason is the bank's own text "Konto erloschen" and no ISO code
+- **THEN** the transaction has the return reason "Konto erloschen"
 
 ### Requirement: Currency codes of a bank file
 

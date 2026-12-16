@@ -465,6 +465,8 @@ final class CAMTParser: NSObject, XMLParserDelegate {
 		case "CdtDbtInd" where path.count >= 2 && path[path.count - 2] == "Ntry": entry["sign"] = value
 		case "Cd" where ends("Ntry/Sts/Cd"): entry["status"] = value
 		case "Cd" where ends("RtrInf/Rsn/Cd"): detail["returnReason"] = value
+		// The schema allows the code or the bank's own text. A file that gives both keeps the code.
+		case "Prtry" where ends("RtrInf/Rsn/Prtry"): if detail["returnReason"] == nil { detail["returnReason"] = value }
 		case "Sts" where path.count >= 2 && path[path.count - 2] == "Ntry": if !value.isEmpty { entry["status"] = value }
 		case "Dt" where ends("BookgDt/Dt"): entry["booking"] = value
 		case "DtTm" where ends("BookgDt/DtTm"): entry["booking"] = String(value.prefix(10))

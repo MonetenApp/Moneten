@@ -36,6 +36,10 @@ One task per requirement of the spec. A task is checked only when a test or a ch
 
 - [x] Skip double quotes, control characters, and format characters before a formula sign in Copy, as the CSV export does. `SpreadsheetFormula.escaped` now looks for the sign with the rule of the export, so Copy and the export share one rule. TransactionCopyTests "A double quote, a control character, or a format character before the sign does not hide it" checks `"=1+1"`, "\u{FEFF}+1", "\u{0}=1", "\u{200B}@SUM(1)", and three mixed leads in the name, the purpose, the IBAN, and the BIC, and all seven cases failed before. "A tab or a line break before a hidden sign becomes a space, and the field still gets the apostrophe" failed before too. "Text with quotes or format characters before an ordinary character stays as it is", "Line breaks, tabs, and runs of spaces become one space, so a field never breaks the line or the columns", and every TransactionCSVTests and ExportRoundTripTests test passed before and after.
 
+## Meaning of a return reason (issue #247)
+
+- [x] Show a short meaning after a common ISO 20022 return code in the help tag and in the transaction sheet, and only the text for any other return reason. Verified by ReturnReasonTests ("A known ISO 20022 code shows its meaning after the code" for the 19 codes of the table, "An unknown code or a bank's own text shows only itself") and by `python3 scripts/check-localization.py .build/xcode` for the German values.
+
 ## Workflow follow-up
 
 - Archive the change with `openspec archive add-transaction-list` when every task is checked.
