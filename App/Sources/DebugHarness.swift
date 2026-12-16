@@ -1696,8 +1696,14 @@ final class DebugHarness {
 		// as the mouse sends it: it opens the position of the row, or closes it when it is open. Then it logs whether a
 		// position is open, the hash of its name, and which rows are selected. The table of a window in the background takes
 		// no selection from such a click. "<row>|top" clicks near the top of the row, on the heading of a class, and
-		// "<row>|bottom" near its end.
+		// "<row>|bottom" near its end. "<row>|beside" clicks 2 points right of the asset class ribbon, at its middle.
 		case "holdingclick": holdingClick(argument)
+		// "<row>|<class>" clicks the middle of the asset class ribbon of the row: the watcher of the clicks gets the mouse-down
+		// there, and the button whose frame holds the point is pressed. It logs the entries of the menu at the pointer by
+		// their classes with their marks, and chooses "<class>", or closes the menu with "-". Then it logs whether a button
+		// was at the point, the class of the row, and whether the click opened the position. "<row>|<class>|<count>" first
+		// selects the first <count> rows. Only for the list without "Group by asset class".
+		case "ribbonmenu": ribbonMenu(argument)
 		// "classes ...": the checks of the asset classes of a portfolio view (refine-portfolio-view, #613). "state" logs the rows, the classes
 		// of the headings of "Group by asset class" with their counts, and whether the pin saved the filter bar.
 		// "group on|off" sets the switch of the filter bar. "cmdk <n>" selects the first n rows and presses ⌘K as the keyboard
@@ -2937,8 +2943,14 @@ final class DebugHarness {
 		let frame = table.rect(ofRow: row)
 		// "<row>|top" clicks 10 points below the top of the row, where the heading of a class stands under "Group by asset class",
 		// and "<row>|bottom" 10 points above its end, on the position below the heading.
-		let y = switch parts.dropFirst().first { case "top": frame.minY + 10; case "bottom": frame.maxY - 10; default: frame.midY }
-		let point = table.convert(NSPoint(x: frame.midX, y: y), to: nil)
+		let beside = parts.dropFirst().first == "beside"
+		let y = switch parts.dropFirst().first {
+		case "top": frame.minY + 10
+		case "bottom": frame.maxY - 10
+		case "beside": frame.minY + RowChrome.inset + PositionColumns.ribbonTop + Ribbon.height / 2
+		default: frame.midY
+		}
+		let point = table.convert(NSPoint(x: beside ? frame.minX + Ribbon.width + 2 : frame.midX, y: y), to: nil)
 		func event(_ type: NSEvent.EventType) -> NSEvent? {
 			NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
 				context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
@@ -2960,6 +2972,72 @@ final class DebugHarness {
 			}
 			self.log("holdingclick", ("open", .flag(open != nil)), ("name", open.map { .hash($0.security.name) } ?? .word("-")),
 				("selected", .list(table.selectedRowIndexes.map { .position($0) })))
+		}
+	}
+
+	private func ribbonMenu(_ argument: String) {
+		let parts = argument.components(separatedBy: "|")
+		guard parts.count == 2 || parts.count == 3, let model, let portfolios = model.tableKey.portfolios, !model.filter.groupsByAssetClass,
+			let table = holdingsTables().first, let window = table.window, let row = Int(parts[0]), (0..<table.numberOfRows).contains(row) else {
+			return log("ribbonmenu refused")
+		}
+		let title = parts[1] == "-" ? nil : Self.localized(parts[1])
+		if let title, !HarnessRun.mayClick(title, allowed: Self.assetClassTitles, on: surface(of: window)) { return log("ribbonmenu refused") }
+		let ledger = model.ledger
+		let rows = model.tableKey.filter.shownSections(of: ledger.holdings(of: portfolios), sort: model.portfolioSort) { ledger.positionCurrency(of: $0) }.holdings
+		guard rows.indices.contains(row) else { return log("ribbonmenu refused") }
+		let id = rows[row].id
+		if parts.count == 3, let count = Int(parts[2]) {
+			table.selectRowIndexes(IndexSet(0..<max(0, min(count, table.numberOfRows))), byExtendingSelection: false)
+		}
+		table.scrollRowToVisible(row)
+		let frame = table.rect(ofRow: row)
+		let y = frame.minY + RowChrome.inset + PositionColumns.ribbonTop + Ribbon.height / 2
+		let point = table.convert(NSPoint(x: frame.minX + Ribbon.width / 2, y: y), to: nil)
+		guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+			windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return log("ribbonmenu refused") }
+		// The button at the point. A window in the background takes a click as the one that brings it to the front and hands
+		// it to no control, so the check presses the button through accessibility, as `classes allocation` does.
+		let screen = window.convertPoint(toScreen: point)
+		let ribbon = accessibility(in: window).first { element in
+			let element = element as AnyObject
+			return element.accessibilityRole?() == .button && (element.accessibilityFrame?() ?? .zero).contains(screen)
+		}
+		nonisolated(unsafe) var observer: NSObjectProtocol?
+		observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
+			nonisolated(unsafe) let menu = note.object as? NSMenu
+			MainActor.assumeIsolated {
+				observer.map(NotificationCenter.default.removeObserver)
+				observer = nil
+				guard let self, let menu else { return }
+				let entries = menu.items.filter { !$0.isSeparatorItem }
+				self.log("ribbonmenu menu", ("entries", .list(entries.map { entry in
+					entry.title == Self.localized("Automatic") ? .word("automatic")
+						: AssetClass.allCases.first { $0.name == entry.title }.map { .state($0) } ?? .hash(entry.title)
+				})), ("marked", .list(entries.map { .flag($0.state == .on) })))
+				let index = title.flatMap { title in menu.items.firstIndex { $0.title == title } }
+				// The menu tracks the mouse in a loop of its own, so the choice runs in that loop. RunLoop.perform takes a
+				// Sendable block, and the block runs on the main thread, as the menu needs.
+				nonisolated(unsafe) let close = {
+					if let index { menu.performActionForItem(at: index) }
+					menu.cancelTracking()
+				}
+				RunLoop.main.perform(inModes: [.eventTracking, .common]) { close() }
+			}
+		}
+		func watchers(in view: NSView) -> [PositionClickWatcher] { (view as? PositionClickWatcher).map { [$0] } ?? view.subviews.flatMap(watchers) }
+		Task { @MainActor in
+			// The table hands a new selection to the model a moment later, and the menu reads it there.
+			try? await Task.sleep(for: .milliseconds(300))
+			// The watcher decides for the mouse-down as for the click of a person, and it opens the position unless the point
+			// is on the ribbon.
+			window.contentView.map(watchers)?.first?.handle(down)
+			let pressed = (ribbon as AnyObject?)?.accessibilityPerformPress?() ?? false
+			try? await Task.sleep(for: .milliseconds(300))
+			if let observer { NotificationCenter.default.removeObserver(observer) }
+			let shown = model.ledger.holding(id)
+			self.log("ribbonmenu", ("pressed", .flag(pressed)), ("class", shown.map { .state($0.assetClass) } ?? .word("-")),
+				("open", .flag(model.openedPosition?.id == id)))
 		}
 	}
 

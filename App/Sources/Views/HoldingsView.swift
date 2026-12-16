@@ -145,7 +145,20 @@ enum PositionColumns {
 	/// The space of the cells: 9 points above the first line and 10 below the second, less the 4 that the table leaves.
 	static let top: CGFloat = 9 - RowChrome.inset
 	static let bottom: CGFloat = 10 - RowChrome.inset
-	static let lineGap: CGFloat = 6
+	/// The gap between the two lines of a cell, as in `TransactionCell`. A cell with a smaller second line or a larger first
+	/// one has its own gap, so that every second line of a row stands on one baseline, and the row is as high as the row
+	/// of a transaction, 55 points.
+	static let lineGap: CGFloat = 4
+	/// Between the quantity and its unit in `ListFont.small`.
+	static let unitGap: CGFloat = 6
+	/// Between the value in `ListFont.amount` and its profit or loss, as between the amount of a transaction and its balance.
+	static let valueGap: CGFloat = 1
+	/// Between the day of the quote and the ribbon, as in `DateCell`.
+	static let dayGap: CGFloat = 5
+	/// How far the asset class ribbon stands below the top of the cells of a row: the space above the day, the day of
+	/// `QuoteDayCell` one point lower, its line of 15 points in `ListFont.day`, and the gap. The ribbon starts at the edge of
+	/// the row.
+	static let ribbonTop: CGFloat = top + 1 + 15 + dayGap
 }
 
 /// The header of the positions in two lines, above the table, whose own header has only one. A click on a line sorts the
@@ -157,26 +170,26 @@ struct HoldingsHeader: View {
 
 	var body: some View {
 		HStack(alignment: .top, spacing: PositionColumns.gap) {
-			line(.quoteDay, "Quote date", primary: true)
+			line(.quoteDay, "Quote date")
 				.padding(.leading, PositionColumns.inset - PositionColumns.cellInset)
 				.frame(width: PositionColumns.quoteDay, alignment: .leading)
-			line(.name, "Name", primary: true)
+			line(.name, "Name")
 				.frame(maxWidth: .infinity, alignment: .leading)
-			line(.quantity, "Quantity", primary: true)
+			line(.quantity, "Quantity")
 				.frame(width: PositionColumns.quantity, alignment: .trailing)
 			VStack(alignment: .trailing, spacing: 1) {
-				line(.purchasePrice, "Purchase price", primary: true)
-				line(.lastQuote, "Last quote", primary: false)
+				line(.purchasePrice, "Purchase price")
+				line(.lastQuote, "Last quote")
 			}
 			.frame(width: PositionColumns.prices, alignment: .trailing)
 			VStack(alignment: .trailing, spacing: 1) {
-				line(.value, "Value", primary: true)
-				line(.gain, "Profit/Loss", primary: false)
+				line(.value, "Value")
+				line(.gain, "Profit/Loss")
 			}
 			.padding(.trailing, PositionColumns.trailing)
 			.frame(width: PositionColumns.value, alignment: .trailing)
 		}
-		.font(.system(size: 10.5))
+		.font(ListFont.header)
 		.padding(.horizontal, PositionColumns.cellInset)
 		.padding(.trailing, trailingInset)
 		.padding(.vertical, 5)
@@ -186,24 +199,23 @@ struct HoldingsHeader: View {
 		.overlay(alignment: .top) { Palette.separator.frame(height: 1) }
 	}
 
-	/// One line of the header: the first line of a column in the color of the second lines of the rows, the second one
-	/// lighter, as in the draft. The mark of the order stands right of the text, in the gap to the next column, so the
-	/// text keeps its place.
-	private func line(_ key: PortfolioSort.Key, _ title: LocalizedStringKey, primary: Bool) -> some View {
+	/// One line of the header, every line in one font and in the color of the labels of the filter bar (owner decision of
+	/// 16 December 2026). The mark of the order stands right of the text, in the gap to the next column, so the text keeps
+	/// its place.
+	private func line(_ key: PortfolioSort.Key, _ title: LocalizedStringKey) -> some View {
 		let sort = model.portfolioSort
 		let marked = sort?.key == key
 		return Button {
 			Task { await model.sortPositions(by: key) }
 		} label: {
 			Text(title)
-				.fontWeight(primary ? .medium : .regular)
-				.foregroundStyle(primary ? Palette.detail : AnyShapeStyle(Palette.secondaryText))
+				.foregroundStyle(Palette.detail)
 				.lineLimit(1)
 				.fixedSize()
 				.overlay(alignment: .trailing) {
 					if marked, let sort {
 						Image(systemName: sort.isAscending ? "chevron.up" : "chevron.down")
-							.font(.system(size: 7, weight: .bold))
+							.font(.system(size: 8, weight: .bold))
 							.foregroundStyle(Palette.detail)
 							.fixedSize()
 							.offset(x: 10)
@@ -240,7 +252,7 @@ struct HoldingsTable: View {
 		Table(rows, selection: $selection) {
 			TableColumn("Quote date") { h in
 				ClassHeading(model: model, heading: headings[h.id], column: .first, colors: colors, isSelected: headedSelection(h)) {
-					QuoteDayCell(holding: h, isOld: oldQuoteDays[h.id] != nil, color: AssetClassColors.color(of: h.assetClass, chosen: colors))
+					QuoteDayCell(model: model, holding: h, isOld: oldQuoteDays[h.id] != nil, color: AssetClassColors.color(of: h.assetClass, chosen: colors))
 						.positionCell(alignment: .topLeading).positionDrag(model, h.id, drags)
 				}
 			}
@@ -253,9 +265,9 @@ struct HoldingsTable: View {
 			.width(min: PositionColumns.minName, ideal: 360)
 			TableColumn("Quantity") { h in
 				ClassHeading(model: model, heading: headings[h.id], column: .middle, colors: colors, isSelected: headedSelection(h)) {
-					VStack(alignment: .trailing, spacing: PositionColumns.lineGap) {
+					VStack(alignment: .trailing, spacing: PositionColumns.unitGap) {
 						Text(Format.quantity(h)).monospacedDigit().lineLimit(1)
-						Text(Format.quantityUnit(h)).font(.system(size: 10.5)).foregroundStyle(Palette.secondaryText).lineLimit(1)
+						Text(Format.quantityUnit(h)).font(ListFont.small).foregroundStyle(Palette.secondaryText).lineLimit(1)
 					}
 					.positionCell(alignment: .topTrailing).positionDrag(model, h.id, drags)
 				}
@@ -294,10 +306,15 @@ struct HoldingsTable: View {
 		// A plain click opens a position and a second one closes it, behind the table and not on its rows.
 		.background(PositionClicks(click: { [model, key, rows] row in
 			if rows.indices.contains(row) { model.clickPosition(rows[row].id, in: key) }
-		}, opens: { [rows, headings] row, y in
+		}, opens: { [rows, headings] row, point in
+			guard rows.indices.contains(row) else { return true }
 			// The heading of a class stands in the cells of the first row of the class, and a click on it opens nothing.
-			guard rows.indices.contains(row), let heading = headings[rows[row].id] else { return true }
-			return y >= ClassHeading<EmptyView>.depth(isFirst: heading.isFirst)
+			let cells = headings[rows[row].id].map { ClassHeading<EmptyView>.depth(isFirst: $0.isFirst) }
+			if let cells, point.y < cells { return false }
+			// A click on the ribbon opens its menu and not the position. The place decides, because the pointer can rest
+			// while a scroll moves a ribbon under it, and no hover event comes then.
+			let ribbon = (cells ?? RowChrome.inset) + PositionColumns.ribbonTop
+			return !((0..<Ribbon.width).contains(point.x) && (ribbon..<ribbon + Ribbon.height).contains(point.y))
 		}, drags: { [model] in model.positionDrags }, scrollerWidth: scrollerWidth))
 	}
 
@@ -321,7 +338,7 @@ extension View {
 
 	/// The frame and the line below a cell of a position, as `rowChrome` gives a cell of a transaction.
 	fileprivate func positionCell(alignment: Alignment) -> some View {
-		font(.system(size: 11.5))
+		font(ListFont.text)
 			.padding(.top, PositionColumns.top)
 			.padding(.bottom, PositionColumns.bottom)
 			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
@@ -332,26 +349,50 @@ extension View {
 
 /// The day of the last quote over the ribbon of the asset class. An old day shows in the warning color.
 struct QuoteDayCell: View {
+	let model: AppModel
 	let holding: Holding
 	let isOld: Bool
 	/// The color of its class: `AssetClassColors.color(of:chosen:)`.
 	let color: Color
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: PositionColumns.lineGap) {
+		VStack(alignment: .leading, spacing: PositionColumns.dayGap) {
 			TintedText(text: holding.quote?.day.map { Format.day($0) } ?? " ", tint: isOld ? Palette.warning : nil, base: Palette.detail)
+				.font(ListFont.day)
 				.monospacedDigit()
 				.padding(.leading, PositionColumns.inset - PositionColumns.cellInset)
+				.padding(.top, 1)
 			// The ribbon starts at the edge of the row and reaches into the gap before the name. As an overlay it leaves the
 			// cell as wide as its column, as the category ribbon of a transaction does.
 			Color.clear
 				.frame(height: Ribbon.height)
 				.overlay(alignment: .leading) {
-					Ribbon(text: holding.assetClass.name, color: color)
-						.accessibilityLabel(holding.assetClass.name)
+					AssetClassRibbon(model: model, holding: holding, color: color)
 						.padding(.leading, -PositionColumns.cellInset)
 				}
 		}
+	}
+}
+
+/// The asset class of a position as a ribbon that works as the category ribbon of a transaction: the pointer lights it,
+/// and a click opens the entries of the submenu "Asset Class" at the pointer, for the selected positions when the row is
+/// one of them (owner decision of 16 December 2026).
+struct AssetClassRibbon: View {
+	let model: AppModel
+	let holding: Holding
+	let color: Color
+
+	var body: some View {
+		let id = holding.id
+		RibbonButton(help: String(localized: "Assign Asset Class")) {
+			let selection = model.selectedPositions
+			let ids = selection.contains(id) && selection.count > 1 ? selection : [id]
+			AssetClassMenu.popUp(model: model, positions: ids.compactMap { model.ledger.holding($0) })
+		} label: { hovered in
+			Ribbon(text: holding.assetClass.name, color: color, isLit: hovered)
+		}
+		.accessibilityLabel(holding.assetClass.name)
+		.accessibilityHint("Assign Asset Class")
 	}
 }
 
@@ -372,7 +413,7 @@ struct NameCell: View {
 		let opened = model.openedPosition
 		VStack(alignment: .leading, spacing: PositionColumns.lineGap) {
 			HStack(spacing: 6) {
-				Text(security.name).font(.system(size: 12.5, weight: .bold)).lineLimit(1)
+				Text(security.name).font(ListFont.name).lineLimit(1)
 				if let comment = holding.comment {
 					CommentMark()
 						.help(comment)
@@ -431,21 +472,21 @@ final class CommentLine {
 struct CommentMark: View {
 	var body: some View {
 		Image(systemName: "ellipsis.bubble.fill")
-			.font(.system(size: 10.5))
 			.foregroundStyle(Palette.note)
 			.fixedSize()
 	}
 }
 
-/// The value in semibold over the profit or loss as "amount · percent". The color and the sign say profit or loss, so
-/// the row needs no word for it. A text that shows zero has neither, so "0,00 %" next to "+0,01 €" has no color.
+/// The value in the size of the amount of a transaction over the profit or loss as "amount · percent". The color and the
+/// sign say profit or loss, so the row needs no word for it. A text that shows zero has neither, so "0,00 %" next to
+/// "+0,01 €" has no color.
 struct ValueCell: View {
 	let value: Money?
 	let gain: Holding.Gain?
 
 	var body: some View {
-		VStack(alignment: .trailing, spacing: PositionColumns.lineGap - 1) {
-			if let value { AmountText(money: value).font(.system(size: 14, weight: .semibold)).lineLimit(1) } else { Text(verbatim: " ").font(.system(size: 14)) }
+		VStack(alignment: .trailing, spacing: PositionColumns.valueGap) {
+			if let value { AmountText(money: value).font(ListFont.amount).lineLimit(1) } else { Text(verbatim: " ").font(ListFont.amount) }
 			if let gain {
 				HStack(spacing: 0) {
 					TintedText(text: Format.gain(gain.amount), tint: Self.tint(Format.gainSign(gain.amount)))
@@ -454,7 +495,7 @@ struct ValueCell: View {
 						TintedText(text: Format.gainPercent(percent), tint: Self.tint(Format.gainSign(percent: percent)))
 					}
 				}
-				.font(.system(size: 10.5))
+				.font(ListFont.small)
 				.monospacedDigit()
 				.lineLimit(1)
 			}
@@ -483,8 +524,8 @@ extension Ledger {
 /// `drags` counts the drags of positions that started, `AppModel.positionDrags`, so a drag opens nothing.
 struct PositionClicks: NSViewRepresentable {
 	let click: @MainActor (Int) -> Void
-	/// Whether a click at this height in the row, from its top, opens its position.
-	let opens: @MainActor (Int, CGFloat) -> Bool
+	/// Whether a click at this point of the row, from its top left corner, opens its position.
+	let opens: @MainActor (Int, CGPoint) -> Bool
 	let drags: @MainActor () -> Int
 	let scrollerWidth: @MainActor (CGFloat) -> Void
 
@@ -516,7 +557,7 @@ struct PositionClicks: NSViewRepresentable {
 /// the harness sends never passes the monitor of the window.
 final class PositionClickWatcher: NSView {
 	var click: @MainActor (Int) -> Void = { _ in }
-	var opens: @MainActor (Int, CGFloat) -> Bool = { _, _ in true }
+	var opens: @MainActor (Int, CGPoint) -> Bool = { _, _ in true }
 	var drags: @MainActor () -> Int = { 0 }
 	var scrollerWidth: @MainActor (CGFloat) -> Void = { _ in }
 	var monitor: Any?
@@ -548,8 +589,10 @@ final class PositionClickWatcher: NSView {
 		let point = table.convert(event.locationInWindow, from: nil)
 		guard table.visibleRect.contains(point) else { return }
 		let row = table.row(at: point)
+		guard row >= 0 else { return }
 		// The table is flipped, so the height counts down from the top of the row.
-		guard row >= 0, opens(row, point.y - table.rect(ofRow: row).minY) else { return }
+		let frame = table.rect(ofRow: row)
+		guard opens(row, CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)) else { return }
 		stopWaiting()
 		pending = (row, drags(), event.timestamp)
 		RunLoop.main.perform(inModes: [.default]) { [weak self] in
@@ -730,9 +773,9 @@ struct ClassHeading<Content: View>: View {
 				Circle().fill(RibbonFill(color: AssetClassColors.color(of: heading.assetClass, chosen: colors))).frame(width: 8, height: 8)
 					.alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
 				VStack(alignment: .leading, spacing: 3) {
-					Text(heading.assetClass.name).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Palette.detail)
+					Text(heading.assetClass.name).font(ListFont.heading).foregroundStyle(Palette.detail)
 					Text(Format.positionCount(selected: 0, shown: heading.count, of: heading.count))
-						.font(.system(size: 10.5)).foregroundStyle(Palette.secondaryText)
+						.font(ListFont.small).foregroundStyle(Palette.secondaryText)
 				}
 			}
 			.lineLimit(1)
@@ -742,14 +785,14 @@ struct ClassHeading<Content: View>: View {
 			.accessibilityAddTraits(.isHeader)
 		case .last:
 			VStack(alignment: .trailing, spacing: 3) {
-				Text(Format.sums(heading.value)).font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+				Text(Format.sums(heading.value)).font(ListFont.heading).monospacedDigit()
 				if !heading.gain.isEmpty {
 					HStack(spacing: 8) {
 						ForEach(heading.gain.amounts, id: \.currency) { gain in
 							TintedText(text: Format.gain(gain), tint: ValueCell.tint(Format.gainSign(gain)))
 						}
 					}
-					.font(.system(size: 10.5))
+					.font(ListFont.small)
 					.monospacedDigit()
 				}
 			}
@@ -783,9 +826,7 @@ struct AssetClassMenu: View {
 
 	var body: some View {
 		let ids = Set(positions.map(\.id))
-		let choices = Set(positions.map(\.userAssetClass))
-		// Nil when the positions differ, so no entry has a mark.
-		let shared: AssetClass?? = choices.count == 1 ? choices.first : nil
+		let shared = Self.sharedChoice(of: positions)
 		Menu("Asset Class") {
 			Toggle("Automatic", isOn: chosen(shared == .some(nil)) { model.setAssetClass(nil, of: ids) })
 			Divider()
@@ -801,6 +842,34 @@ struct AssetClassMenu: View {
 	/// A mark that chooses its entry on every click, also on a marked one, as a menu item does.
 	private func chosen(_ isMarked: Bool, choose: @escaping () -> Void) -> Binding<Bool> {
 		Binding(get: { isMarked }, set: { _ in choose() })
+	}
+
+	/// The user's choice that all the positions share, nil inside for "Automatic", or nil when they differ, so no entry
+	/// has a mark.
+	static func sharedChoice(of positions: [Holding]) -> AssetClass?? {
+		let choices = Set(positions.map(\.userAssetClass))
+		return choices.count == 1 ? choices.first : nil
+	}
+
+	/// The same entries as a menu at the pointer, for the ribbon of a position, as `CategoryChoices.popUp` for the
+	/// category ribbon. The menu is built on the click, so the rows build no menu.
+	@MainActor
+	static func popUp(model: AppModel, positions: [Holding]) {
+		let ids = Set(positions.map(\.id))
+		let shared = sharedChoice(of: positions)
+		let menu = NSMenu()
+		let automatic = ActionMenuItem(title: String(localized: "Automatic")) { model.setAssetClass(nil, of: ids) }
+		automatic.state = shared == .some(nil) ? .on : .off
+		menu.addItem(automatic)
+		menu.addItem(.separator())
+		for c in AssetClass.allCases {
+			let item = ActionMenuItem(title: c.name) { model.setAssetClass(c, of: ids) }
+			item.state = shared == .some(c) ? .on : .off
+			menu.addItem(item)
+		}
+		menu.addItem(.separator())
+		menu.addItem(ActionMenuItem(title: String(localized: "Asset Class Settings...")) { model.sheet = .assetClassSettings })
+		menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
 	}
 }
 

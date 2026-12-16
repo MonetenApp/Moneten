@@ -316,6 +316,7 @@ enum AccountColors {
 /// and VoiceOver with `connectionNote(of:)`.
 struct AccountIcon: View {
 	@Environment(\.colorScheme) private var colorScheme
+	@Environment(\.displayScale) private var displayScale
 	let account: Account
 	var size: CGFloat = 13
 
@@ -327,7 +328,8 @@ struct AccountIcon: View {
 			if account.needsConnecting {
 				// A thin edge in a light color has too little contrast on the light sidebar, yellow 1.4:1, so in
 				// light mode it takes the darker edge of the filled mark, 3:1 or more also on a selected row.
-				shape.strokeBorder(colorScheme == .dark ? color : edge, lineWidth: 1.5)
+				// 1.5 points in whole pixels: 3 on Retina, 2 on a display without it, where 1.5 blurred the edge.
+				shape.strokeBorder(colorScheme == .dark ? color : edge, lineWidth: (1.5 * displayScale).rounded() / displayScale)
 			} else {
 				shape.fill(color.gradient).overlay(shape.strokeBorder(edge, lineWidth: 1))
 			}

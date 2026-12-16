@@ -23,6 +23,73 @@ The app SHALL show the asset class of a position as a ribbon below the day of th
 - **THEN** the row shows the ribbon "STOCKS" in the muted color of "Stocks" below the day of the quote
 - **AND** the ribbon is as wide and as high as the ribbon of a category in the transaction list
 
+### Requirement: Asset class ribbon lights up under the pointer
+
+The app SHALL show the asset class ribbon of a position lighter while the pointer is over it, so that it reads as a control, as the category ribbon of a transaction does.
+
+#### Scenario: Pointer over the ribbon
+
+- **GIVEN** the position "Musterwerke AG" with the ribbon "STOCKS"
+- **WHEN** the user moves the pointer over the ribbon
+- **THEN** the ribbon shows lighter
+- **AND** after the pointer leaves it the ribbon shows in the muted color of "Stocks" again
+
+### Requirement: Asset class from the ribbon
+
+The app SHALL open the entries of the submenu "Asset Class" at the pointer when the user clicks the asset class ribbon of a position. The entries have the same marks and work as the same entries of the submenu.
+
+#### Scenario: Choose a class with the ribbon
+
+- **GIVEN** the position "Anleihe Musterland 2030" with the class "Bonds" from its source
+- **WHEN** the user clicks its ribbon "BONDS"
+- **THEN** a menu at the pointer lists "Automatic", the eight classes, and "Asset Class Settings...", and marks "Automatic"
+- **AND** after the user chooses "Stocks" the row shows the ribbon "STOCKS"
+
+### Requirement: Ribbon choice for the selected positions
+
+The app SHALL apply a choice from the asset class ribbon of a row that is one of two or more selected positions to all selected positions, and a choice from the ribbon of any other row only to the position of that row.
+
+#### Scenario: Ribbon of a selected row
+
+- **GIVEN** the user selects the positions "Musterwerke AG" and "Beispiel Welt ETF"
+- **WHEN** the user clicks the ribbon of "Musterwerke AG" and chooses "ETFs"
+- **THEN** both positions have the class "ETFs"
+
+#### Scenario: Ribbon of a row outside the selection
+
+- **GIVEN** the user selects the positions "Musterwerke AG" and "Beispiel Welt ETF"
+- **WHEN** the user clicks the ribbon of "Anleihe Musterland 2030" and chooses "Bonds"
+- **THEN** only "Anleihe Musterland 2030" has the class "Bonds" as the user's choice
+
+### Requirement: A click on the ribbon does not open the position
+
+The app SHALL neither open nor close a position when the user clicks its asset class ribbon. A click elsewhere in the row opens or closes it as before.
+
+#### Scenario: The click does not open the position
+
+- **GIVEN** the position "Musterwerke AG" with the comment "Langfristig halten" is closed
+- **WHEN** the user clicks its ribbon and closes the menu with Escape
+- **THEN** the row does not show the comment line
+
+#### Scenario: A click beside the ribbon opens the position
+
+- **GIVEN** the position "Musterwerke AG" with the comment "Langfristig halten" is closed
+- **WHEN** the user clicks the row 2 points right of the end of its ribbon
+- **THEN** the row shows the comment line "Langfristig halten"
+
+### Requirement: One font for each kind of text in positions and transactions
+
+The app SHALL show the same kind of text in the rows of a portfolio and of an account in the same font: a name in 13 points bold, other text such as the ISIN or the purpose in 13 points, a day in 12 points, a value or an amount in 18 points, and the line below it in 11 points.
+
+#### Scenario: A position next to a transaction
+
+- **GIVEN** the position "Musterwerke AG" with the value 1.000,00 € and the profit +200,00 €, and the transaction "REWE Markt" of −42,50 € in "Girokonto"
+- **WHEN** the user opens the portfolio and then "Girokonto"
+- **THEN** "Musterwerke AG" and "REWE Markt" both show in 13 points bold
+- **AND** 1.000,00 € and −42,50 € both show in 18 points
+- **AND** "+200,00 €" and the balance below −42,50 € both show in 11 points
+- **AND** both rows are 55 points high
+
 ### Requirement: Day of the last quote
 
 The app SHALL show the day of the last quote of a position in the first line of its row. When the day is older than the newest quote day among the positions of the same portfolio, the day and the last quote show in the warning color. A position without a day of the quote leaves the line empty.
@@ -70,13 +137,14 @@ The app SHALL show below the name of a position its ISIN after the label "ISIN",
 
 ### Requirement: Column headers with two lines
 
-The app SHALL show above the positions a header that names each column: "Quote date", "Name", "Quantity", "Purchase price" over "Last quote", and "Value" over "Profit/Loss". The second line of a header names the second line of its column.
+The app SHALL show above the positions a header that names each column: "Quote date", "Name", "Quantity", "Purchase price" over "Last quote", and "Value" over "Profit/Loss". The second line of a header names the second line of its column. Every line of the header shows in the font of the filter bar, 12 points, in one weight and one color.
 
 #### Scenario: Header of a portfolio
 
 - **GIVEN** a portfolio with 5 positions
 - **WHEN** the user opens the portfolio
 - **THEN** the header reads "Quote date", "Name", "Quantity", "Purchase price" with "Last quote" below, and "Value" with "Profit/Loss" below
+- **AND** "Quote date" and "Last quote" show in 12 points in the same weight and color as the label "Asset class:" of the filter bar
 
 ### Requirement: Sort positions by a header line
 
@@ -313,7 +381,7 @@ The app SHALL give each asset class a default color from the colors of the categ
 
 ### Requirement: Change the color of an asset class
 
-The app SHALL let the user choose any color for each asset class in the asset class settings. "Asset Class Settings..." at the end of the submenu "Asset Class" of the context menu of a position opens them, and no other place does. A chosen color applies in light and dark mode. The ribbon shows the chosen color muted toward gray with white text, also for a very light color, whose low contrast is the choice of the user.
+The app SHALL let the user choose any color for each asset class in the asset class settings. "Asset Class Settings..." at the end of the submenu "Asset Class" of the context menu of a position, and at the end of the menu of its ribbon, opens them, and no other place does. A chosen color applies in light and dark mode. The ribbon shows the chosen color muted toward gray with white text, also for a very light color, whose low contrast is the choice of the user.
 
 #### Scenario: Change the color of a class
 
@@ -448,7 +516,7 @@ The app SHALL show in a portfolio view no chart in the mode "List" (⌘1) and th
 
 ### Requirement: Position row content
 
-The app SHALL show each position in a row of five columns with two lines each: the day of the last quote over the asset class ribbon, the name in bold over the ISIN and the security number, the quantity over its unit, the purchase price over the last quote, and the value in semibold over the profit or loss as an amount and a percentage. The row does not show the time of the quote.
+The app SHALL show each position in a row of five columns with two lines each: the day of the last quote over the asset class ribbon, the name in bold over the ISIN and the security number, the quantity over its unit, the purchase price over the last quote, and the value in the size of the amount of a transaction over the profit or loss as an amount and a percentage. The row does not show the time of the quote.
 
 #### Scenario: Row of a share
 
@@ -458,7 +526,7 @@ The app SHALL show each position in a row of five columns with two lines each: t
 - **AND** the second column shows "Musterwerke AG" in bold over "ISIN DE000MUST001  WKN MUST00"
 - **AND** the third column shows "646" over "shares"
 - **AND** the fourth column shows 156,15 € over 77,60 €
-- **AND** the fifth column shows 50.129,60 € in semibold over "−50.743,30 € · −50,30 %" in red
+- **AND** the fifth column shows 50.129,60 € in 18 points over "−50.743,30 € · −50,30 %" in red
 
 ### Requirement: Quantities as units or as a nominal amount
 

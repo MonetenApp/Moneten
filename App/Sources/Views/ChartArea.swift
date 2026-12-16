@@ -527,11 +527,30 @@ struct ChartModeSwitch<Value: Hashable>: View {
 				.accessibilityAddTraits(chosen ? .isSelected : [])
 			}
 		}
-		.clipShape(RoundedRectangle(cornerRadius: 4))
-		.overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.switchBorder, lineWidth: 0.5))
+		.switchFrame()
 		.padding(.bottom, ScrollingBarChart.bottomInset)
 		.accessibilityElement(children: .contain)
 	}
+}
+
+/// The frame of the chart switches: a border of one pixel of the display, with the fill clipped to the shape inside it.
+/// A border of 0.5 points covers half a pixel on a display without Retina, and the fill showed through it at the
+/// corners, which looked grainy (owner, 16 December 2026). Both shapes have circular corners, so the edge of the clip
+/// follows the inner edge of the border also where a corner meets a side.
+private struct SwitchFrame: ViewModifier {
+	@Environment(\.displayScale) private var displayScale
+
+	func body(content: Content) -> some View {
+		let pixel = 1 / displayScale
+		let shape = RoundedRectangle(cornerRadius: 4, style: .circular)
+		content
+			.clipShape(shape.inset(by: pixel))
+			.overlay(shape.strokeBorder(Palette.switchBorder, lineWidth: pixel))
+	}
+}
+
+extension View {
+	fileprivate func switchFrame() -> some View { modifier(SwitchFrame()) }
 }
 
 /// The button above "D" and "M" of a portfolio view that opens the allocation of its positions by asset class.
@@ -542,13 +561,13 @@ struct AllocationButton: View {
 
 	var body: some View {
 		Button { isOpen.toggle() } label: {
-			Image(systemName: "chart.pie")
+			// Filled: at 12 points on a display without Retina, the thin lines of the outline read as a clock.
+			Image(systemName: "chart.pie.fill")
 				.font(.system(size: 12, weight: .medium))
 				.foregroundStyle(isOpen ? Palette.switchChosenText : Palette.switchText)
 				.frame(width: 22, height: 22)
 				.background(isOpen ? Palette.switchChosen : Palette.switchBackground)
-				.clipShape(RoundedRectangle(cornerRadius: 4))
-				.overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.switchBorder, lineWidth: 0.5))
+				.switchFrame()
 				.contentShape(Rectangle())
 		}
 		.buttonStyle(.plain)
