@@ -14,6 +14,7 @@ struct HoldingsView: View {
 	/// The width that a classic scroll bar takes from the table, which the header leaves free at its right end.
 	@State private var scrollerInset: CGFloat = 0
 	@State private var commentLine = CommentLine()
+	@State private var headerScroll = HeaderScroll()
 
 	var body: some View {
 		let all = model.ledger.holdings(of: accountIDs)
@@ -27,7 +28,7 @@ struct HoldingsView: View {
 		let headings = sections.headings
 		VStack(spacing: 0) {
 			HoldingsFilterBar(entries: AssetClass.entries(of: all))
-			HoldingsHeader(trailingInset: scrollerInset)
+			HoldingsHeader(trailingInset: scrollerInset, scroll: headerScroll)
 			// The table stays also without rows, with the empty state on top. The rows keep their IDs across a
 			// refresh, so a refresh updates them in place. A refresh that drops a shown position starts the table
 			// over (#135, #151), with the placeholder of `AppModel.replacingTable` in between.
@@ -39,6 +40,8 @@ struct HoldingsView: View {
 					HoldingsTable(key: key, rows: rows, headings: headings, oldQuoteDays: Holding.oldQuoteDays(in: all), selection: guardedSelection, commentLine: commentLine) { width in
 						if scrollerInset != width { scrollerInset = width }
 						if commentLine.scroller != width { commentLine.scroller = width }
+					} scrolled: { [headerScroll] x in
+						if headerScroll.x != x { headerScroll.x = x }
 					}
 						// One line below the last row for each active filter, on the table and not on its rows.
 						.background(FilterHintsFooter(hints: key.filter.positionHints, rowCount: rows.count))
@@ -161,48 +164,68 @@ enum PositionColumns {
 	static let ribbonTop: CGFloat = top + 1 + 15 + dayGap
 }
 
-/// The header of the positions in two lines, above the table, whose own header has only one. A click on a line sorts the
-/// list by its value, a second click reverses it, and the line shows the direction.
+/// The header of the positions in one line, above the table, whose own header is hidden. A column with two values names
+/// both, the value of the first line first (owner decision of 17 December 2026). A click on a label sorts the list by its
+/// value, a second click reverses it, and the label shows the direction.
 struct HoldingsHeader: View {
 	@Environment(AppModel.self) private var model
 	/// The width of a classic scroll bar, which the table loses at its right end and the header must lose too.
 	let trailingInset: CGFloat
+	let scroll: HeaderScroll
+
+	/// The room between the two labels of a column: the dot, or the mark of the order of the first label in its place.
+	private static let pairGap: CGFloat = 14
 
 	var body: some View {
 		HStack(alignment: .top, spacing: PositionColumns.gap) {
-			line(.quoteDay, "Quote date")
+			label(.quoteDay, "Quote date")
 				.padding(.leading, PositionColumns.inset - PositionColumns.cellInset)
 				.frame(width: PositionColumns.quoteDay, alignment: .leading)
-			line(.name, "Name")
-				.frame(maxWidth: .infinity, alignment: .leading)
-			line(.quantity, "Quantity")
+			// As narrow as the name column of the table at most, so that a table wider than the window keeps the header in
+			// line with its cells.
+			label(.name, "Name")
+				.frame(minWidth: PositionColumns.minName, maxWidth: .infinity, alignment: .leading)
+			label(.quantity, "Quantity")
 				.frame(width: PositionColumns.quantity, alignment: .trailing)
-			VStack(alignment: .trailing, spacing: 1) {
-				line(.purchasePrice, "Purchase price")
-				line(.lastQuote, "Last quote")
-			}
-			.frame(width: PositionColumns.prices, alignment: .trailing)
-			VStack(alignment: .trailing, spacing: 1) {
-				line(.value, "Value")
-				line(.gain, "Profit/Loss")
-			}
-			.padding(.trailing, PositionColumns.trailing)
-			.frame(width: PositionColumns.value, alignment: .trailing)
+			pair(label(.purchasePrice, "Purchase").help("Purchase price"), marksFirst: model.portfolioSort?.key == .purchasePrice,
+				label(.lastQuote, "Quote").help("Last quote"))
+				.frame(width: PositionColumns.prices, alignment: .trailing)
+			pair(label(.value, "Value"), marksFirst: model.portfolioSort?.key == .value, label(.gain, "Profit/Loss"))
+				.padding(.trailing, PositionColumns.trailing)
+				.frame(width: PositionColumns.value, alignment: .trailing)
 		}
 		.font(ListFont.header)
 		.padding(.horizontal, PositionColumns.cellInset)
 		.padding(.trailing, trailingInset)
 		.padding(.vertical, 5)
-		.frame(maxWidth: .infinity)
+		// Moves with the table when it scrolls sideways, and leaves the width of the view to the table, which is wider than
+		// the window only inside its scroll view.
+		.offset(x: -scroll.x)
+		.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 		// The table draws the line below the header. The header stands on the neutral background of the list (#614).
 		.background(Palette.list)
 		.overlay(alignment: .top) { Palette.separator.frame(height: 1) }
+		.clipped()
 	}
 
-	/// One line of the header, every line in one font and in the color of the labels of the filter bar (owner decision of
-	/// 16 December 2026). The mark of the order stands right of the text, in the gap to the next column, so the text keeps
-	/// its place.
-	private func line(_ key: PortfolioSort.Key, _ title: LocalizedStringKey) -> some View {
+	/// The two labels of a column with two values, apart by a dot. The mark of the order of the first label takes the place
+	/// of the dot, so both labels keep their place.
+	private func pair(_ first: some View, marksFirst: Bool, _ second: some View) -> some View {
+		HStack(spacing: 0) {
+			first
+			Text(verbatim: "·")
+				.foregroundStyle(Palette.detail)
+				.frame(width: Self.pairGap)
+				.opacity(marksFirst ? 0 : 1)
+				.accessibilityHidden(true)
+			second
+		}
+	}
+
+	/// One label of the header, every label in one font and in the color of the labels of the filter bar (owner decision of
+	/// 16 December 2026). The mark of the order stands right of the text, in the gap to the next column or to the next label,
+	/// so the text keeps its place.
+	private func label(_ key: PortfolioSort.Key, _ title: LocalizedStringKey) -> some View {
 		let sort = model.portfolioSort
 		let marked = sort?.key == key
 		return Button {
@@ -243,6 +266,8 @@ struct HoldingsTable: View {
 	let commentLine: CommentLine
 	/// Takes the width of a classic scroll bar for the header.
 	let scrollerWidth: @MainActor (CGFloat) -> Void
+	/// Takes how far the table is scrolled sideways, for the header.
+	let scrolled: @MainActor (CGFloat) -> Void
 
 	var body: some View {
 		let ledger = model.ledger
@@ -315,7 +340,7 @@ struct HoldingsTable: View {
 			// while a scroll moves a ribbon under it, and no hover event comes then.
 			let ribbon = (cells ?? RowChrome.inset) + PositionColumns.ribbonTop
 			return !((0..<Ribbon.width).contains(point.x) && (ribbon..<ribbon + Ribbon.height).contains(point.y))
-		}, drags: { [model] in model.positionDrags }, scrollerWidth: scrollerWidth))
+		}, drags: { [model] in model.positionDrags }, scrollerWidth: scrollerWidth, scrolled: scrolled))
 	}
 
 	/// A selected first row of a class. Only those rows read the selection, so a change of it does not draw every cell again.
@@ -468,6 +493,13 @@ final class CommentLine {
 	}
 }
 
+/// How far the table of the positions is scrolled sideways. Only the header reads it, so a scroll moves the header and draws
+/// nothing else again.
+@MainActor @Observable
+final class HeaderScroll {
+	var x: CGFloat = 0
+}
+
 /// The speech bubble of a comment, in the note color.
 struct CommentMark: View {
 	var body: some View {
@@ -518,8 +550,8 @@ extension Ledger {
 	}
 }
 
-/// Hands each plain click on a row of the table next to it to `click`, with the row, and the width that a classic scroll
-/// bar takes from the table to `scrollerWidth`. The table reports no click on a row that is selected already, which a
+/// Hands each plain click on a row of the table next to it to `click`, with the row, the width that a classic scroll
+/// bar takes from the table to `scrollerWidth`, and how far the table is scrolled sideways to `scrolled`. The table reports no click on a row that is selected already, which a
 /// second click on an open position is, so `PositionClickWatcher` reads the clicks of the window before the table gets them.
 /// `drags` counts the drags of positions that started, `AppModel.positionDrags`, so a drag opens nothing.
 struct PositionClicks: NSViewRepresentable {
@@ -528,6 +560,7 @@ struct PositionClicks: NSViewRepresentable {
 	let opens: @MainActor (Int, CGPoint) -> Bool
 	let drags: @MainActor () -> Int
 	let scrollerWidth: @MainActor (CGFloat) -> Void
+	let scrolled: @MainActor (CGFloat) -> Void
 
 	func makeNSView(context: Context) -> PositionClickWatcher {
 		let watcher = PositionClickWatcher()
@@ -535,6 +568,7 @@ struct PositionClicks: NSViewRepresentable {
 		watcher.opens = opens
 		watcher.drags = drags
 		watcher.scrollerWidth = scrollerWidth
+		watcher.scrolled = scrolled
 		watcher.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak watcher] event in
 			MainActor.assumeIsolated { watcher?.handle(event) }
 			return event
@@ -547,6 +581,7 @@ struct PositionClicks: NSViewRepresentable {
 		watcher.opens = opens
 		watcher.drags = drags
 		watcher.scrollerWidth = scrollerWidth
+		watcher.scrolled = scrolled
 	}
 
 	static func dismantleNSView(_ watcher: PositionClickWatcher, coordinator: ()) { watcher.stop() }
@@ -560,6 +595,7 @@ final class PositionClickWatcher: NSView {
 	var opens: @MainActor (Int, CGPoint) -> Bool = { _, _ in true }
 	var drags: @MainActor () -> Int = { 0 }
 	var scrollerWidth: @MainActor (CGFloat) -> Void = { _ in }
+	var scrolled: @MainActor (CGFloat) -> Void = { _ in }
 	var monitor: Any?
 	/// The row of the last plain mouse-down, the number of drags then, and its time, until the button goes up.
 	private var pending: (row: Int, drags: Int, time: TimeInterval)?
@@ -569,6 +605,7 @@ final class PositionClickWatcher: NSView {
 	private weak var table: NSTableView?
 	private var observers: [NSObjectProtocol] = []
 	private var reportedWidth: CGFloat?
+	private var reportedScroll: CGFloat?
 
 	/// A plain click inside the table opens or closes the position of its row once the button goes up in the same row. A
 	/// click with ⌘, ⇧, ⌃, or ⌥ changes only the selection or opens the context menu, so it opens nothing, and neither does
@@ -657,12 +694,27 @@ final class PositionClickWatcher: NSView {
 	private func watchScroller() {
 		guard window != nil, observers.isEmpty, let clip = tableView()?.enclosingScrollView?.contentView else { return }
 		clip.postsFrameChangedNotifications = true
+		clip.postsBoundsChangedNotifications = true
 		let report: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.reportScroller() } }
+		let scroll: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.reportScroll() } }
 		observers = [
 			NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main, using: report),
 			NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main, using: report),
+			NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main, using: scroll),
 		]
 		reportScroller()
+		reportScroll()
+	}
+
+	/// How far the table is scrolled sideways, which it is only when the window is narrower than its columns. A scroll up
+	/// or down reports nothing. The scroll view reaches under the sidebar, so its content starts at the inset of its clip
+	/// view.
+	private func reportScroll() {
+		guard let clip = table?.enclosingScrollView?.contentView else { return }
+		let x = clip.bounds.minX + clip.contentInsets.left
+		guard x != reportedScroll else { return }
+		reportedScroll = x
+		scrolled(x)
 	}
 
 	/// The width that the scroll bar takes from the table: the scroll view less its clip view, 0 for an overlay scroll bar.
