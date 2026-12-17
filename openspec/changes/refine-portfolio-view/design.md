@@ -30,7 +30,7 @@ Four parts, one pull request each, in this order. Parts 2 to 4 each change `Hold
 
 The list stays a SwiftUI `Table`. It gives the selection with ⌘ and ⇧, the keyboard, the context menu of the selection, VoiceOver, and the `NSTableView` that the debug harness and `App/Sources/PerfCheck.swift` look for by its column "Quantity". A list of own rows would have to build all of that again.
 
-The native header has one line and cannot show "Purchase price" over "Last quote". So the table hides its header with `.tableColumnHeaders(.hidden)`, as the transaction table does, and `HoldingsHeader` draws the header above it in SwiftUI. Header and table share one set of column widths, `PositionColumns`: every column except "Name" has a fixed width, and "Name" takes the rest. The header lays out its cells with the same widths and the same gap between cells as the table, 17 points. The columns cannot be resized or moved, because the header could not follow.
+The native header gives each column one title that sorts by one value, and cannot sort the column of "Purchase price" and "Last quote" by either value. So the table hides its header with `.tableColumnHeaders(.hidden)`, as the transaction table does, and `HoldingsHeader` draws the header above it in SwiftUI. Header and table share one set of column widths, `PositionColumns`: every column except "Name" has a fixed width, and "Name" takes the rest. The header lays out its cells with the same widths and the same gap between cells as the table, 17 points. The columns cannot be resized or moved, because the header could not follow.
 
 A classic scroll bar, which macOS shows with a mouse attached and the default setting "Automatically based on mouse or trackpad", takes its width from the table but not from the header. The view of the table reports the width of its scroll view less the width of its clip view, 0 with an overlay scroll bar, and the header adds it as trailing padding. The view reports it again when the clip view changes its frame and when the preferred style of the scroll bars changes, so the right columns stay under their headers.
 
@@ -139,6 +139,21 @@ Two sizes change with the type, beyond the table above. The speech bubble of a c
 The ribbon as a control costs time in the scenarios of many positions: each row now has a button with a tracking area, a help tag, and the state of the light in its first cell. In the Perf build on a loaded Mac, sorting took 144 ms in place of 108 ms, and grouping 296 ms in place of 221 ms. Both stay within the budget of 500 ms.
 
 The owner looks at the app on displays without Retina. A border of 0.5 points covers half a pixel there, and SwiftUI draws it as a gray line at half strength over the edge of the fill, which looked grainy at the round corners of the allocation button and the switch "D" and "M" below it. The border is now one pixel of the display, `1 / displayScale`, so 0.5 points on Retina as before, and the fill is clipped to the shape one pixel inside, so no pixel of the fill lies under the edge of the border. Both shapes have circular corners. The outline symbol `chart.pie` read as a clock at 12 points without Retina, so the button shows `chart.pie.fill`. The hollow mark of an account without a bank access has a border of 1.5 points, which blurred without Retina too. It is now 1.5 points rounded to whole pixels: 3 on Retina, 2 without.
+
+### The header in one line (part 6)
+
+On 17 December 2026 the owner asked in the Release build 447 for the header of the positions in one line, or else for another presentation. Measured in that build at 1280 by 820 points and at the narrowest window of 900 points, with the sidebar 328 points wide: no label wrapped, but "Purchase price" stood over "Last quote" and "Value" over "Profit/Loss", so the header took two lines. At 900 points the header also stood out of line with the cells, because its name column grew narrower than the 160 points of the table, and the table scrolled sideways while the header did not.
+
+A column with two values now names both in one line, the value of the first line first, apart by a dot: "Purchase · Quote" and "Value · Profit/Loss", in German "Kaufpreis · Kurs" and "Wert · Gewinn/Verlust". Each label still sorts by its own value. The two full names do not fit: in 12 points "Purchase price · Last quote" is 155 points and "Kaufpreis · Letzter Kurs" 133, and the column is 104. A wider column would take the room from the name column, which is at its narrowest at 900 points. So "Purchase" and "Quote" stand for the two prices, "Kurs" in German as in "Kursdatum", and their help tags give the full names. The labels in 12 points with the 14 points of the dot:
+
+| Column | Width for the text | English | German |
+|---|---|---|---|
+| Prices | 104 | 101 | 93 |
+| Value and profit or loss | 132 (146 less the 14 at the right end) | 106 | 126 |
+
+The mark of the order of the first label stands in place of the dot, so neither label moves when the order changes, and the mark of the second label stands in the gap after the column, as for every other label. The dot is 14 points wide because the mark is 10 points wide and needs space from the next label.
+
+The header keeps the narrowest name column of the table, 160 points, and takes no width from the view, so a table wider than the window cuts both on the right at the same place. The view of the table reports how far its clip view is scrolled sideways, and the header moves by that much. The scroll view of the table reaches under the sidebar, so the content starts at the left inset of the clip view, and the offset counts from there. Only the header reads the offset, through `HeaderScroll`, so a scroll draws no row again.
 
 ## Risks / Trade-offs
 

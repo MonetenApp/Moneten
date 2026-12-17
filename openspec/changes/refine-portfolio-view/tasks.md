@@ -52,6 +52,13 @@ A task is checked only when a test or a check in the running app shows the behav
 - [x] 5.5 The border of the chart switches and of the allocation button in one pixel of the display with the fill clipped inside it, `chart.pie.fill`, and the hollow account mark in whole pixels. Zoomed renders at 1x and 2x, light and dark. At 1x the old border is a gray line at half strength with a light fringe at the corners in dark mode, the outline pie reads as a clock, and the old hollow mark has a soft double edge. The new ones are crisp, and at 2x only the pie changes.
 - [x] 5.6 The perf scenarios of the portfolio and of the transaction list before and after. In the Perf build, on a Mac under load, no failure before or after, and every scenario of the portfolio stays under its budget of 500 ms. Base, then this change: sorting 108 and 144 ms, grouping 221 and 296 ms, comments 33 and 55 ms, a refresh that turns gains into losses 257 and 258 ms. The scenarios over their budget belong to the transaction list and to imports in both runs, and the ones near the line of 500 ms cross it in one run and not in the other.
 
-## 6. Archive
+## 6. Part 6: the header in one line (owner feedback of 17 December 2026)
 
-- [ ] 6.1 Archive in this order: `add-securities-accounts`, `redesign-portfolio-holdings`, `defer-v0.1-follow-ups`, then this change. `openspec validate --all --strict` passes after each step.
+- [ ] 6.1 Measure the header at 1280 by 820 points and at the narrowest window of 900 points, in English and German. Screenshots of the base commit.
+- [ ] 6.2 Every label in one line: "Purchase · Quote" and "Value · Profit/Loss", "Kaufpreis · Kurs" and "Wert · Gewinn/Verlust" in German, the full names in the help tags, and the mark of the first label in place of the dot. Screenshots light and dark at both widths, in both languages, and sorted by each first and second label.
+- [ ] 6.3 The header in line with the cells at 900 points and when the table scrolls sideways. A harness check that scrolls the table to the right.
+- [ ] 6.4 The perf scenarios of the portfolio before and after.
+
+## 7. Archive
+
+- [ ] 7.1 Archive in this order: `add-securities-accounts`, `redesign-portfolio-holdings`, `defer-v0.1-follow-ups`, then this change. `openspec validate --all --strict` passes after each step.

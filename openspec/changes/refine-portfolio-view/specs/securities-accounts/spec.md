@@ -135,20 +135,39 @@ The app SHALL show below the name of a position its ISIN after the label "ISIN",
 - **WHEN** the refresh ends
 - **THEN** the line below the name reads "ISIN DE000BSPC002  WKN BSPC00"
 
-### Requirement: Column headers with two lines
+### Requirement: Column header in one line
 
-The app SHALL show above the positions a header that names each column: "Quote date", "Name", "Quantity", "Purchase price" over "Last quote", and "Value" over "Profit/Loss". The second line of a header names the second line of its column. Every line of the header shows in the font of the filter bar, 12 points, in one weight and one color.
+The app SHALL show above the positions a header in one line that names each column: "Quote date", "Name", "Quantity", "Purchase · Quote", and "Value · Profit/Loss". A column with two values names both, the value of its first line first, apart by a dot. Every label of the header shows in the font of the filter bar, 12 points, in one weight and one color, and stands above its column at every width of the window.
 
 #### Scenario: Header of a portfolio
 
 - **GIVEN** a portfolio with 5 positions
 - **WHEN** the user opens the portfolio
-- **THEN** the header reads "Quote date", "Name", "Quantity", "Purchase price" with "Last quote" below, and "Value" with "Profit/Loss" below
-- **AND** "Quote date" and "Last quote" show in 12 points in the same weight and color as the label "Asset class:" of the filter bar
+- **THEN** the header shows one line that reads "Quote date", "Name", "Quantity", "Purchase · Quote", and "Value · Profit/Loss"
+- **AND** "Quote date" and "Quote" show in 12 points in the same weight and color as the label "Asset class:" of the filter bar
 
-### Requirement: Sort positions by a header line
+#### Scenario: Narrowest window
 
-The app SHALL sort the positions by the value of a header line when the user clicks it, in ascending order, and in descending order on the next click on the same line. The header marks the line and the direction.
+- **GIVEN** the window is 900 points wide and the sidebar 328 points
+- **WHEN** the user opens a portfolio with the position "Musterwerke AG" of 40 shares
+- **THEN** each label of the header shows in one line
+- **AND** "Quantity" ends where 40 ends
+
+#### Scenario: Table scrolled to the right
+
+- **GIVEN** the window is narrower than the columns of the table
+- **WHEN** the user scrolls the table 60 points to the right
+- **THEN** the header moves 60 points to the left with the table, and "Quantity" still ends where 40 ends
+
+#### Scenario: Full names in the help tags
+
+- **GIVEN** the header of a portfolio
+- **WHEN** the pointer rests on "Purchase" and then on "Quote"
+- **THEN** the help tags read "Purchase price" and "Last quote"
+
+### Requirement: Sort positions by a header label
+
+The app SHALL sort the positions by the value of a header label when the user clicks it, in ascending order, and in descending order on the next click on the same label. The header marks the label and the direction right of the label.
 
 #### Scenario: Sort by value
 
@@ -166,18 +185,25 @@ The app SHALL sort the positions by the value of a header line when the user cli
 #### Scenario: Two values in one column
 
 - **GIVEN** a portfolio with "Musterwerke AG" bought at 156,15 € and quoted at 77,60 €, and "Beispiel Chemie AG" bought at 191,83 € and quoted at 458,10 €
-- **WHEN** the user clicks "Last quote" in the header
+- **WHEN** the user clicks "Quote" in the header
 - **THEN** "Musterwerke AG" comes first
-- **AND** the header marks "Last quote" and not "Purchase price"
+- **AND** the header marks "Quote" and not "Purchase"
+
+#### Scenario: Mark of the first of two labels
+
+- **GIVEN** the header reads "Purchase · Quote"
+- **WHEN** the user clicks "Purchase"
+- **THEN** the mark of the order stands between "Purchase" and "Quote" in place of the dot
+- **AND** "Purchase" and "Quote" keep their places
 
 ### Requirement: Missing and equal values in a sorted list
 
-The app SHALL put a position without the value of the sorted line last, in both directions, and keep positions with the same value in the order by name, in both directions. A last quote of 0, which the row shows as "–", sorts as 0.
+The app SHALL put a position without the value of the sorted label last, in both directions, and keep positions with the same value in the order by name, in both directions. A last quote of 0, which the row shows as "–", sorts as 0.
 
 #### Scenario: Position without a purchase price
 
 - **GIVEN** a portfolio with a position without a purchase price and two positions with purchase prices
-- **WHEN** the user clicks "Purchase price" once and then again
+- **WHEN** the user clicks "Purchase" once and then again
 - **THEN** the position without a purchase price is the last row both times
 
 #### Scenario: Same day of the quote
@@ -189,7 +215,7 @@ The app SHALL put a position without the value of the sorted line last, in both 
 #### Scenario: Quote of zero
 
 - **GIVEN** "Ostsee Rohstoff ADR" quoted at 0,00 € and "Musterwerke AG" quoted at 77,60 €
-- **WHEN** the user clicks "Last quote"
+- **WHEN** the user clicks "Quote"
 - **THEN** "Ostsee Rohstoff ADR" with "–" comes first
 
 ### Requirement: The order of the positions stays across views
@@ -206,7 +232,7 @@ The app SHALL keep the order that the user chose in the header while the user op
 
 - **GIVEN** the user sorted the positions by "Value"
 - **WHEN** the user quits the app and opens it again
-- **THEN** the positions show in the order by name, and no header line is marked
+- **THEN** the positions show in the order by name, and no header label is marked
 
 ### Requirement: Open a position
 
@@ -588,7 +614,7 @@ The app SHALL compute the profit or loss of a position as its value minus its pu
 
 ### Requirement: Order of positions
 
-The app SHALL list positions by the name of the security in alphabetical order, without regard to case, until the user sorts by a header line. In a group view the order runs across all portfolios of the group.
+The app SHALL list positions by the name of the security in alphabetical order, without regard to case, until the user sorts by a header label. In a group view the order runs across all portfolios of the group.
 
 #### Scenario: Three names
 
