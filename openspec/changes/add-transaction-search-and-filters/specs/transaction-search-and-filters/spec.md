@@ -477,6 +477,41 @@ The app SHALL show a transaction only when it matches the search text and every 
 - **WHEN** the user searches for "amazon"
 - **THEN** the list shows the unchecked transactions of the last 12 months that contain "amazon"
 
+### Requirement: Short filter bar in a narrow window
+
+The app SHALL show "All" in place of "Show All" in a menu without a filter, and the switch "Daily balance" as an icon with its name in the help tag, when the filter bar does not fit in one line of the view. "All" means the same filter as "Show All", and each menu still offers "Show All".
+
+#### Scenario: Default window
+
+- **GIVEN** the window is 1280 points wide and the sidebar 328 points
+- **WHEN** the user opens the account "Giro" with every filter at "Show All"
+- **THEN** the filter bar shows one line with "Period", "Status", "Amount", and "Category", each at "Show All", and the checkbox "Daily balance"
+
+#### Scenario: Account view in the narrowest window
+
+- **GIVEN** the window is 1000 points wide and the sidebar 328 points
+- **WHEN** the user opens the account "Giro" with every filter at "Show All"
+- **THEN** the filter bar shows one line with "Period", "Status", "Amount", and "Category", each at "All"
+- **AND** "Daily balance" shows as an icon with the help tag "Daily balance"
+- **AND** the amounts of the list end inside the window
+
+#### Scenario: Saved search in German in the narrowest window
+
+- **GIVEN** the app runs in German, the window is 1000 points wide, and the sidebar 328 points
+- **WHEN** the user opens a saved search with every filter at "Show All"
+- **THEN** the filter bar shows "Zeitraum", "Status", "Betrag", "Kategorie", and "Konto" in one line, each at "Alle"
+
+### Requirement: Filter bar in two lines
+
+The app SHALL move the menus after "Amount" and the switch "Daily balance" to a second line of the filter bar that starts below "Period" when the short filter bar does not fit in one line, so no control ends past the edge of the window.
+
+#### Scenario: Long values in the narrowest window
+
+- **GIVEN** the app runs in German, the window is 1000 points wide, and the sidebar 328 points
+- **WHEN** the user opens a saved search with "12 Monate", the category "Wohnen › Lebensmittel", and the account "Girokonto"
+- **THEN** "Zeitraum", "Status", and "Betrag" show in the first line
+- **AND** "Kategorie" and "Konto" show in a second line that starts below "Zeitraum", each with its full value
+
 ### Requirement: Hint about active filters
 
 The app SHALL show a line below the last row of the list for each active filter, in the order of the filter bar: period, status, amount, category, and account. The line names the kind of filter and says that some entries might be hidden. The search text gets no line, because the search field shows it. A line is text only and does not change a filter. A list without rows shows the lines below the text that says so. The status line shows no hint of its own.
