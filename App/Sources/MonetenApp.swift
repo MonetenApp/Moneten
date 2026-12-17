@@ -27,7 +27,9 @@ struct MonetenApp: App {
 					DebugHarness.installIfRequested(model: model)
 					delegate.model = model
 				}
-				.frame(minWidth: 900, minHeight: 560)
+				// Beside the sidebar at its default width, the table of the positions shows every column at its narrowest
+				// without a sideways scroll, also with a classic scroll bar: 328 + 655 + 15 points (`PositionColumns`).
+				.frame(minWidth: 1000, minHeight: 560)
 		}
 		.defaultSize(width: 1280, height: 820)
 		.defaultLaunchBehavior(.presented)

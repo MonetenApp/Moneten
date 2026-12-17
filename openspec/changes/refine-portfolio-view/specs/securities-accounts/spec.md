@@ -109,7 +109,7 @@ The app SHALL show the day of the last quote of a position in the first line of 
 
 ### Requirement: Security numbers below the name
 
-The app SHALL show below the name of a position its ISIN after the label "ISIN", and its security number after the label "WKN". Each shows only when the source sends it. The security number is the national number that the source sends, and the app never derives it from an ISIN.
+The app SHALL show below the name of a position its ISIN after the label "ISIN", and its security number after the label "WKN". Each shows only when the source sends it. The security number is the national number that the source sends, and the app never derives it from an ISIN. A line wider than the name column ends with an ellipsis inside the column.
 
 #### Scenario: ISIN and security number from the bank
 
@@ -135,6 +135,24 @@ The app SHALL show below the name of a position its ISIN after the label "ISIN",
 - **WHEN** the refresh ends
 - **THEN** the line below the name reads "ISIN DE000BSPC002  WKN BSPC00"
 
+#### Scenario: Narrowest name column
+
+- **GIVEN** the position "Musterwerke AG" of 40 shares with the ISIN DE000MUST001 and the security number MUST00, and a name column 160 points wide
+- **WHEN** the user opens the portfolio
+- **THEN** the line below the name starts with "ISIN DE000MUST001" and ends with an ellipsis inside the name column
+- **AND** no part of the line stands over "shares" in the column of the quantity
+
+### Requirement: Full name in the help tag
+
+The app SHALL end the name of a position with an ellipsis when it is wider than the name column, and SHALL show the full name in the help tag of the name.
+
+#### Scenario: Long name
+
+- **GIVEN** the position "Anleihe Musterland 2030 Serie A" and a name column 160 points wide
+- **WHEN** the pointer rests on the name
+- **THEN** the name ends with an ellipsis inside the name column
+- **AND** the help tag reads "Anleihe Musterland 2030 Serie A"
+
 ### Requirement: Column header in one line
 
 The app SHALL show above the positions a header in one line that names each column: "Quote date", "Name", "Quantity", "Purchase · Quote", and "Value · Profit/Loss". A column with two values names both, the value of its first line first, apart by a dot. Every label of the header shows in the font of the filter bar, 12 points, in one weight and one color, and stands above its column at every width of the window.
@@ -148,14 +166,14 @@ The app SHALL show above the positions a header in one line that names each colu
 
 #### Scenario: Narrowest window
 
-- **GIVEN** the window is 900 points wide and the sidebar 328 points
+- **GIVEN** the window is 1000 points wide and the sidebar 328 points
 - **WHEN** the user opens a portfolio with the position "Musterwerke AG" of 40 shares
 - **THEN** each label of the header shows in one line
 - **AND** "Quantity" ends where 40 ends
 
 #### Scenario: Table scrolled to the right
 
-- **GIVEN** the window is narrower than the columns of the table
+- **GIVEN** the sidebar is so wide that the rest of the window is narrower than the columns of the table
 - **WHEN** the user scrolls the table 60 points to the right
 - **THEN** the header moves 60 points to the left with the table, and "Quantity" still ends where 40 ends
 
@@ -164,6 +182,17 @@ The app SHALL show above the positions a header in one line that names each colu
 - **GIVEN** the header of a portfolio
 - **WHEN** the pointer rests on "Purchase" and then on "Quote"
 - **THEN** the help tags read "Purchase price" and "Last quote"
+
+### Requirement: Every column in the narrowest window
+
+The app SHALL keep the main window at least 1000 points wide, so that a portfolio view beside the sidebar at its default width of 328 points shows every column of the positions without a sideways scroll, also when the scroll bars always show.
+
+#### Scenario: Narrowest window with a scroll bar that always shows
+
+- **GIVEN** the scroll bars always show, the sidebar is 328 points wide, and the portfolio "Depot" holds the position "Musterwerke AG" worth 1.000,00 €
+- **WHEN** the user makes the window as narrow as it goes
+- **THEN** the window is 1000 points wide
+- **AND** the value 1.000,00 € shows in full, 20 points left of the scroll bar, without a sideways scroll
 
 ### Requirement: Sort positions by a header label
 
@@ -447,6 +476,23 @@ The app SHALL offer the option "Group by asset class" in the filter bar of a por
 - **GIVEN** "Group by asset class" is on
 - **WHEN** the user turns it off
 - **THEN** the list shows the 3 positions without headings
+
+### Requirement: Option to group as an icon in a narrow filter bar
+
+The app SHALL show the option "Group by asset class" as an icon with the name in its help tag when the name does not fit in one line in the filter bar, as the filter bar of the transactions shows its pin.
+
+#### Scenario: Narrowest window in German
+
+- **GIVEN** the app runs in German, the window is 1000 points wide, the sidebar 328 points, and the filter "Anlageklasse" is at "Kryptowährungen"
+- **WHEN** the user opens a portfolio
+- **THEN** the option shows as an icon, and its help tag reads "Nach Anlageklasse gruppieren"
+- **AND** the filter bar fits in the window, and no label of it wraps
+
+#### Scenario: Default window in German
+
+- **GIVEN** the app runs in German, the window is 1280 points wide, and the sidebar 328 points
+- **WHEN** the user opens a portfolio
+- **THEN** the option reads "Nach Anlageklasse gruppieren" in one line
 
 ### Requirement: Assign an asset class with the keyboard
 
