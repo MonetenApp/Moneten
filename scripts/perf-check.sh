@@ -5,6 +5,7 @@
 # The app runs with a temporary data folder, so it never opens the real database, with a throwaway keychain
 # file in MONETEN_KEYCHAIN_PATH, so it never opens the login keychain, and as a copy under
 # its own bundle ID, so it leaves the settings and window frames of an installed Moneten alone.
+# "scripts/perf-check.sh switching 5" runs the sidebar switches on a ledger of 100,000 transactions five times instead.
 set -e
 cd "$(dirname "$0")/.."
 scripts/generate-project.sh
@@ -51,8 +52,8 @@ MONETEN_DATA_DIR="$WORK/data" MONETEN_DEBUG_DIR="$WORK/debug" MONETEN_KEYCHAIN_P
 PID=$!
 
 report() {
-	[ -f "$LOG" ] && awk -F '[ =]' 'BEGIN { printf "%-30s %9s %10s %13s  %s\n", "scenario", "stall_ms", "budget_ms", "footprint_mb", "result" }
-		/^perf .* stall_ms=/ { printf "%-30s %9s %10s %13s  %s\n", $2, $4, $6, $8, $10; next } /^perf / { print }' "$LOG"
+	[ -f "$LOG" ] && awk -F '[ =]' 'BEGIN { printf "%-30s %9s %10s %13s  %-6s %8s\n", "scenario", "stall_ms", "budget_ms", "footprint_mb", "result", "busy_ms" }
+		/^perf .* stall_ms=/ { printf "%-30s %9s %10s %13s  %-6s %8s\n", $2, $4, $6, $8, $10, $12; next } /^perf / { print }' "$LOG"
 	kill $PID 2>/dev/null || true
 	wait $PID 2>/dev/null || true
 	scripts/forget-bundle.sh "$BUNDLE_ID" "$APP"
@@ -100,8 +101,8 @@ done
 send create perf-check
 send state
 wait_for "phase=unlocked" 30
-send perf
-wait_for "^perf done" 900
+send perf "$*"
+wait_for "^perf done" 1800
 send quit
 for _ in 1 2 3 4 5 6 7 8 9 10; do alive || break; sleep 0.5; done
 # Issue #220: the settings of the run go into "Settings.plist" in its data folder, and the standard defaults of the

@@ -75,6 +75,12 @@ public struct Day: Hashable, Comparable, Sendable, Codable, CustomStringConverti
 		return era * 146_097 + dayOfEra - 719_468
 	}
 
+	/// The day after this one, without a calendar: the balance chart steps through every day of a long history, and three
+	/// calendar calls for each day took most of the time of a switch to a large account.
+	var next: Day {
+		Day.valid(year: year, month: month, day: day + 1) ?? (month == 12 ? Day(year: year + 1, month: 1, day: 1) : Day(year: year, month: month + 1, day: 1))
+	}
+
 	public var firstOfMonth: Day { Day(year: year, month: month, day: 1) }
 	public var firstOfQuarter: Day { Day(year: year, month: (month - 1) / 3 * 3 + 1, day: 1) }
 	public var firstOfYear: Day { Day(year: year, month: 1, day: 1) }
