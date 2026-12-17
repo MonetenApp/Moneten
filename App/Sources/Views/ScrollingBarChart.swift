@@ -7,14 +7,26 @@ struct StripBar: Identifiable, Equatable {
 	/// The first day after the bar.
 	let end: Day
 	let money: Money
-	/// The name of the bar for the pointer and VoiceOver, such as "3 Nov 2026".
-	let title: String
+	/// The name of the bar, or nil for the day of `start`, which `title` formats only when the pointer or VoiceOver
+	/// asks: a balance chart has a bar for each day of a long history.
+	private let titleText: String?
 	/// The text at the top: the month or year that starts here, or the period of the bar.
 	let label: String?
 	/// A line at the leading edge marks the start of a month or a year.
 	let startsGroup: Bool
 	var id: Int { start.rawValue }
 	var value: Double { Format.chartValue(money.minorUnits, money.currency) }
+	/// The name of the bar for the pointer and VoiceOver, such as "3 Nov 2026".
+	var title: String { titleText ?? Format.day(start) }
+
+	init(start: Day, end: Day, money: Money, title: String?, label: String?, startsGroup: Bool) {
+		self.start = start
+		self.end = end
+		self.money = money
+		titleText = title
+		self.label = label
+		self.startsGroup = startsGroup
+	}
 }
 
 /// A bar chart as MoneyMoney draws it: bars of a fixed width that do not stretch to the window, in a

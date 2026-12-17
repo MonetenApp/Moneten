@@ -117,7 +117,7 @@ struct BalanceChart: View {
 		return ledger.balanceBars(accountIDs: ids, range: range).map { bar in
 			let first = bar.start.day == 1
 			return StripBar(start: bar.start, end: bar.end, money: Money(minorUnits: bar.minorUnits, currency: currency),
-				title: Format.day(bar.start), label: first ? Format.shortMonth(bar.start) : nil, startsGroup: first)
+				title: nil, label: first ? Format.shortMonth(bar.start) : nil, startsGroup: first)
 		}
 	}
 }

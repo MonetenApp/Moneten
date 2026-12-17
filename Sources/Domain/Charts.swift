@@ -127,8 +127,8 @@ extension Ledger {
 		guard let first = daily.first?.day else { return [] }
 		let today = Day.today(calendar: calendar)
 		let start = chartStart(range.start ?? first, first: first, accountIDs: accountIDs)
-		return endOfDayBalances(daily, accountIDs: accountIDs, from: start, through: min(range.end ?? today, today), calendar: calendar)
-			.map { BalanceBar(start: $0.day, end: $0.day.adding(days: 1, calendar: calendar), minorUnits: Int64(clampingSum: $0.balance)) }
+		return endOfDayBalances(daily, accountIDs: accountIDs, from: start, through: min(range.end ?? today, today))
+			.map { BalanceBar(start: $0.day, end: $0.day.next, minorUnits: Int64(clampingSum: $0.balance)) }
 	}
 
 	/// The mean of the end-of-day balances of each calendar month of the range, never past today.
@@ -140,7 +140,7 @@ extension Ledger {
 		let today = Day.today(calendar: calendar)
 		let lastDay = range.end.map { $0.firstOfMonth.adding(months: 1, calendar: calendar).adding(days: -1, calendar: calendar) } ?? today
 		let start = chartStart((range.start ?? first).firstOfMonth, first: first, accountIDs: accountIDs)
-		let series = endOfDayBalances(daily, accountIDs: accountIDs, from: start, through: min(lastDay, today), calendar: calendar)
+		let series = endOfDayBalances(daily, accountIDs: accountIDs, from: start, through: min(lastDay, today))
 		// A month adds the exact balances of its days and holds at the bounds of Int64 only in its average.
 		var months: [(day: Day, sum: Int128, days: Int128)] = []
 		for point in series {
@@ -164,7 +164,7 @@ extension Ledger {
 
 	/// The balance at the end of each day from `start` through `end`. Days before the first
 	/// transaction carry the initial balances of the accounts.
-	private func endOfDayBalances(_ daily: [DayBalance], accountIDs: Set<UUID>, from start: Day, through end: Day, calendar: Calendar) -> [DayBalance] {
+	private func endOfDayBalances(_ daily: [DayBalance], accountIDs: Set<UUID>, from start: Day, through end: Day) -> [DayBalance] {
 		var result: [DayBalance] = []
 		var index = 0
 		var current = initialBalance(of: accountIDs)
@@ -175,7 +175,7 @@ extension Ledger {
 				index += 1
 			}
 			result.append(DayBalance(day: day, balance: current))
-			day = day.adding(days: 1, calendar: calendar)
+			day = day.next
 		}
 		return result
 	}

@@ -4,8 +4,9 @@ import SwiftUI
 
 extension Format {
 	/// An amount in major units for a chart, with the decimal places of its currency.
+	/// In binary floating point, because a chart of fifteen years of days divided a Decimal for each bar on every switch.
 	static func chartValue(_ minor: Int64, _ currency: String) -> Double {
-		NSDecimalNumber(decimal: Money(minorUnits: minor, currency: currency).decimal).doubleValue
+		Double(minor) / pow(10, Double(Money(minorUnits: minor, currency: currency).decimalPlaces))
 	}
 
 	/// The text of an existing amount in a field, in the decimal mark of the Mac: "2500,00" in Germany.
