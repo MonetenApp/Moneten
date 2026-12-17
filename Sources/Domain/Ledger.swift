@@ -757,6 +757,16 @@ public struct Ledger: Sendable {
 		}
 	}
 
+	/// Takes over the purchase price of the position `id`, which the database stored. Nil removes it. The order of the
+	/// positions does not depend on it.
+	public mutating func setPurchasePrice(_ price: Quote?, of id: UUID) {
+		for (account, positions) in holdingsByAccount {
+			guard let i = positions.firstIndex(where: { $0.id == id }) else { continue }
+			holdingsByAccount[account]![i].purchasePrice = price
+			return
+		}
+	}
+
 	/// Takes over a merge that the database stored: removes the dropped rows, upserts the others and
 	/// the account, and records the value of a portfolio.
 	public mutating func apply(_ r: Reconciliation) {

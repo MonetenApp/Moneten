@@ -435,6 +435,17 @@ public final class Store: SavedPINStore {
 		}
 	}
 
+	/// Stores the purchase price of the position `id`, which the user entered. Nil removes it. A refresh writes these columns
+	/// too, and `Holding.identify` decides which price it keeps.
+	public func setPurchasePrice(_ price: Quote?, ofHolding id: UUID) throws {
+		// A day stores as its number yyyymmdd, as the Codable record writes it.
+		let amount: String? = price?.amount.description, currency: String? = price?.currency, day: Int? = price?.day?.rawValue
+		try write { db in
+			_ = try HoldingRecord.filter(Column("id") == id).updateAll(db, [Column("purchasePrice").set(to: amount),
+				Column("purchasePriceCurrency").set(to: currency), Column("purchaseDay").set(to: day)])
+		}
+	}
+
 	/// Deletes an account. An access goes with its last account, together with its state and its saved PIN. Returns the
 	/// ID of that access.
 	@discardableResult

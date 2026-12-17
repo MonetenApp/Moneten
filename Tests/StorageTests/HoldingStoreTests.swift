@@ -123,6 +123,26 @@ struct HoldingStoreTests {
 		#expect(try store.loadLedger().holdings(of: [depot.id]).map(\.comment) == [nil, nil])
 	}
 
+	@Test("A purchase price from the user is stored with every decimal place, survives a refresh with the same quantity, and nil removes it")
+	func purchasePriceSurvivesARefresh() throws {
+		let store = try makeStore()
+		var ledger = try store.loadLedger()
+		ledger.apply(try store.merge(refresh([fund, bond], value: 606_001), into: depot.id))
+		let entered = Quote(amount: decimal("91.123456789"), currency: "USD", day: Day(year: 2024, month: 3, day: 1))
+		try store.setPurchasePrice(entered, ofHolding: fund.id)
+		ledger.setPurchasePrice(entered, of: fund.id)
+		try store.setPurchasePrice(Quote(amount: decimal("96.5"), currency: nil), ofHolding: bond.id)
+		#expect(try store.loadLedger().holdings(of: [depot.id]).map(\.purchasePrice) == [Quote(amount: decimal("96.5"), currency: nil), entered])
+
+		ledger.apply(try store.merge(refresh([fund], value: 606_001), into: depot.id))
+		let stored = try store.loadLedger().holdings(of: [depot.id])
+		#expect(stored.map(\.purchasePrice) == [entered])
+		#expect(ledger.holdings(of: [depot.id]) == stored)
+
+		try store.setPurchasePrice(nil, ofHolding: fund.id)
+		#expect(try store.loadLedger().holding(fund.id)?.purchasePrice == nil)
+	}
+
 	@Test("v36 leaves every stored position without a comment")
 	func storedPositionsHaveNoComment() throws {
 		let queue = try DatabaseQueue()

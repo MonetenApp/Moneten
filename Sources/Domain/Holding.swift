@@ -204,7 +204,9 @@ extension Holding {
 	}
 
 	/// Gives each delivered position the ID, the user's asset class, and the comment of a stored one of the same security,
-	/// so a position keeps its identity, the user's choice, and the comment across refreshes, also with another quantity. A
+	/// so a position keeps its identity, the user's choice, and the comment across refreshes, also with another quantity. With
+	/// the same quantity it also keeps the stored purchase price, which the user may have entered, unless the bank sends one in
+	/// another currency (owner decision of 17 December 2026). A
 	/// source never sends a choice or a comment of the user, so a position without a stored one has neither. Every position first takes the stored one with its ISIN. Then a position
 	/// matches by its security number, or else by its name, but only when one of the two has no ISIN: two
 	/// different ISINs are two securities, whatever their names. Names match with their whitespace collapsed, because a
@@ -217,6 +219,11 @@ extension Holding {
 			result[i].id = match.id
 			result[i].userAssetClass = match.userAssetClass
 			result[i].comment = match.comment
+			// The same quantity means no purchase or sale changed the average price, so a stored price stays unless the bank
+			// sends one in another currency. A new quantity takes the price of the bank, also none.
+			if match.quantity == result[i].quantity, let kept = match.purchasePrice, result[i].purchasePrice.map({ $0.currency == kept.currency }) ?? true {
+				result[i].purchasePrice = kept
+			}
 		}
 		var open: [Int] = []
 		for (i, holding) in delivered.enumerated() {

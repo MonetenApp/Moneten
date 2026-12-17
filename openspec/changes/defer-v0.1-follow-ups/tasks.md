@@ -8,8 +8,8 @@ One task per requirement of the spec, and two tasks of the FinTS connector witho
 - [ ] 1.2 Choose the access method. Moved from task 1.7 of `add-account-setup`: "Not built until a second method exists (E6)." E6 is issue #88, which added the services of extensions.
 - [ ] 1.3 Switch the access method and keep the history. Moved from task 1.19 of `add-account-setup`: "Not built, and not needed for v0.1: it needs a second access method for one bank, which comes with 1.7 "Choose the access method" (E6). Until then FinTS is the only method of a bank, and "Edit Login Data..." applies to FinTS accesses."
 - [ ] 1.4 Position details. Moved from task 1.5 of `add-securities-accounts`: "Deferred: needs the market (94B) and the time of the quote from the helper, and a details view."
-- [ ] 1.5 Enter and edit the purchase price. Moved from task 1.11 of `add-securities-accounts`: "Deferred: needs a stored manual purchase price beside the one of the bank, the sheet, and the context menu."
-- [ ] 1.6 A purchase price from the user survives a refresh. Moved from task 1.12 of `add-securities-accounts`: "Deferred, with 1.11. `Holding.identify` keeps the ID of a position across refreshes, which the manual price will hang on."
+- [x] 1.5 Enter and edit the purchase price: moved to the change `refine-portfolio-view` on 17 December 2026 (owner decision), which builds it for v0.1 in part 8 with one stored purchase price and no purchase date.
+- [x] 1.6 A purchase price from the user survives a refresh: moved to the change `refine-portfolio-view` on 17 December 2026 (owner decision), as "A purchase price survives a refresh with the same quantity" and "A new quantity takes the purchase price of the bank".
 - [x] 1.7 Comment on a position, also the scenario "Quantity changed": moved to the change `refine-portfolio-view` on 27 November 2026 (part 2, #611), which builds it.
 
 ## 2. FinTS connector
