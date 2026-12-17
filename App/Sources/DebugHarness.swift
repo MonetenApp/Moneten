@@ -2984,13 +2984,14 @@ final class DebugHarness {
 		watcher?.handle(down)
 		NSApp.postEvent(up, atStart: false)
 		window.sendEvent(down)
-		// "<row>|double": the second click of a double click follows once the first one finished, with the click count 2.
+		// "<row>|double": the second click of a double click follows once the first one finished, with the click count 2. It goes
+		// to the watcher only: a window in the background hands a mouse-down with the click count 2 back to the queue, which
+		// would send both clicks a second time.
 		if double, let second = event(.leftMouseDown, count: 2), let secondUp = event(.leftMouseUp, count: 2) {
 			try? await Task.sleep(for: .milliseconds(100))
 			watcher?.handle(second)
 			if dragged, let id = model.tableKey.portfolios.flatMap({ model.ledger.holdings(of: $0).first?.id }) { _ = model.startDrag(positions: [id]) }
 			NSApp.postEvent(secondUp, atStart: false)
-			window.sendEvent(second)
 		}
 		Task { @MainActor in
 			try? await Task.sleep(for: .milliseconds(300))
