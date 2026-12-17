@@ -1,6 +1,6 @@
 # Moneten
 
-Moneten is an open source banking app for the Mac. It fetches balances and transactions from German banks and other services and keeps them in an encrypted database on your Mac. The project runs no server, the app needs no account, and it sends no telemetry.
+Moneten is an open source banking app for the Mac. It fetches balances and transactions from German banks and other services and keeps them in an encrypted database on your Mac. It needs no account and sends no telemetry.
 
 There is no release yet. The [roadmap](docs/roadmap.md) lists what each milestone adds.
 
