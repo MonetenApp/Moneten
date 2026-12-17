@@ -36,8 +36,20 @@ A search word that reads as an amount, such as `49,99`, `-49.99`, or `1.249,99`,
 
 An amount comparison compiles once for each currency exponent in `Domain`. If its value in minor units lies outside `Int64`, that exponent uses a `.constant` with the comparison's truth value. It never clamps a bound to an amount that could exist. This matters at `Int64.max`, and an amount can be outside the range for EUR but inside it for JPY.
 
+### The filter bar in the narrowest window
+
+On 17 December 2026 the owner asked for every view of the main window to be clean at its narrowest width of 1000 points, in English and German. With the sidebar at its default 328 points, the view beside it is 672 points wide. Harness snapshots of d5401bd showed that the filter bar was wider than that in the account view in both languages, in a saved search in both languages, and in the German group and category views. The bar has fixed controls, so the split view made the whole detail view wider than the window: a pixel probe found the list 33 points left of its place in the English account view and 43 points in the English saved search, the German views moved by 46 points or more, and the right edge cut the amounts, the checkboxes, and the icon "Save Search". "Daily balance" was the one control that could shrink, so it wrapped its name into a tall column and made the bar about 200 points high. The bar of the English group view used 666 of the 672 points.
+
+An icon for "Daily balance" alone, as the portfolio view uses for "Group by asset class", does not help enough. The English account view needs about 706 points with it, and the German saved search, with five menus at "Alle anzeigen", needs about 935.
+
+So the bar takes the first of three layouts that fits. The first is the bar as before. The second has the same line, with "All" in place of "Show All" in a menu without a filter and "Daily balance" as an icon with its name in the help tag, as the pin and "Save Search" are. "Alle" is 21 points wide, against 74 for "Alle anzeigen", so every view fits in one line in both languages at 1000 points. The third puts the menus after "Amount" and "Daily balance" into a second line, which a long category path, a chosen account, or a sidebar wider than its default needs. A hidden pin and separator start the second line below "Period". `ViewThatFits` keeps only the layout it shows in the window, so only one "Period" menu and one popover of "Custom..." exist at a time.
+
+A wrapping row was the other option. It needs a custom layout that drops a separator at the start of a line. The fixed second line is simpler and keeps "Period", "Status", and "Amount" together. FilterMenu keeps its look.
+
 ## Risks / Trade-offs
 
 Tasks marked as built in part may differ from the spec in the way their note says.
+
+In a narrow window, a menu without a filter reads "All", and the menu item that sets it reads "Show All". Both mean the same filter.
 
 A pin that is on brings back a period of a month or a year that lies far back after a long time. The menu then shows that month or year, and one click on another period changes it.

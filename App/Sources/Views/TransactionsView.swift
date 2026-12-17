@@ -284,104 +284,27 @@ struct FilterBar: View {
 	@State private var customAmount = false
 
 	var body: some View {
-		@Bindable var model = model
-		HStack(spacing: 6) {
-			Toggle(isOn: $model.isFilterBarPinned) {
-				Image(systemName: model.isFilterBarPinned ? "pin.fill" : "pin")
-					.frame(width: 22, height: 22)
-					.contentShape(.rect)
-			}
-			.toggleStyle(.button)
-			.buttonStyle(.borderless)
-			.hoverHighlight()
-			.help("Save filter bar")
-			.accessibilityLabel("Save filter bar")
-			separator
-			FilterMenu("Period:", title: periodTitle) {
-				Button("Show All") { model.choose(period: .all) }
-				Divider()
-				Button("30 Days") { model.choose(period: .days30) }
-				Button("90 Days") { model.choose(period: .days90) }
-				Button("12 Months") { model.choose(period: .months12) }
-				Divider()
-				ForEach(0..<3, id: \.self) { i in
-					let m = Day.today().firstOfMonth.adding(months: -i)
-					Button(Format.monthTitle(m)) { model.choose(period: .month(m)) }
+		// One line where it fits. Else "Show All" reads "All" and "Daily balance" is an icon with its name in the help tag,
+		// as "Group by asset class" of a portfolio is. Where even that is wider than the view, as with a long category or a
+		// wide sidebar, the menus take two lines. A view wider than the window would cut the list on the right.
+		ViewThatFits(in: .horizontal) {
+			line(compact: false)
+			line(compact: true)
+			VStack(alignment: .leading, spacing: 4) {
+				HStack(spacing: 6) {
+					pin
+					separator
+					firstMenus(compact: true)
+					Spacer()
+					saveSearch
 				}
-				Divider()
-				ForEach(0..<3, id: \.self) { i in
-					let q = Day.today().firstOfQuarter.adding(months: -3 * i)
-					Button("Q\((q.month - 1) / 3 + 1) \(String(q.year))") { model.choose(period: .quarter(q)) }
-				}
-				Divider()
-				ForEach(0..<3, id: \.self) { i in
-					let y = Day.today().firstOfYear.adding(months: -12 * i)
-					Button(String(y.year)) { model.choose(period: .year(y)) }
-				}
-				Divider()
-				Button("Custom...") { customPeriod = true }
-			}
-			.popover(isPresented: $customPeriod) { CustomPeriodView() }
-			separator
-			FilterMenu("Status:", title: statusTitle) {
-				Button("Show All") { model.filter.status = .all }
-				Divider()
-				Button("Checked") { model.filter.status = .checked }
-				Button("Unchecked") { model.filter.status = .unchecked }
-			}
-			separator
-			FilterMenu("Amount:", title: amountTitle) {
-				Button("Show All") { model.filter.amount = .all }
-				Divider()
-				Button("Deposits") { model.filter.amount = .deposits }
-				Button("Withdrawals") { model.filter.amount = .withdrawals }
-				Divider()
-				Button("Custom...") { customAmount = true }
-			}
-			.popover(isPresented: $customAmount) { CustomAmountView() }
-			separator
-			// A saved search shows both menus, so selecting it resets no filter.
-			if case .category = model.selection {} else {
-				FilterMenu("Category:", title: model.filter.categoryID.map { model.ledger.categoryPath($0) } ?? String(localized: "Show All")) {
-					Button("Show All") { model.filter.categoryID = nil }
-					Divider()
-					ForEach(model.ledger.categoriesInSidebarOrder) { c in Button(model.ledger.categoryPath(c.id)) { model.filter.categoryID = c.id } }
+				// The hidden pin and separator start the second line where the first menu starts.
+				HStack(spacing: 6) {
+					pin.hidden()
+					separator.hidden()
+					lastMenus(compact: true)
 				}
 			}
-			if case .search = model.selection { separator }
-			switch model.selection {
-			case .category, .search:
-				FilterMenu("Account:", title: model.filter.account.flatMap { model.ledger.name(of: $0) } ?? String(localized: "Show All")) {
-					Button("Show All") { model.filter.account = nil }
-					Divider()
-					// The groups and accounts in the order of the sidebar. A menu item has no indentation of its own,
-					// so em spaces indent the rows of a group.
-					ForEach(model.ledger.accountTreeInSidebarOrder, id: \.item.id) { entry in
-						Button(String(repeating: "\u{2003}", count: entry.depth) + entry.item.name) { model.filter.account = entry.item.accountFilter }
-					}
-				}
-			default:
-				EmptyView()
-			}
-			// Only a single account has one balance for each day.
-			if case .account = model.selection {
-				separator
-				Toggle("Daily balance", isOn: $model.showsDailyBalance)
-					.toggleStyle(.checkbox)
-					.hoverHighlight()
-			}
-			Spacer()
-			// An icon like the pin, because a saved search already fills the bar with five menus.
-			Button { model.sheet = .saveSearch } label: {
-				Image(systemName: "plus.magnifyingglass")
-					.frame(width: 22, height: 22)
-					.contentShape(.rect)
-			}
-			.buttonStyle(.borderless)
-			.hoverHighlight()
-			.disabled(!model.canSaveSearch)
-			.help("Save Search...")
-			.accessibilityLabel("Save Search")
 		}
 		.font(.callout)
 		// The highlight of each control adds 6 points, so the bar keeps its text 16 points from the edge.
@@ -390,13 +313,155 @@ struct FilterBar: View {
 		.background(Palette.filterBar)
 	}
 
+	private func line(compact: Bool) -> some View {
+		HStack(spacing: 6) {
+			pin
+			separator
+			firstMenus(compact: compact)
+			separator
+			lastMenus(compact: compact)
+			Spacer()
+			saveSearch
+		}
+	}
+
+	private var pin: some View {
+		@Bindable var model = model
+		return Toggle(isOn: $model.isFilterBarPinned) {
+			Image(systemName: model.isFilterBarPinned ? "pin.fill" : "pin")
+				.frame(width: 22, height: 22)
+				.contentShape(.rect)
+		}
+		.toggleStyle(.button)
+		.buttonStyle(.borderless)
+		.hoverHighlight()
+		.help("Save filter bar")
+		.accessibilityLabel("Save filter bar")
+	}
+
+	/// "Period", "Status", and "Amount", which every view shows.
+	@ViewBuilder
+	private func firstMenus(compact: Bool) -> some View {
+		FilterMenu("Period:", title: periodTitle(compact: compact)) {
+			Button("Show All") { model.choose(period: .all) }
+			Divider()
+			Button("30 Days") { model.choose(period: .days30) }
+			Button("90 Days") { model.choose(period: .days90) }
+			Button("12 Months") { model.choose(period: .months12) }
+			Divider()
+			ForEach(0..<3, id: \.self) { i in
+				let m = Day.today().firstOfMonth.adding(months: -i)
+				Button(Format.monthTitle(m)) { model.choose(period: .month(m)) }
+			}
+			Divider()
+			ForEach(0..<3, id: \.self) { i in
+				let q = Day.today().firstOfQuarter.adding(months: -3 * i)
+				Button("Q\((q.month - 1) / 3 + 1) \(String(q.year))") { model.choose(period: .quarter(q)) }
+			}
+			Divider()
+			ForEach(0..<3, id: \.self) { i in
+				let y = Day.today().firstOfYear.adding(months: -12 * i)
+				Button(String(y.year)) { model.choose(period: .year(y)) }
+			}
+			Divider()
+			Button("Custom...") { customPeriod = true }
+		}
+		.popover(isPresented: $customPeriod) { CustomPeriodView() }
+		separator
+		FilterMenu("Status:", title: statusTitle(compact: compact)) {
+			Button("Show All") { model.filter.status = .all }
+			Divider()
+			Button("Checked") { model.filter.status = .checked }
+			Button("Unchecked") { model.filter.status = .unchecked }
+		}
+		separator
+		FilterMenu("Amount:", title: amountTitle(compact: compact)) {
+			Button("Show All") { model.filter.amount = .all }
+			Divider()
+			Button("Deposits") { model.filter.amount = .deposits }
+			Button("Withdrawals") { model.filter.amount = .withdrawals }
+			Divider()
+			Button("Custom...") { customAmount = true }
+		}
+		.popover(isPresented: $customAmount) { CustomAmountView() }
+	}
+
+	/// The menus and the switch that depend on the view.
+	@ViewBuilder
+	private func lastMenus(compact: Bool) -> some View {
+		@Bindable var model = model
+		// A saved search shows both menus, so selecting it resets no filter.
+		if case .category = model.selection {} else {
+			FilterMenu("Category:", title: model.filter.categoryID.map { model.ledger.categoryPath($0) } ?? showAll(compact: compact)) {
+				Button("Show All") { model.filter.categoryID = nil }
+				Divider()
+				ForEach(model.ledger.categoriesInSidebarOrder) { c in Button(model.ledger.categoryPath(c.id)) { model.filter.categoryID = c.id } }
+			}
+		}
+		if case .search = model.selection { separator }
+		switch model.selection {
+		case .category, .search:
+			FilterMenu("Account:", title: model.filter.account.flatMap { model.ledger.name(of: $0) } ?? showAll(compact: compact)) {
+				Button("Show All") { model.filter.account = nil }
+				Divider()
+				// The groups and accounts in the order of the sidebar. A menu item has no indentation of its own,
+				// so em spaces indent the rows of a group.
+				ForEach(model.ledger.accountTreeInSidebarOrder, id: \.item.id) { entry in
+					Button(String(repeating: "\u{2003}", count: entry.depth) + entry.item.name) { model.filter.account = entry.item.accountFilter }
+				}
+			}
+		default:
+			EmptyView()
+		}
+		// Only a single account has one balance for each day.
+		if case .account = model.selection {
+			separator
+			if compact {
+				Toggle(isOn: $model.showsDailyBalance) {
+					Image(systemName: model.showsDailyBalance ? "calendar.circle.fill" : "calendar.circle")
+						.frame(width: 22, height: 22)
+						.contentShape(.rect)
+				}
+				.toggleStyle(.button)
+				.buttonStyle(.borderless)
+				.hoverHighlight()
+				.help("Daily balance")
+				.accessibilityLabel("Daily balance")
+			} else {
+				Toggle("Daily balance", isOn: $model.showsDailyBalance)
+					.toggleStyle(.checkbox)
+					.fixedSize()
+					.hoverHighlight()
+			}
+		}
+	}
+
+	// An icon like the pin, because a saved search already fills the bar with five menus.
+	private var saveSearch: some View {
+		Button { model.sheet = .saveSearch } label: {
+			Image(systemName: "plus.magnifyingglass")
+				.frame(width: 22, height: 22)
+				.contentShape(.rect)
+		}
+		.buttonStyle(.borderless)
+		.hoverHighlight()
+		.disabled(!model.canSaveSearch)
+		.help("Save Search...")
+		.accessibilityLabel("Save Search")
+	}
+
 	private var separator: some View {
 		Rectangle().fill(Palette.filterSeparator).frame(width: 1, height: 16)
 	}
 
-	private var periodTitle: String {
+	/// The title of a menu without a filter. "All" is the shorter title for a narrow bar.
+	private func showAll(compact: Bool) -> String {
+		compact ? String(localized: "All", comment: "The title of a filter menu without a filter, in a narrow window") : String(localized: "Show All")
+	}
+
+	private func periodTitle(compact: Bool) -> String {
 		switch model.period {
-		case .all: String(localized: "Show All")
+		case .all: showAll(compact: compact)
 		case .days30: String(localized: "30 Days")
 		case .days90: String(localized: "90 Days")
 		case .months12: String(localized: "12 Months")
@@ -407,17 +472,17 @@ struct FilterBar: View {
 		}
 	}
 
-	private var statusTitle: String {
+	private func statusTitle(compact: Bool) -> String {
 		switch model.filter.status {
-		case .all: String(localized: "Show All")
+		case .all: showAll(compact: compact)
 		case .checked: String(localized: "Checked")
 		case .unchecked: String(localized: "Unchecked")
 		}
 	}
 
-	private var amountTitle: String {
+	private func amountTitle(compact: Bool) -> String {
 		switch model.filter.amount {
-		case .all: String(localized: "Show All")
+		case .all: showAll(compact: compact)
 		case .deposits: String(localized: "Deposits")
 		case .withdrawals: String(localized: "Withdrawals")
 		case .range: String(localized: "Custom")
