@@ -54,10 +54,10 @@ A task is checked only when a test or a check in the running app shows the behav
 
 ## 6. Part 6: the header in one line (owner feedback of 17 December 2026)
 
-- [ ] 6.1 Measure the header at 1280 by 820 points and at the narrowest window of 900 points, in English and German. Screenshots of the base commit.
-- [ ] 6.2 Every label in one line: "Purchase · Quote" and "Value · Profit/Loss", "Kaufpreis · Kurs" and "Wert · Gewinn/Verlust" in German, the full names in the help tags, and the mark of the first label in place of the dot. Screenshots light and dark at both widths, in both languages, and sorted by each first and second label.
-- [ ] 6.3 The header in line with the cells at 900 points and when the table scrolls sideways. A harness check that scrolls the table to the right.
-- [ ] 6.4 The perf scenarios of the portfolio before and after.
+- [x] 6.1 Measure the header at 1280 by 820 points and at the narrowest window of 900 points, in English and German. Screenshots of the base commit. Harness snapshots of 8a243631 with the sidebar 328 points wide: no label wraps, but "Purchase price" over "Last quote" and "Value" over "Profit/Loss" ("Kaufpreis" over "Letzter Kurs", "Wert" over "Gewinn/Verlust") make the header two lines high. At 900 points the header stands out of line with the cells: "Quantity" ends 108 points left of the end of 5.000,00 €, because the name column of the header shrinks below 160 points while the table scrolls.
+- [x] 6.2 Every label in one line: "Purchase · Quote" and "Value · Profit/Loss", "Kaufpreis · Kurs" and "Wert · Gewinn/Verlust" in German, the full names in the help tags, and the mark of the first label in place of the dot. Screenshots light and dark at both widths, in both languages, and sorted by each first and second label. `holdingsort purchasePrice`, `value` twice, and `lastQuote`: the mark stands right of its label, in place of the dot for "Purchase" and "Value", and no label moves. `scripts/check-localization.py` finds a German value for every text.
+- [x] 6.3 The header in line with the cells at 900 points and when the table scrolls sideways. A harness check that scrolls the table to the right. At 900 points "Quantity" and "Anzahl" end where 5.000,00 € ends. A temporary harness command scrolled the clip view 60 points to the right: the header moved with the table, and "Quantity" stayed over 40.
+- [x] 6.4 The perf scenarios of the portfolio before and after. In the Perf build on a Mac with a load average of 20 to 50, no failure in either run, and every scenario of the portfolio under its budget of 500 ms on this branch. Base, then this change: sorting 165 and 173 ms, grouping 531 and 391 ms, comments 105 and 66 ms, a refresh that turns gains into losses 261 and 279 ms.
 
 ## 7. Archive
 
