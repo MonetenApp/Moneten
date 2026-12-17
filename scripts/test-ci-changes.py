@@ -78,7 +78,7 @@ def references(listed):
 
 class Routing(unittest.TestCase):
 	def test_docs_only_skips(self):
-		self.assertFalse(ci.needs_macos(["README.md", "docs/vision.md", "docs/decisions/0001-record-architecture-decisions.md",
+		self.assertFalse(ci.needs_macos(["README.md", "docs/architecture.md", "docs/decisions/0001-record-architecture-decisions.md",
 			"openspec/changes/add-budgets/proposal.md", "openspec/config.yaml", ".github/ISSUE_TEMPLATE/bug-report.yml"]))
 
 	def test_swift_runs(self):
