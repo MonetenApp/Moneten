@@ -71,7 +71,8 @@ struct HarnessClickTests {
 		let allowed = HarnessRun.rowMenuTitles(searching: ["Stadtwerke Musterstadt", ""])
 		for item in ["Search for “Stadtwerke Musterstadt”", "Go to", "Assign Category", "Remove Transaction from Category",
 			"Remove Transactions from Category", "Create Offsetting Entry", "Add Comment...", "Edit Comment...", "Mark as Checked",
-			"Mark as Unchecked", "Edit Transaction...", "Split Transaction", "Delete Transaction...", "Delete Transactions..."] {
+			"Mark as Unchecked", "Edit Transaction...", "Split Transaction", "Delete Transaction...", "Delete Transactions...", "Add Purchase Price...",
+			"Edit Purchase Price...", "Add Purchase Rate...", "Edit Purchase Rate..."] {
 			#expect(HarnessRun.mayClick(item, allowed: allowed, on: .other), "\(item)")
 		}
 		for item in ["Export Transaction...", "Export Transactions...", "Search for “Laden Muster”", "Search for “”", "Search for", "Share...", ""] {

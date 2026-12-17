@@ -13,6 +13,7 @@ The change `redesign-portfolio-holdings` gave each position its columns and its 
 - **Comments (#611).** A position gets a comment, as a transaction does: "Add Comment..." and "Edit Comment..." with ⇧⌘K, a comment mark after the name, the search, and the complete export. The comment survives every refresh. The requirement "Comment on a position" and its scenario "Quantity changed" move here from the change `defer-v0.1-follow-ups`, which held them since v0.1.
 - **Filters (#612).** The filter bar gets "Profit/Loss" with "Gains" and "Losses", and "Quote" with "Outdated". The status line counts the shown positions of all, such as "3 of 5 Portfolio Items".
 - **Asset classes as categories (#613).** Each class has a color, with a default that the user can change. "Group by asset class" puts the positions under a heading for each class. ⌘K and a drop on a heading assign a class. A button next to the history chart opens the allocation of the portfolio by class. "Pie Chart" is disabled in a portfolio view.
+- **Purchase price (owner decision of 17 December 2026).** The user adds, changes, and clears the purchase price of a position in a popover, from the context menu or with a double click, and a refresh with the same quantity keeps it. Banks deliver wrong purchase prices, and until now a refresh replaced the price that the migration brought over. The requirements "Enter and edit the purchase price" and "A purchase price from the user survives a refresh" move here from the change `defer-v0.1-follow-ups` and are rewritten: one stored purchase price, no purchase date, and a rule of the refresh that depends on the quantity.
 
 The work comes in four parts, one for each issue. Part 1 (#610) builds the rows, the header, the sorting, and the opening of a position. Parts 2 to 4 follow after part 1 merges.
 
@@ -24,7 +25,7 @@ None.
 
 ### Modified Capabilities
 
-- `securities-accounts`: changes the row, the quantity, the profit or loss, the day of the quote, the order, the search, the sum of the selected positions, and the filter "Asset class" of the changes `add-securities-accounts` and `redesign-portfolio-holdings`. Removes the asset class tag and the day of an old quote. Adds the ribbon, the security number, the header, the sorting, the opening of a position, comments, two filters with their lines and the pin, the colors of the classes, the grouping, the keyboard and drop assignment, the allocation, and the view modes of a portfolio view.
+- `securities-accounts`: changes the row, the quantity, the profit or loss, the day of the quote, the order, the search, the sum of the selected positions, and the filter "Asset class" of the changes `add-securities-accounts` and `redesign-portfolio-holdings`. Removes the asset class tag and the day of an old quote. Adds the purchase price editor and the rule that keeps a purchase price across a refresh, the ribbon, the security number, the header, the sorting, the opening of a position, comments, two filters with their lines and the pin, the colors of the classes, the grouping, the keyboard and drop assignment, the allocation, and the view modes of a portfolio view.
 
 ## Impact
 
@@ -33,7 +34,7 @@ None.
 - Modules: `Domain` owns the order of the columns, the new filters and their lines, the comment of a `Holding`, the colors of the classes, the sections of the grouped list, and the allocation. `Storage` keeps the comment and the colors in new migrations, and the complete export carries both. `App` owns the rows, the header, the filter bar, the comment sheet, the class picker, the settings of the classes, and the allocation popover. `FinTS` and `ExtensionConnector` already deliver the WKN.
 - Depends on the changes `redesign-portfolio-holdings` and `add-securities-accounts` for the portfolio view, `add-transaction-list` for the comment sheet and the category ribbon, `add-transaction-search-and-filters` for the filter bar, its lines, and its pin, `add-categories` for the color control, and `add-data-export` for the complete export.
 - Takes over the pie chart of the change `add-portfolio-analysis` as the allocation popover. That change keeps the history chart, the export of positions, and manual positions.
-- Takes over "Comment on a position" from the change `defer-v0.1-follow-ups`. The archive order is `add-securities-accounts`, `redesign-portfolio-holdings`, `defer-v0.1-follow-ups`, then this change.
+- Takes over "Comment on a position" and, on 17 December 2026, the purchase price that the user enters from the change `defer-v0.1-follow-ups`. The archive order is `add-securities-accounts`, `redesign-portfolio-holdings`, `defer-v0.1-follow-ups`, then this change.
 - Decisions: [ADR 0014](../../../docs/decisions/0014-fints-through-hbci4java.md) for the WKN of FinTS, [ADR 0004](../../../docs/decisions/0004-moneymoney-compatible-extension-api.md) for the `securityNumber` of an extension, and [ADR 0012](../../../docs/decisions/0012-system-glass-for-window-chrome.md), because the filter bar and the header stay in the content area.
 
 ## Reference behavior
@@ -72,3 +73,19 @@ These points were not observed and are decided here:
 - The default colors reach a contrast of 4.5:1 for white text in both modes. The draft's colors of bonds, ETFs, and others are darkened for that, and every class has one color for both modes.
 - The allocation lists the classes in the order of the menu, and a click on a class sets the filter "Asset class". It counts every position of the view, whatever the filters show, so it shows the whole portfolio also while a filter is on, unlike the pie chart of `add-portfolio-analysis` that followed the filter. It shows one bar for each currency of the values.
 - In a portfolio view "Pie Chart" is disabled, because the allocation popover shows the split by class. The mode "Pie Chart" of the account views shows the history chart there.
+
+The owner decided these points on 17 December 2026, for v0.1:
+
+- The user adds, changes, and clears the purchase price of a position. A position has one purchase price. A price that the user enters replaces the price of the bank, and the app keeps no second price and no mark that the user entered it.
+- A refresh that delivers the same security with the same quantity keeps the stored purchase price, unless the bank sends one in another currency or none is stored. A new quantity takes the price of the bank, also none. This applies to a price of the bank too: a bank that sends a new price for the same quantity in the same currency no longer replaces the stored one. A migration that runs again over stored positions follows the same rule, so it also keeps a stored price for the same quantity.
+- The editor has no purchase date, and no cancel button. A cleared price stays empty until a refresh delivers one.
+
+These points are decided here:
+
+- Escape closes the editor and stores nothing. Return and a click outside the popover store the entry. Without a cancel button, Escape is the one way to leave the editor without a change, as Escape does in every popover of macOS.
+- A stored purchase price in another currency than the market value, such as a share in US dollars that the bank values in euros, shows and stays in its own currency in the editor. The fields show the stored amount, so opening and closing the editor never turns 95 US dollars into 95 euros.
+- The first click of a double click opens or closes the position as a single click does, and the second click opens the editor. A wait for a possible second click would delay every single click.
+- A negative entry is not refused while the user types. A negative price for one unit stores no purchase price, and a negative purchase amount stores the price 0.
+- A refresh that changes the quantity, the currency, or the purchase price of a position while its editor is open closes the editor and stores nothing, because the fields show values that the position no longer has. A field that the user did not change never stores the value of the opening.
+- Two lots of one security keep their own purchase prices when the bank sends them in another order: a delivered position takes the stored position of the same security with the same quantity first.
+- A value whose purchase value or profit is larger than the largest amount of the app shows in red and changes nothing, as a text that does not read as a number.

@@ -26,6 +26,8 @@
 # places, and a bond with a nominal amount and accrued interest; all but the share in US dollars with a CFI code
 # of their asset class), "Leeres Depot", which is empty, and
 # "Fondsdepot", which the bank does not offer through FinTS.
+# The login "depotkauf" lists the same accounts. Its refresh of "Depot" brings 45 units of "Musterwerke AG" at the purchase
+# price 21,00 € on odd runs and 40 units at 20,00 € on even ones, as a purchase and a sale change the average price.
 # The login "ohneiban" lists "Girokonto" by its number 0000202051, "Tagesgeld", and "Depot" (7654321), all without an IBAN
 # and a BIC, as a bank can list its accounts, so the setup compares them by number and Bankleitzahl.
 # The login "langtext" lists only "Tagesgeld". Its refresh sends the transactions of "Tagesgeld" with the
@@ -172,7 +174,7 @@ case "$cmd" in
 		echo '{"type":"state","data":"MA=="}'
 		exit 0
 	;;
-	*'"user":"depot"'*)
+	*'"user":"depot"'* | *'"user":"depotkauf"'*)
 		echo '{"type":"accounts","accounts":[{"number":"202051","iban":"DE02120300000000202051","bic":"BYLADEM1001","product":"Girokonto","kind":"1","owner":"Erika Mustermann","currency":"EUR"},{"number":"7654321","product":"Depot","kind":"30","owner":"Erika Mustermann","currency":"EUR"},{"number":"7654325","product":"Leeres Depot","kind":"30","owner":"Erika Mustermann","currency":"EUR"},{"number":"7654324","product":"Fondsdepot","kind":"30","owner":"Erika Mustermann","currency":"EUR"}]}'
 		echo '{"type":"state","data":"MA=="}'
 		exit 0
@@ -295,8 +297,10 @@ case "$cmd" in
 		echo "{\"type\":\"result\",\"account\":\"4711\",\"balance\":{\"amount\":\"-120.00\",\"currency\":\"EUR\",\"date\":\"$(day 0)\"},\"errors\":[]}"
 	;; esac
 	case "$cmd" in *'"id":"7654321"'*)
+		units=40; worth=1000.00; paid=20.00
+		case "$cmd" in *'"user":"depotkauf"'*) [ $(( ${runs:-0} % 2 )) = 1 ] && { units=45; worth=1125.00; paid=21.00; } ;; esac
 		echo '{"type":"result","account":"7654321","balance":{"amount":"8879.16","currency":"EUR","date":"'"$(day 1)"'"},"errors":[],"securities":true,"holdings":['\
-'{"name":"Musterwerke AG","isin":"DE0001234567","wkn":"123456","quantity":"40","price":{"amount":"25.00","currency":"EUR","day":"'"$(day 1)"'"},"value":{"amount":"1000.00","currency":"EUR"},"purchase":{"amount":"20.00","currency":"EUR","day":"2024-03-01"},"cfi":"ESVUFR"},'\
+'{"name":"Musterwerke AG","isin":"DE0001234567","wkn":"123456","quantity":"'"$units"'","price":{"amount":"25.00","currency":"EUR","day":"'"$(day 1)"'"},"value":{"amount":"'"$worth"'","currency":"EUR"},"purchase":{"amount":"'"$paid"'","currency":"EUR","day":"2024-03-01"},"cfi":"ESVUFR"},'\
 '{"name":"Beispiel Welt ETF","isin":"LU0000000002","quantity":"12.3456","price":{"amount":"101.25","currency":"EUR","day":"'"$(day 1)"'"},"value":{"amount":"1249.99","currency":"EUR"},"cfi":"CEOGLS"},'\
 '{"name":"MUSTER INC.        DL-,01","isin":"US0000000003","quantity":"15","currency":"USD","price":{"amount":"120.50","currency":"USD","day":"'"$(day 2)"'"},"value":{"amount":"1666.67","currency":"EUR"},"purchase":{"amount":"95.146858","currency":"USD","day":"2023-06-15"},"rate":{"base":"EUR","quoted":"USD","rate":"1.0845"}},'\
 '{"name":"Anleihe Musterland 2030","isin":"DE0000000004","quantity":"5000","nominal":true,"currency":"EUR","price":{"amount":"98.5","currency":"%","day":"'"$(day 1)"'"},"value":{"amount":"4925.00","currency":"EUR"},"accrued":{"amount":"37.50","currency":"EUR"},"purchase":{"amount":"97","currency":"%"},"cfi":"DBFTFB"}]}'

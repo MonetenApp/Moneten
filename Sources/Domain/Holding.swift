@@ -204,11 +204,15 @@ extension Holding {
 	}
 
 	/// Gives each delivered position the ID, the user's asset class, and the comment of a stored one of the same security,
-	/// so a position keeps its identity, the user's choice, and the comment across refreshes, also with another quantity. A
+	/// so a position keeps its identity, the user's choice, and the comment across refreshes, also with another quantity. With
+	/// the same quantity it also keeps the stored purchase price, which the user may have entered, unless the bank sends one in
+	/// another currency (owner decision of 17 December 2026). A
 	/// source never sends a choice or a comment of the user, so a position without a stored one has neither. Every position first takes the stored one with its ISIN. Then a position
 	/// matches by its security number, or else by its name, but only when one of the two has no ISIN: two
 	/// different ISINs are two securities, whatever their names. Names match with their whitespace collapsed, because a
-	/// position stored before #600 keeps the padded name of the bank. Each stored position matches at most once.
+	/// position stored before #600 keeps the padded name of the bank. Each stored position matches at most once. Among stored
+	/// positions of the same key, such as two lots of one ISIN, a position takes the first one with its quantity, and else the
+	/// first one, so lots that the bank sends in another order keep their own IDs and prices.
 	public static func identify(_ delivered: [Holding], stored: [Holding]) -> [Holding] {
 		var free = stored
 		var result = delivered.map { var holding = $0; holding.userAssetClass = nil; holding.comment = nil; return holding }
@@ -217,10 +221,18 @@ extension Holding {
 			result[i].id = match.id
 			result[i].userAssetClass = match.userAssetClass
 			result[i].comment = match.comment
+			// The same quantity means no purchase or sale changed the average price, so a stored price stays unless the bank
+			// sends one in another currency. A new quantity takes the price of the bank, also none.
+			if match.quantity == result[i].quantity, let kept = match.purchasePrice, result[i].purchasePrice.map({ $0.currency == kept.currency }) ?? true {
+				result[i].purchasePrice = kept
+			}
+		}
+		func match(for holding: Holding, _ fits: (Holding) -> Bool) -> Int? {
+			free.firstIndex { fits($0) && $0.quantity == holding.quantity } ?? free.firstIndex(where: fits)
 		}
 		var open: [Int] = []
 		for (i, holding) in delivered.enumerated() {
-			if let isin = holding.security.isin, let j = free.firstIndex(where: { $0.security.isin == isin }) {
+			if let isin = holding.security.isin, let j = match(for: holding, { $0.security.isin == isin }) {
 				take(j, for: i)
 			} else {
 				open.append(i)
@@ -231,7 +243,7 @@ extension Holding {
 			let holding = delivered[i]
 			for key in keys {
 				guard let wanted = key(holding), !wanted.isEmpty,
-					let j = free.firstIndex(where: { key($0) == wanted && (holding.security.isin == nil || $0.security.isin == nil) }) else { continue }
+					let j = match(for: holding, { key($0) == wanted && (holding.security.isin == nil || $0.security.isin == nil) }) else { continue }
 				take(j, for: i)
 				break
 			}

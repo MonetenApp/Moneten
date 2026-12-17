@@ -340,6 +340,363 @@ The app SHALL write the comment of each position into the complete export and re
 - **WHEN** the user exports all data and imports the file into an empty database
 - **THEN** the position "Musterwerke AG" has the comment "Nachkaufen unter 70 €."
 
+### Requirement: Purchase price command of a position
+
+The app SHALL show "Add Purchase Price..." in the context menu of one position without a purchase price, and "Edit Purchase Price..." for one with a purchase price, right after the comment item. With two or more positions selected, the menu has neither item. The command has no key equivalent and no item in the menu bar.
+
+#### Scenario: Position without a purchase price
+
+- **GIVEN** 12,3456 units of "Beispiel Welt ETF" without a purchase price
+- **WHEN** the user opens the context menu of the position
+- **THEN** the menu shows "Add Purchase Price..." right after "Add Comment..."
+
+#### Scenario: Position with a purchase price
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user opens the context menu of the position
+- **THEN** the menu shows "Edit Purchase Price..."
+
+#### Scenario: Two positions selected
+
+- **GIVEN** the user selected "Musterwerke AG" and "Beispiel Welt ETF"
+- **WHEN** the user opens the context menu
+- **THEN** the menu shows neither "Add Purchase Price..." nor "Edit Purchase Price..."
+
+### Requirement: Purchase rate command of a bond
+
+The app SHALL name the command "Add Purchase Rate..." or "Edit Purchase Rate..." for a position whose purchase price is a percentage of the nominal amount, and for a position without a purchase price whose quote is a percentage or whose quantity is a nominal amount in a currency.
+
+#### Scenario: Bond with a purchase rate
+
+- **GIVEN** the nominal amount 5.000,00 € of "Anleihe Musterland 2030" with the purchase rate 97,00 %
+- **WHEN** the user opens the context menu of the position
+- **THEN** the menu shows "Edit Purchase Rate..."
+
+#### Scenario: Bond without a purchase rate
+
+- **GIVEN** the nominal amount 5.000,00 € of "Anleihe Musterland 2030" with the quote 98,50 % and no purchase price
+- **WHEN** the user opens the context menu of the position
+- **THEN** the menu shows "Add Purchase Rate..."
+
+### Requirement: Double click opens the purchase price editor
+
+The app SHALL open the purchase price editor of a position when the user double-clicks its row. The first click of the double click opens or closes the position as a single click does, and the second click leaves it as it is.
+
+#### Scenario: Double click on a closed position
+
+- **GIVEN** "Musterwerke AG" has the comment "Sparplan" and is closed
+- **WHEN** the user double-clicks the row of "Musterwerke AG"
+- **THEN** the purchase price editor of "Musterwerke AG" opens
+- **AND** the row shows "Sparplan" below its two lines
+
+#### Scenario: First click closes a comment line
+
+- **GIVEN** "Beispiel Welt ETF" is open with the comment "Sparplan" and "Muster Inc." is the next row
+- **WHEN** the user double-clicks the lower part of the row of "Beispiel Welt ETF", so the second click lands on "Muster Inc." after the comment line closed
+- **THEN** the purchase price editor of "Beispiel Welt ETF" opens
+
+#### Scenario: Drag on the second click
+
+- **GIVEN** "Group by asset class" is on
+- **WHEN** the user clicks "Musterwerke AG", presses the button again, and drags the position onto the heading of "Bonds"
+- **THEN** no purchase price editor opens
+
+### Requirement: Purchase price editor
+
+The app SHALL edit the purchase price in a popover at the row of the position, with two radio buttons: "Purchase price:" for the price of one unit and "Purchase amount:" for the total. The popover has no button and no field for a date.
+
+#### Scenario: Open the editor
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user chooses "Edit Purchase Price..." in its context menu
+- **THEN** a popover at the row shows "Purchase price:" and "Purchase amount:" with a radio button each
+- **AND** it shows no button and no date
+
+### Requirement: Only the chosen field takes input
+
+The app SHALL let only the field of the chosen radio button of the purchase price editor take input.
+
+#### Scenario: Choose the total
+
+- **GIVEN** the editor of 40 units of "Musterwerke AG" is open with "Purchase price:" chosen
+- **WHEN** the user chooses "Purchase amount:"
+- **THEN** the field of "Purchase amount:" takes input
+- **AND** the field of "Purchase price:" takes none
+
+### Requirement: Closing the purchase price editor
+
+The app SHALL store the entry of the editor when the user presses Return or clicks outside the popover, and close the popover. Escape closes the popover and stores nothing.
+
+#### Scenario: Return
+
+- **GIVEN** the editor of "Musterwerke AG" without a purchase price is open
+- **WHEN** the user types "20" under "Purchase price:" and presses Return
+- **THEN** the popover closes and the row shows the purchase price 20,00 €
+
+#### Scenario: Click outside
+
+- **GIVEN** the editor of "Musterwerke AG" without a purchase price is open
+- **WHEN** the user types "20" under "Purchase price:" and clicks another row
+- **THEN** the popover closes and the row shows the purchase price 20,00 €
+
+#### Scenario: Escape
+
+- **GIVEN** the editor of "Musterwerke AG" with the purchase price 20,00 € is open
+- **WHEN** the user types "25" under "Purchase price:" and presses Escape
+- **THEN** the popover closes and the row still shows the purchase price 20,00 €
+
+### Requirement: A refresh closes an open purchase price editor
+
+The app SHALL close the purchase price editor and store nothing when a refresh changes the quantity, the currency, or the purchase price of its position while the editor is open.
+
+#### Scenario: New quantity with the total chosen and untouched
+
+- **GIVEN** the editor of 40 units of "Musterwerke AG" with the purchase price 20,00 € is open with "Purchase amount:" chosen and not changed
+- **WHEN** a refresh delivers 45 units with the purchase price 21,00 €
+- **THEN** the popover closes
+- **AND** the row shows the purchase price 21,00 €
+
+#### Scenario: New quantity with a typed total
+
+- **GIVEN** the editor of 40 units of "Musterwerke AG" is open with 900,00 typed under "Purchase amount:"
+- **WHEN** a refresh delivers 45 units with the purchase price 21,00 €
+- **THEN** the popover closes
+- **AND** the row shows the purchase price 21,00 €, not 22,50 €
+
+#### Scenario: New quote only
+
+- **GIVEN** the editor of 40 units of "Musterwerke AG" with the purchase price 20,00 € is open with "22" typed under "Purchase price:"
+- **WHEN** a refresh delivers 40 units with the purchase price 20,00 € and a new quote
+- **THEN** the popover stays open
+- **AND** Return stores the purchase price 22,00 €
+
+### Requirement: Purchase rate in the editor
+
+The app SHALL label the per-unit field of a bond "Purchase rate:" with a percent sign after the field, and show the purchase amount in the currency of the nominal amount.
+
+#### Scenario: Open the editor of a bond
+
+- **GIVEN** the nominal amount 5.000,00 € of "Anleihe Musterland 2030" with the purchase rate 97,00 %
+- **WHEN** the user opens its editor
+- **THEN** "Purchase rate:" shows 97,00 with a percent sign after the field
+- **AND** "Purchase amount:" shows 4850,00 with the euro sign after the field
+
+### Requirement: Currency of the purchase price fields
+
+The app SHALL show both fields of a share in the currency of its stored purchase price. Without a purchase price, both fields are in the currency of the market value of the position, or else in the account currency.
+
+#### Scenario: Share without a purchase price
+
+- **GIVEN** a position with the market value 1.249,99 € and no purchase price
+- **WHEN** the user opens its editor
+- **THEN** both fields have the euro sign after them
+
+#### Scenario: Purchase price in US dollars
+
+- **GIVEN** 15 units of "Muster Inc." with the market value 1.666,67 € and the purchase price 95,146858 USD
+- **WHEN** the user opens its editor
+- **THEN** "Purchase price:" shows 95,146858 and both fields have the dollar sign after them
+
+### Requirement: Values when the purchase price editor opens
+
+The app SHALL show the stored purchase price in the per-unit field and the price times the factor in the amount field when the editor opens. The factor is the number of units, or the nominal amount divided by 100 for a rate. Without a purchase price both fields are empty.
+
+#### Scenario: Price and amount
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user opens its editor
+- **THEN** "Purchase price:" shows 20,00 and "Purchase amount:" shows 800,00
+
+#### Scenario: No purchase price
+
+- **GIVEN** "Beispiel Welt ETF" without a purchase price
+- **WHEN** the user opens its editor
+- **THEN** both fields are empty
+
+### Requirement: A change of the radio button shows the opening values
+
+The app SHALL leave the other field of the purchase price editor as it is while the user types, and show the values of the opening in both fields again when the user chooses the other radio button.
+
+#### Scenario: Change of the radio button
+
+- **GIVEN** the editor of 40 units of "Musterwerke AG" with the purchase price 20,00 € is open
+- **WHEN** the user types "22" under "Purchase price:" and chooses "Purchase amount:"
+- **THEN** "Purchase price:" shows 20,00 and "Purchase amount:" shows 800,00
+
+### Requirement: Store the price of one unit
+
+The app SHALL store the per-unit value as the purchase price when the editor closes with "Purchase price:" chosen and a value of zero or more. A negative value removes the purchase price. An empty field removes it. A value that equals the stored price changes nothing.
+
+#### Scenario: New price
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user enters 22,50 under "Purchase price:" and presses Return
+- **THEN** the row shows the purchase price 22,50 €
+
+#### Scenario: Negative price
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user enters -5 under "Purchase price:" and presses Return
+- **THEN** the row shows no purchase price
+
+#### Scenario: Empty price field
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user empties "Purchase price:" and presses Return
+- **THEN** the row shows no purchase price
+
+#### Scenario: Unchanged price
+
+- **GIVEN** 15 units of "Muster Inc." with the purchase price 95,146858 USD
+- **WHEN** the user opens its editor and presses Return without a change
+- **THEN** the stored purchase price is still 95,146858 USD
+
+### Requirement: Store the purchase amount
+
+The app SHALL store the purchase amount divided by the factor as the purchase price when the editor closes with "Purchase amount:" chosen and an amount of zero or more. A negative amount stores the purchase price 0. With a factor of 0 an amount changes nothing. An empty field removes the purchase price.
+
+#### Scenario: Amount of a share
+
+- **GIVEN** 40 units of "Musterwerke AG" without a purchase price
+- **WHEN** the user chooses "Purchase amount:", enters 900,00, and presses Return
+- **THEN** the row shows the purchase price 22,50 €
+
+#### Scenario: Amount of a bond
+
+- **GIVEN** the nominal amount 5.000,00 € of "Anleihe Musterland 2030" without a purchase price
+- **WHEN** the user chooses "Purchase amount:", enters 4.900,00, and presses Return
+- **THEN** the row shows the purchase price 98,00 %
+
+#### Scenario: Quantity of zero
+
+- **GIVEN** a position with the quantity 0 and the purchase price 20,00 €
+- **WHEN** the user chooses "Purchase amount:", enters 500,00, and presses Return
+- **THEN** the row still shows the purchase price 20,00 €
+
+#### Scenario: Empty amount field
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user chooses "Purchase amount:", empties its field, and presses Return
+- **THEN** the row shows no purchase price
+
+#### Scenario: Negative amount
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user chooses "Purchase amount:", enters -100,00, and presses Return
+- **THEN** the row shows the purchase price 0,00 €
+
+### Requirement: An unusable entry changes nothing
+
+The app SHALL show the text of a purchase price field in red and store nothing for it when the text does not read as a number, or when the purchase value or the profit of the position with that price is larger than the largest amount that the app stores.
+
+#### Scenario: Text that is not a number
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user types "zwanzig" under "Purchase price:"
+- **THEN** the text shows in red
+- **AND** after Return the row still shows the purchase price 20,00 €
+
+#### Scenario: Number out of range
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user types 100000000000000000000 under "Purchase price:"
+- **THEN** the text shows in red
+- **AND** after Return the row still shows the purchase price 20,00 € and its profit
+
+### Requirement: Clear the purchase price
+
+The app SHALL show no purchase price and no profit or loss for a position after the user empties the field of the editor, until a later refresh delivers a purchase price.
+
+#### Scenario: Clear and refresh
+
+- **GIVEN** 40 units of "Musterwerke AG" with the purchase price 20,00 €
+- **WHEN** the user empties "Purchase price:" and presses Return
+- **THEN** the row shows no purchase price and no profit or loss
+- **AND** a refresh that delivers 40 units with the purchase price 20,00 € shows 20,00 € again
+
+### Requirement: Profit and loss after an entry
+
+The app SHALL show the profit or loss of the row, the total of the portfolio, and the total of each asset class with the new purchase price as soon as the editor closes.
+
+#### Scenario: Enter a price
+
+- **GIVEN** 40 units of "Musterwerke AG" with the value 1.000,00 € and no purchase price
+- **WHEN** the user enters 20,00 under "Purchase price:" and presses Return
+- **THEN** the row shows "+200,00 €" and "+25,00 %"
+- **AND** the total profit of the portfolio grows by 200,00 €
+
+### Requirement: One purchase price for each position
+
+The app SHALL keep one purchase price for each position. A price that the user enters replaces the price of the bank, and the export carries that one price.
+
+#### Scenario: Correct the price of the bank
+
+- **GIVEN** the bank delivered 40 units of "Musterwerke AG" with the purchase price 21,50 €
+- **WHEN** the user enters 20,00 under "Purchase price:" and presses Return
+- **THEN** the row shows the purchase price 20,00 €
+- **AND** the complete export holds the purchase price 20,00 € for the position
+
+### Requirement: A purchase price survives a refresh with the same quantity
+
+The app SHALL keep the stored purchase price when a refresh delivers the same security in the same portfolio with the same quantity and either no purchase price or a purchase price in the same currency. It takes the purchase price of the bank when its currency differs, or when the position has no stored purchase price.
+
+#### Scenario: Bank sends another price in the same currency
+
+- **GIVEN** the user entered 20,00 € for 40 units of "Musterwerke AG"
+- **WHEN** a refresh delivers 40 units with the purchase price 21,50 €
+- **THEN** the row still shows the purchase price 20,00 €
+
+#### Scenario: Bank sends no price
+
+- **GIVEN** the user entered 20,00 € for 40 units of "Musterwerke AG"
+- **WHEN** a refresh delivers 40 units without a purchase price
+- **THEN** the row still shows the purchase price 20,00 €
+
+#### Scenario: Bank sends a price in another currency
+
+- **GIVEN** the user entered 88,00 € for 15 units of "Muster Inc."
+- **WHEN** a refresh delivers 15 units with the purchase price 95,146858 USD
+- **THEN** the row shows the purchase price 95,15 US$
+
+#### Scenario: No stored price
+
+- **GIVEN** 12,3456 units of "Beispiel Welt ETF" without a purchase price
+- **WHEN** a refresh delivers 12,3456 units with the purchase price 90,00 €
+- **THEN** the row shows the purchase price 90,00 €
+
+#### Scenario: Bank corrects its own price
+
+- **GIVEN** a refresh delivered 40 units of "Musterwerke AG" with the purchase price 21,50 €, and the user entered no price
+- **WHEN** a refresh delivers 40 units with the purchase price 22,00 €
+- **THEN** the row still shows the purchase price 21,50 €, because the app cannot tell a corrected price of the bank from a price that the user entered
+
+### Requirement: Lots of one security keep their purchase prices
+
+The app SHALL match each delivered position with a stored position of the same security and the same quantity first, and only then with another stored position of the same security, so that each lot keeps its ID, its comment, and its purchase price whatever order the bank sends the lots in.
+
+#### Scenario: Lots in the other order
+
+- **GIVEN** two lots of "Musterwerke AG": 10 units with the purchase price 20,00 € and the comment "Erste Tranche", and 20 units with the purchase price 30,00 €
+- **WHEN** a refresh delivers the lot of 20 units first, then the lot of 10 units, both without a purchase price
+- **THEN** the lot of 10 units shows 20,00 € and "Erste Tranche"
+- **AND** the lot of 20 units shows 30,00 €
+
+### Requirement: A new quantity takes the purchase price of the bank
+
+The app SHALL take the purchase price that the refresh delivers, or none, when the quantity of the position changed, because a purchase or a sale changes the average price.
+
+#### Scenario: Purchase
+
+- **GIVEN** the user entered 20,00 € for 40 units of "Musterwerke AG"
+- **WHEN** a refresh delivers 45 units with the purchase price 21,00 €
+- **THEN** the row shows the purchase price 21,00 €
+
+#### Scenario: Sale without a price
+
+- **GIVEN** the user entered 20,00 € for 40 units of "Musterwerke AG"
+- **WHEN** a refresh delivers 30 units without a purchase price
+- **THEN** the row shows no purchase price
+
 ### Requirement: Filter by profit or loss
 
 The app SHALL offer the filter "Profit/Loss" in the filter bar of a portfolio view with "Show All", "Gains", and "Losses". "Gains" shows the positions with a profit above 0, and "Losses" those with a loss. A position with a profit or loss that shows as 0,00, or without a purchase price, shows with neither.

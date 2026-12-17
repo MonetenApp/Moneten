@@ -425,7 +425,7 @@ public enum HarnessRun {
 	static let rowMenuItems: Set<String> = [
 		"Go to", "Assign Category", "Remove Transaction from Category", "Remove Transactions from Category", "Create Offsetting Entry",
 		"Add Comment...", "Edit Comment...", "Mark as Checked", "Mark as Unchecked", "Edit Transaction...", "Split Transaction",
-		"Delete Transaction...", "Delete Transactions...",
+		"Delete Transaction...", "Delete Transactions...", "Add Purchase Price...", "Edit Purchase Price...", "Add Purchase Rate...", "Edit Purchase Rate...",
 	]
 
 	/// The items of the context menu of a row that "rowmenu" may choose, with "Search for “<name>”" for each name of

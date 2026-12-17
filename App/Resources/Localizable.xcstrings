@@ -1891,6 +1891,26 @@
         }
       }
     },
+    "Add Purchase Price..." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufpreis hinzufügen..."
+          }
+        }
+      }
+    },
+    "Add Purchase Rate..." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufkurs hinzufügen..."
+          }
+        }
+      }
+    },
     "Add Transaction..." : {
       "localizations" : {
         "de" : {
@@ -4841,6 +4861,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zugangsdaten bearbeiten..."
+          }
+        }
+      }
+    },
+    "Edit Purchase Price..." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufpreis bearbeiten..."
+          }
+        }
+      }
+    },
+    "Edit Purchase Rate..." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufkurs bearbeiten..."
           }
         }
       }
@@ -9012,6 +9052,16 @@
         }
       }
     },
+    "Purchase amount:" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufbetrag:"
+          }
+        }
+      }
+    },
     "Purchase price" : {
       "localizations" : {
         "de" : {
@@ -9043,6 +9093,26 @@
         }
       },
       "extractionState" : "manual"
+    },
+    "Purchase price:" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufpreis:"
+          }
+        }
+      }
+    },
+    "Purchase rate:" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufkurs:"
+          }
+        }
+      }
     },
     "Purple" : {
       "localizations" : {
