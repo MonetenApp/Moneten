@@ -128,6 +128,36 @@ struct PurchasePriceTests {
 		#expect(editor.total == nil)
 	}
 
+	@Test("The fields open with the decimal mark of the region and without thousands separators, the total in the places of its currency")
+	func openingTexts() {
+		let german = Locale(identifier: "de_DE")
+		let usd = PurchasePriceEditor(share(quantity: 15, price: Quote(amount: Self.decimal("95.146858"), currency: "USD")), accountCurrency: "EUR")
+		#expect(usd.openingText(.unit, locale: german) == "95,146858")
+		#expect(usd.openingText(.total, locale: german) == "1427,20")
+		#expect(usd.openingText(.total, locale: Locale(identifier: "en_US")) == "1427.20")
+		let rate = PurchasePriceEditor(bond(price: Quote(amount: 97, currency: nil)), accountCurrency: "EUR")
+		#expect(rate.openingText(.unit, locale: german) == "97,00")
+		#expect(rate.openingText(.total, locale: german) == "4850,00")
+		#expect(PurchasePriceEditor(share(), accountCurrency: "EUR").openingText(.unit, locale: german) == "")
+	}
+
+	@Test("An unchanged text keeps the exact stored price, a typed text reads in either decimal mark, and an unreadable one changes nothing")
+	func closingTexts() {
+		let german = Locale(identifier: "de_DE")
+		let stored = Quote(amount: Self.decimal("95.146858"), currency: "USD")
+		let editor = PurchasePriceEditor(share(quantity: 15, price: stored), accountCurrency: "EUR")
+		#expect(editor.closing(.total, text: "1427,20", locale: german) == stored)
+		#expect(editor.closing(.unit, text: "95,146858", locale: german) == stored)
+		#expect(editor.closing(.unit, text: "22,50 $", locale: german) == Quote(amount: Self.decimal("22.5"), currency: "USD"))
+		#expect(editor.closing(.unit, text: "22.50", locale: german) == Quote(amount: Self.decimal("22.5"), currency: "USD"))
+		#expect(editor.closing(.total, text: "1.500", locale: german) == Quote(amount: 100, currency: "USD"))
+		#expect(editor.closing(.unit, text: "zwanzig", locale: german) == stored)
+		#expect(editor.closing(.unit, text: " ", locale: german) == nil)
+		#expect(PurchasePriceEditor(bond(), accountCurrency: "EUR").closing(.unit, text: "97,5 %", locale: german) == Quote(amount: Self.decimal("97.5"), currency: nil))
+		#expect(PurchasePriceEditor.isReadable("22,50 €", currency: "EUR", locale: german))
+		#expect(!PurchasePriceEditor.isReadable("zwanzig", currency: "EUR", locale: german))
+	}
+
 	@Test("The ledger changes the purchase price of one position only, and nil removes it")
 	func ledgerSetsThePrice() {
 		let a = share(price: Quote(amount: 20, currency: "EUR"))

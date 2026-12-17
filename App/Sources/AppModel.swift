@@ -378,6 +378,25 @@ final class AppModel {
 		openedPosition = openedPosition == clicked ? nil : clicked
 	}
 
+	/// The position whose purchase price editor is open, with the view of its table, as `openedPosition`. The cell of its
+	/// purchase price shows the popover, so a position of another view never shows one. Clearing it, however the popover
+	/// closed, stores `purchaseEntry`: SwiftUI reports no disappearance of the content of a popover in a table cell.
+	var purchasePriceEditor: OpenedPosition? {
+		didSet {
+			guard let closed = oldValue, closed != purchasePriceEditor else { return }
+			if let entry = purchaseEntry, entry.id == closed.id { setPurchasePrice(entry.price, ofPosition: entry.id) }
+			purchaseEntry = nil
+		}
+	}
+
+	/// What the open editor stores when it closes, which it updates on every key; nil stores nothing, as after Escape.
+	@ObservationIgnored var purchaseEntry: (id: UUID, price: Quote?)?
+
+	/// "Add Purchase Price..." and its other titles, and a double click on a position: the editor of its purchase price.
+	func editPurchasePrice(_ id: UUID, in key: TableKey) {
+		purchasePriceEditor = OpenedPosition(id: id, key: key)
+	}
+
 	/// How far `apply(rule:of:mode:)` has come, or nil when no rule is applied.
 	private(set) var ruleProgress: (done: Int, total: Int)?
 	/// Set for the whole run, so views that only ask whether a run is active do not redraw on each report.
@@ -982,6 +1001,8 @@ final class AppModel {
 	func select(_ s: SidebarSelection?) {
 		guard s != selection else { return }
 		Trail.log("view change from=\(tableKey.trailKind) selected=\(tableKey.portfolios == nil ? selectedTransactions.count : selectedPositions.count)")
+		// The popover of the editor goes with its view, and storing its entry needs no table on screen.
+		purchasePriceEditor = nil
 		selection = s
 		// The rows change after SwiftUI drew the new view: changing them while the list handles the
 		// selection change upsets the table view.
@@ -1177,6 +1198,36 @@ final class AppModel {
 			}
 		}
 		storeComment(value, ofPosition: id)
+	}
+
+	/// The purchase price that the editor of the position `id` stores when it closes, nil to remove it. It writes through the
+	/// store first and changes the ledger only after the write succeeds. A new price can take the position out of "Gains"
+	/// or move it in a list sorted by its price or its gain, so such a change comes with a new table (issue #135).
+	func setPurchasePrice(_ price: Quote?, ofPosition id: UUID) {
+		guard store != nil, let position = ledger.holding(id), price != position.purchasePrice else { return }
+		if let portfolios = tableKey.portfolios {
+			let ledger = self.ledger
+			let before = ledger.holdings(of: portfolios)
+			let after = before.map { h in var h = h; if h.id == id { h.purchasePrice = price }; return h }
+			let currency = { (h: Holding) in ledger.positionCurrency(of: h) }
+			if tableKey.filter.hidesShownPositions(before: before, after: after, currency: currency)
+				|| tableKey.filter.movesShownPositions(before: before, after: after, sort: portfolioSort, currency: currency) {
+				Task { await replacingTable { storePurchasePrice(price, ofPosition: id) } }
+				return
+			}
+		}
+		storePurchasePrice(price, ofPosition: id)
+	}
+
+	private func storePurchasePrice(_ price: Quote?, ofPosition id: UUID) {
+		guard let store else { return }
+		do {
+			try store.setPurchasePrice(price, ofHolding: id)
+			ledgerChange = "purchase price"
+			ledger.setPurchasePrice(price, of: id)
+		} catch {
+			alert = AlertMessage(title: String(localized: "Could not save the change."), message: String(describing: error))
+		}
 	}
 
 	private func storeComment(_ comment: String?, ofPosition id: UUID) {

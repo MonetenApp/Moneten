@@ -324,6 +324,7 @@ struct HoldingsTable: View {
 						TintedText(text: h.quote.map { Format.price($0) } ?? "", tint: oldQuoteDays[h.id] == nil ? nil : Palette.warning).monospacedDigit().lineLimit(1)
 					}
 					.positionCell(alignment: .topTrailing).positionDrag(model, h.id, drags)
+					.purchasePriceEditor(model, h, key: key)
 				}
 			}
 			.width(PositionColumns.prices)
@@ -345,11 +346,14 @@ struct HoldingsTable: View {
 			// One position at a time, as `Store.setComment(_:ofHolding:)` stores it.
 			if positions.count == 1, let position = positions.first {
 				Button(position.comment == nil ? "Add Comment..." : "Edit Comment...") { model.sheet = .positionComment(position.id) }
+				Button(Self.purchaseTitle(of: position)) { model.editPurchasePrice(position.id, in: key) }
 			}
 		}
 		// A plain click opens a position and a second one closes it, behind the table and not on its rows.
 		.background(PositionClicks(click: { [model, key, rows] row in
 			if rows.indices.contains(row) { model.clickPosition(rows[row].id, in: key) }
+		}, doubleClick: { [model, key, rows] row in
+			if rows.indices.contains(row) { model.editPurchasePrice(rows[row].id, in: key) }
 		}, opens: { [rows, headings] row, point in
 			guard rows.indices.contains(row) else { return true }
 			// The heading of a class stands in the cells of the first row of the class, and a click on it opens nothing.
@@ -360,6 +364,16 @@ struct HoldingsTable: View {
 			let ribbon = (cells ?? RowChrome.inset) + PositionColumns.ribbonTop
 			return !((0..<Ribbon.width).contains(point.x) && (ribbon..<ribbon + Ribbon.height).contains(point.y))
 		}, drags: { [model] in model.positionDrags }, scrollerWidth: scrollerWidth, scrolled: scrolled))
+	}
+
+	/// The command of the editor of the purchase price: a rate in percent for a bond, and "Add" while the position has no price.
+	static func purchaseTitle(of position: Holding) -> LocalizedStringKey {
+		switch (position.purchaseIsRate, position.purchasePrice == nil) {
+		case (false, true): "Add Purchase Price..."
+		case (false, false): "Edit Purchase Price..."
+		case (true, true): "Add Purchase Rate..."
+		case (true, false): "Edit Purchase Rate..."
+		}
 	}
 
 	/// A selected first row of a class. Only those rows read the selection, so a change of it does not draw every cell again.
@@ -377,6 +391,17 @@ extension View {
 			draggable(model.startDrag(positions: model.selectedPositions.contains(id) ? model.selectedPositions : [id]))
 		} else {
 			self
+		}
+	}
+
+	/// The popover of the editor of the purchase price at this cell, while `AppModel.purchasePriceEditor` names the position in
+	/// the table of `key`. Closing it any way clears that, so the popover cannot stay open for a position of another view.
+	fileprivate func purchasePriceEditor(_ model: AppModel, _ holding: Holding, key: TableKey) -> some View {
+		let edited = OpenedPosition(id: holding.id, key: key)
+		return popover(isPresented: Binding(get: { model.purchasePriceEditor == edited }, set: { shown in
+			if !shown, model.purchasePriceEditor == edited { model.purchasePriceEditor = nil }
+		}), arrowEdge: .bottom) {
+			PurchasePricePopover(model: model, holding: holding)
 		}
 	}
 
@@ -575,6 +600,8 @@ extension Ledger {
 /// `drags` counts the drags of positions that started, `AppModel.positionDrags`, so a drag opens nothing.
 struct PositionClicks: NSViewRepresentable {
 	let click: @MainActor (Int) -> Void
+	/// Takes the row of a double click, whose first click went to `click`.
+	let doubleClick: @MainActor (Int) -> Void
 	/// Whether a click at this point of the row, from its top left corner, opens its position.
 	let opens: @MainActor (Int, CGPoint) -> Bool
 	let drags: @MainActor () -> Int
@@ -584,6 +611,7 @@ struct PositionClicks: NSViewRepresentable {
 	func makeNSView(context: Context) -> PositionClickWatcher {
 		let watcher = PositionClickWatcher()
 		watcher.click = click
+		watcher.doubleClick = doubleClick
 		watcher.opens = opens
 		watcher.drags = drags
 		watcher.scrollerWidth = scrollerWidth
@@ -597,6 +625,7 @@ struct PositionClicks: NSViewRepresentable {
 
 	func updateNSView(_ watcher: PositionClickWatcher, context: Context) {
 		watcher.click = click
+		watcher.doubleClick = doubleClick
 		watcher.opens = opens
 		watcher.drags = drags
 		watcher.scrollerWidth = scrollerWidth
@@ -611,6 +640,7 @@ struct PositionClicks: NSViewRepresentable {
 /// the harness sends never passes the monitor of the window.
 final class PositionClickWatcher: NSView {
 	var click: @MainActor (Int) -> Void = { _ in }
+	var doubleClick: @MainActor (Int) -> Void = { _ in }
 	var opens: @MainActor (Int, CGPoint) -> Bool = { _, _ in true }
 	var drags: @MainActor () -> Int = { 0 }
 	var scrollerWidth: @MainActor (CGFloat) -> Void = { _ in }
@@ -628,14 +658,15 @@ final class PositionClickWatcher: NSView {
 
 	/// A plain click inside the table opens or closes the position of its row once the button goes up in the same row. A
 	/// click with ⌘, ⇧, ⌃, or ⌥ changes only the selection or opens the context menu, so it opens nothing, and neither does
-	/// a double click, a click on a scroll bar, or a drag of the position onto a heading of "Group by asset class".
+	/// a click on a scroll bar or a drag of the position onto a heading of "Group by asset class". The second click of a
+	/// double click opens the editor of the purchase price and leaves the position as the first click left it.
 	///
 	/// The table tracks the mouse in a loop of its own until the button goes up or a drag starts, and a monitor of the
 	/// window sees no event of that loop. So the watcher looks again when the run loop is back in its default mode, after
 	/// that loop: a drag that started in between counted in `drags`, and else the button is up, unless no loop took the
 	/// mouse, and then a monitor waits for the mouse-up.
 	func handle(_ event: NSEvent) {
-		guard event.window === window, event.clickCount == 1, event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+		guard event.window === window, event.clickCount <= 2, event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
 			bounds.contains(convert(event.locationInWindow, from: nil)), let table = tableView() else { return }
 		var hit = window?.contentView?.hitTest(event.locationInWindow)
 		while let view = hit {
@@ -650,6 +681,13 @@ final class PositionClickWatcher: NSView {
 		let frame = table.rect(ofRow: row)
 		guard opens(row, CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)) else { return }
 		stopWaiting()
+		if event.clickCount == 2 {
+			// After the tracking loop of the table, so the popover does not open while the table holds the mouse.
+			RunLoop.main.perform(inModes: [.default]) { [weak self] in
+				MainActor.assumeIsolated { self?.doubleClick(row) }
+			}
+			return
+		}
 		pending = (row, drags(), event.timestamp)
 		RunLoop.main.perform(inModes: [.default]) { [weak self] in
 			MainActor.assumeIsolated { self?.afterMouseDown() }

@@ -430,8 +430,8 @@ The app SHALL label the per-unit field of a bond "Purchase rate:" with a percent
 
 - **GIVEN** the nominal amount 5.000,00 € of "Anleihe Musterland 2030" with the purchase rate 97,00 %
 - **WHEN** the user opens its editor
-- **THEN** "Purchase rate:" shows 97 with a percent sign after the field
-- **AND** "Purchase amount:" shows 4.850,00 with the euro sign after the field
+- **THEN** "Purchase rate:" shows 97,00 with a percent sign after the field
+- **AND** "Purchase amount:" shows 4850,00 with the euro sign after the field
 
 ### Requirement: Currency of the purchase price fields
 
@@ -562,7 +562,7 @@ The app SHALL keep the stored purchase price when a refresh delivers the same se
 
 - **GIVEN** the user entered 88,00 € for 15 units of "Muster Inc."
 - **WHEN** a refresh delivers 15 units with the purchase price 95,146858 USD
-- **THEN** the row shows the purchase price 95,15 $
+- **THEN** the row shows the purchase price 95,15 US$
 
 #### Scenario: No stored price
 

@@ -1697,14 +1697,25 @@ final class DebugHarness {
 		// as the mouse sends it: it opens the position of the row, or closes it when it is open. Then it logs whether a
 		// position is open, the hash of its name, and which rows are selected. The table of a window in the background takes
 		// no selection from such a click. "<row>|top" clicks near the top of the row, on the heading of a class, and
-		// "<row>|bottom" near its end. "<row>|beside" clicks 2 points right of the asset class ribbon, at its middle.
-		case "holdingclick": holdingClick(argument)
+		// "<row>|bottom" near its end. "<row>|beside" clicks 2 points right of the asset class ribbon, at its middle. "<row>|double"
+		// sends a second click with the click count 2 after the first, as a double click, and also logs whether the editor of the
+		// purchase price shows.
+		case "holdingclick": Task { await holdingClick(argument) }
 		// "<row>|<class>" clicks the middle of the asset class ribbon of the row: the watcher of the clicks gets the mouse-down
 		// there, and the button whose frame holds the point is pressed. It logs the entries of the menu at the pointer by
 		// their classes with their marks, and chooses "<class>", or closes the menu with "-". Then it logs whether a button
 		// was at the point, the class of the row, and whether the click opened the position. "<row>|<class>|<count>" first
 		// selects the first <count> rows. Only for the list without "Group by asset class".
 		case "ribbonmenu": ribbonMenu(argument)
+		// "purchaseprice ...": the editor of the purchase price of a position (refine-portfolio-view, part 8). "open <row>" opens it
+		// for row <row> of the list, as its item of the context menu does. "choose unit|total" presses the radio button of that
+		// line. "type <text>" replaces the text of the field that has the focus, and an empty text clears it. "fields <unit>|<total>"
+		// logs whether the two fields hold these texts and which field takes input, never the texts. "key return|escape" sends the key to the field that has the focus. "outside <row>"
+		// clicks row <row> of the list while the popover shows, as a click outside it does. "row <row>|<price>|<gain>" logs
+		// whether row <row> shows the purchase price <price> and the profit or loss "<amount> · <percent>", "-" for none.
+		// "menusnapshot <row>|<name>" draws the context menu of the row into "<name>-menu.png" and closes it.
+		// "snapshot <name>" draws the content of the popover offscreen, because its glass draws nothing into a snapshot.
+		case "purchaseprice": purchasePrice(argument)
 		// "classes ...": the checks of the asset classes of a portfolio view (refine-portfolio-view, #613). "state" logs the rows, the classes
 		// of the headings of "Group by asset class" with their counts, and whether the pin saved the filter bar.
 		// "group on|off" sets the switch of the filter bar. "cmdk <n>" selects the first n rows and presses ⌘K as the keyboard
@@ -2904,11 +2915,17 @@ final class DebugHarness {
 		}
 		let commentTitles = ["Add Comment...", "Edit Comment..."]
 		let commentItem = commentTitles.firstIndex { title in menu.items.contains { $0.title == Self.localized(title) } }
+		let purchaseTitles = ["Add Purchase Price...", "Edit Purchase Price...", "Add Purchase Rate...", "Edit Purchase Rate..."]
+		let purchaseItem = purchaseTitles.firstIndex { title in menu.items.contains { $0.title == Self.localized(title) } }
+		// The purchase item right after the comment item, as the spec places it.
+		let purchaseFollows = purchaseItem.map { p in menu.items.firstIndex { $0.title == Self.localized(purchaseTitles[p]) } }.flatMap { $0 }
+			.map { $0 > 0 && commentTitles.map(Self.localized).contains(menu.items[$0 - 1].title) } ?? false
 		log("holdingmenu", ("items", .count(menu.items.count)), ("classes", .list(classes)), ("marked", .list(entries.map { .flag($0.state == .on) })),
-			("comment", .word(commentItem.map { ["add", "edit"][$0] } ?? "none")))
+			("comment", .word(commentItem.map { ["add", "edit"][$0] } ?? "none")),
+			("purchase", .word(purchaseItem.map { ["addprice", "editprice", "addrate", "editrate"][$0] } ?? "none")), ("afterComment", .flag(purchaseFollows)))
 		guard parts.count >= 3 else { return }
 		let surface = table.window.map(surface(of:)) ?? .startWindow
-		if commentTitles.contains(parts[2]) {
+		if commentTitles.contains(parts[2]) || purchaseTitles.contains(parts[2]) {
 			guard HarnessRun.mayClick(parts[2], allowed: HarnessRun.rowMenuTitles(searching: []), on: surface),
 				let index = menu.items.firstIndex(where: { $0.title == Self.localized(parts[2]) }) else { return log("holdingmenu refused") }
 			nonisolated(unsafe) let choose = { menu.performActionForItem(at: index) }
@@ -2917,7 +2934,7 @@ final class DebugHarness {
 					choose()
 					var opened = false
 					if case .positionComment = self.model?.sheet { opened = true }
-					self.log("holdingmenu done", ("sheet", .flag(opened)))
+					self.log("holdingmenu done", ("sheet", .flag(opened)), ("editor", .flag(self.model?.purchasePriceEditor != nil)))
 				}
 			}
 			return
@@ -2935,7 +2952,7 @@ final class DebugHarness {
 		}
 	}
 
-	private func holdingClick(_ argument: String) {
+	private func holdingClick(_ argument: String) async {
 		let parts = argument.components(separatedBy: "|")
 		guard let model, let table = holdingsTables().first, let window = table.window, let row = Int(parts[0]), (0..<table.numberOfRows).contains(row) else {
 			return log("holdingclick refused")
@@ -2945,6 +2962,7 @@ final class DebugHarness {
 		// "<row>|top" clicks 10 points below the top of the row, where the heading of a class stands under "Group by asset class",
 		// and "<row>|bottom" 10 points above its end, on the position below the heading.
 		let beside = parts.dropFirst().first == "beside"
+		let double = parts.dropFirst().first == "double"
 		let y = switch parts.dropFirst().first {
 		case "top": frame.minY + 10
 		case "bottom": frame.maxY - 10
@@ -2952,17 +2970,25 @@ final class DebugHarness {
 		default: frame.midY
 		}
 		let point = table.convert(NSPoint(x: beside ? frame.minX + Ribbon.width + 2 : frame.midX, y: y), to: nil)
-		func event(_ type: NSEvent.EventType) -> NSEvent? {
+		func event(_ type: NSEvent.EventType, count: Int = 1) -> NSEvent? {
 			NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-				context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+				context: nil, eventNumber: 0, clickCount: count, pressure: type == .leftMouseUp ? 0 : 1)
 		}
 		guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return log("holdingclick refused") }
 		// The watcher reads the click first, as the monitor of the window does with the click of a person. The table tracks the
 		// mouse until the button goes up, so the up event waits in the queue.
 		func watchers(in view: NSView) -> [PositionClickWatcher] { (view as? PositionClickWatcher).map { [$0] } ?? view.subviews.flatMap(watchers) }
-		window.contentView.map(watchers)?.first?.handle(down)
+		let watcher = window.contentView.map(watchers)?.first
+		watcher?.handle(down)
 		NSApp.postEvent(up, atStart: false)
 		window.sendEvent(down)
+		// "<row>|double": the second click of a double click follows once the first one finished, with the click count 2.
+		if double, let second = event(.leftMouseDown, count: 2), let secondUp = event(.leftMouseUp, count: 2) {
+			try? await Task.sleep(for: .milliseconds(100))
+			watcher?.handle(second)
+			NSApp.postEvent(secondUp, atStart: false)
+			window.sendEvent(second)
+		}
 		Task { @MainActor in
 			try? await Task.sleep(for: .milliseconds(300))
 			// The open position of the table on screen, by the hash of its name, never by the name. A position that a click
@@ -2972,7 +2998,8 @@ final class DebugHarness {
 				opened.key == model.tableKey ? model.ledger.holdings(of: portfolios).first { $0.id == opened.id } : nil
 			}
 			self.log("holdingclick", ("open", .flag(open != nil)), ("name", open.map { .hash($0.security.name) } ?? .word("-")),
-				("selected", .list(table.selectedRowIndexes.map { .position($0) })))
+				("selected", .list(table.selectedRowIndexes.map { .position($0) })), ("editor", .flag(model.purchasePriceEditor?.key == model.tableKey)),
+				("popover", .flag(self.popoverWindow != nil)))
 		}
 	}
 
@@ -3132,6 +3159,139 @@ final class DebugHarness {
 			later { self.logPie() }
 		default: log("classes refused")
 		}
+	}
+
+	/// The popover on screen, such as the editor of a purchase price.
+	private var popoverWindow: NSWindow? {
+		NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") }
+	}
+
+	private func purchasePrice(_ argument: String) {
+		guard let model, let portfolios = model.tableKey.portfolios, let table = holdingsTables().first, let window = table.window else {
+			return log("purchaseprice refused")
+		}
+		let command = argument.prefix { $0 != " " }
+		let value = String(argument.dropFirst(command.count + 1))
+		let ledger = model.ledger
+		let rows = model.tableKey.filter.shownSections(of: ledger.holdings(of: portfolios), sort: model.portfolioSort) { ledger.positionCurrency(of: $0) }.holdings
+		func later(_ block: @escaping @MainActor () -> Void) {
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated(block) }
+		}
+		func row(_ text: String) -> Holding? { Int(text).flatMap { rows.indices.contains($0) ? rows[$0] : nil } }
+		switch command {
+		case "open":
+			guard let h = row(value) else { return log("purchaseprice refused") }
+			model.editPurchasePrice(h.id, in: model.tableKey)
+			later { self.log("purchaseprice open", ("popover", .flag(self.popoverWindow != nil))) }
+		case "choose":
+			guard let popover = popoverWindow, value == "unit" || value == "total" else { return log("purchaseprice refused") }
+			let radios = accessibility(in: popover).filter { ($0 as AnyObject).accessibilityRole?() == .radioButton }
+			let radio = value == "unit" ? radios.first : radios.dropFirst().first
+			let pressed = (radio as AnyObject?)?.accessibilityPerformPress?() ?? false
+			later { self.logPurchaseFields(nil, pressed: pressed) }
+		case "fields":
+			let texts = value.components(separatedBy: "|")
+			guard texts.count == 2 else { return log("purchaseprice refused") }
+			logPurchaseFields(texts)
+		case "type":
+			guard let editor = popoverWindow?.firstResponder as? NSTextView else { return log("purchaseprice type", ("focused", .flag(false))) }
+			editor.selectAll(nil)
+			if value.isEmpty { editor.deleteBackward(nil) } else { editor.insertText(value, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+			later { self.log("purchaseprice type", ("focused", .flag(true))) }
+		case "key":
+			guard let popover = popoverWindow, value == "return" || value == "escape" else { return log("purchaseprice refused") }
+			let characters = value == "escape" ? "\u{1b}" : "\r"
+			let focused = popover.firstResponder is NSTextView
+			if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: popover.windowNumber, context: nil,
+				characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: value == "escape" ? 53 : 36) {
+				popover.sendEvent(event)
+			}
+			later { self.log("purchaseprice key", ("", .choice(value, of: ["return", "escape"])), ("focused", .flag(focused)), ("popover", .flag(self.popoverWindow != nil))) }
+		case "outside":
+			guard let index = Int(value), (0..<table.numberOfRows).contains(index) else { return log("purchaseprice refused") }
+			let frame = table.rect(ofRow: index)
+			let point = table.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+			for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+				if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+					windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) {
+					NSApp.postEvent(event, atStart: false)
+				}
+			}
+			later { self.log("purchaseprice outside", ("popover", .flag(self.popoverWindow != nil)), ("editor", .flag(model.purchasePriceEditor != nil))) }
+		case "row":
+			let parts = value.components(separatedBy: "|")
+			guard parts.count == 3, let h = row(parts[0]) else { return log("purchaseprice refused") }
+			let gain = h.gain(in: ledger.positionCurrency(of: h)).map { gain in
+				Format.gain(gain.amount) + (gain.percent.map { " · " + Format.gainPercent($0) } ?? "")
+			}
+			// The formats put a no-break space before the sign of the currency, which an argument types as a plain space.
+			func plain(_ text: String) -> String { text.replacingOccurrences(of: "\u{a0}", with: " ").replacingOccurrences(of: "\u{202f}", with: " ") }
+			log("purchaseprice row", ("name", .hash(h.security.name)), ("price", .flag(plain(h.purchasePrice.map { Format.purchasePrice($0) } ?? "-") == parts[1])),
+				("gain", .flag(plain(gain ?? "-") == parts[2])))
+		case "menusnapshot":
+			// The real context menu of the row, drawn from its window while it tracks, then closed without a choice.
+			let parts = value.components(separatedBy: "|")
+			guard parts.count == 2, let index = Int(parts[0]), (0..<table.numberOfRows).contains(index),
+				let name = HarnessRun.ownFileName(parts[1] + "-menu", ext: "png"),
+				let found = contextMenu(row: index, sidebar: false, in: table) else { return log("purchaseprice refused") }
+			table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+			let frame = table.rect(ofRow: index)
+			// Timer and RunLoop.perform take Sendable blocks, which run on the main thread, as the menu needs.
+			nonisolated(unsafe) let menu = found
+			// A menu that the harness pops up takes the appearance of the system, not the one that "appearance" gave the app.
+			menu.appearance = NSApp.effectiveAppearance
+			nonisolated(unsafe) let table = table
+			let timer = Timer(timeInterval: 0.8, repeats: false) { [folder] _ in
+				MainActor.assumeIsolated {
+					let window = NSApp.windows.first { $0.isVisible && $0.className.contains("Menu") }
+					if let window, let view = window.contentView?.superview ?? window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+						// The material of the menu draws as an opaque light area into the picture, so it goes for the picture.
+						func materials(in view: NSView) -> [NSView] {
+							(view is NSVisualEffectView || String(describing: type(of: view)).contains("Glass") ? [view] : []) + view.subviews.flatMap(materials)
+						}
+						let hidden = materials(in: view).filter { !$0.isHidden }
+						hidden.forEach { $0.isHidden = true }
+						view.cacheDisplay(in: view.bounds, to: rep)
+						hidden.forEach { $0.isHidden = false }
+						// The background of a window stands in for the material.
+						if let cached = rep.copy() as? NSBitmapImageRep {
+							NSGraphicsContext.saveGraphicsState()
+							NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+							NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+								NSColor.windowBackgroundColor.setFill()
+								NSRect(origin: .zero, size: rep.size).fill()
+							}
+							cached.draw(in: NSRect(origin: .zero, size: rep.size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+							NSGraphicsContext.restoreGraphicsState()
+						}
+						try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name))
+					}
+					menu.cancelTracking()
+					self.log("purchaseprice menusnapshot", ("window", .flag(window != nil)))
+				}
+			}
+			RunLoop.main.add(timer, forMode: .common)
+			RunLoop.main.perform(inModes: [.default]) {
+				MainActor.assumeIsolated { _ = menu.popUp(positioning: nil, at: NSPoint(x: frame.midX, y: frame.midY), in: table) }
+			}
+		case "snapshot":
+			guard let h = model.purchasePriceEditor.flatMap({ ledger.holding($0.id) }) ?? rows.first else { return log("purchaseprice refused") }
+			offscreenSnapshot(PurchasePricePopover(model: model, holding: h).fixedSize(), width: 300, name: value, kind: "purchaseprice")
+		default: log("purchaseprice refused")
+		}
+	}
+
+	/// Whether the fields of the editor on screen hold `texts`, and which field takes input, which only the chosen one does.
+	private func logPurchaseFields(_ texts: [String]?, pressed: Bool? = nil) {
+		guard let popover = popoverWindow else { return log("purchaseprice fields", ("popover", .flag(false))) }
+		func fields(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap(fields) }
+		let found = (popover.contentView.map(fields) ?? []).sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
+		var values: [(StaticString, LogValue)] = [("fields", .count(found.count)), ("enabled", .list(found.map { .flag($0.isEnabled) }))]
+		if let texts, found.count == 2 {
+			values += [("unit", .flag(found[0].stringValue == texts[0])), ("total", .flag(found[1].stringValue == texts[1]))]
+		}
+		if let pressed { values.append(("pressed", .flag(pressed))) }
+		log(LogLine("purchaseprice fields", values: values))
 	}
 
 	/// The popover of the allocation, while it shows.

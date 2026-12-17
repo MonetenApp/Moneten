@@ -9,7 +9,7 @@ This change modifies requirements of changes that are not archived yet:
 - Of `redesign-portfolio-holdings`: "Position row content", "Quantities as units or as a nominal amount", "Profit or loss", and "Filter by asset class". It removes "Asset class tag" and "Day of an old quote".
 - Of `add-securities-accounts`, which `redesign-portfolio-holdings` does not touch: "Order of positions", "Search positions", and "Sum of the selected positions".
 - Of `add-portfolio-analysis`: it takes over "Pie chart by asset class" and "The charts follow the asset class filter" as the allocation popover and removes both from that change. The allocation counts every position of the view, the opposite of the removed requirement, because the popover is an overview of the whole portfolio.
-- Of `defer-v0.1-follow-ups`: it takes over "Comment on a position" with its scenario "Quantity changed", which moves into "A comment survives a refresh", and removes it from that change, so that the capability gets the requirement once.
+- Of `defer-v0.1-follow-ups`: it takes over "Comment on a position" with its scenario "Quantity changed", which moves into "A comment survives a refresh", and removes it from that change, so that the capability gets the requirement once. On 17 December 2026 it also takes over "Enter and edit the purchase price" and "A purchase price from the user survives a refresh", rewritten as the requirements of part 8.
 
 OpenSpec applies the delta of a change to the specs when it archives the change, so the order is `add-securities-accounts`, `redesign-portfolio-holdings`, `defer-v0.1-follow-ups`, and then this change. `add-portfolio-analysis` has the milestone "later" and adds only requirements that this change does not touch.
 
@@ -23,6 +23,7 @@ Four parts, one pull request each, in this order. Parts 2 to 4 each change `Hold
 - Part 2 (#611): the comment, its storage and export, the sheet, the comment mark, the comment line of an open position, and the search.
 - Part 3 (#612): the filters "Profit/Loss" and "Quote", their lines, the count of the status line, the filters across views, and the pin.
 - Part 4 (#613): the editable colors, the grouping, ⌘K, the drop on a heading, the allocation, and the view modes of a portfolio view.
+- Part 8 (owner decision of 17 December 2026): the purchase price editor, its double click, and the rule that keeps a purchase price across a refresh.
 
 ## Decisions
 
@@ -171,11 +172,33 @@ The switch "Group by asset class" shows its name where the name fits in one line
 
 The ISIN and the WKN are now one text, so a narrow name column ends the line with an ellipsis inside the column. A name that the column cuts shows its full name in its help tag.
 
+### The purchase price (part 8)
+
+On 17 December 2026 the owner decided for v0.1 that the user adds, changes, and clears the purchase price of a position, and that a refresh keeps it. Banks deliver wrong purchase prices, and until now each refresh replaced the price that the migration brought over.
+
+A position keeps one purchase price, `Holding.purchasePrice`, which the database already stores in `purchasePrice`, `purchasePriceCurrency`, and `purchaseDay`. So the schema does not change: no second price, no mark of who entered it, and no migration. The complete export writes the one price as before.
+
+`PurchasePriceEditor` in `Domain` holds the arithmetic of the editor, pure and tested. A position is a rate when its price is a percentage, or without a price when its quote is a percentage or its quantity a nominal amount in a currency (`Holding.purchaseIsRate`). The factor is the quantity, or the nominal amount divided by 100 for a rate. On opening, the per-unit field shows the stored price when it is zero or more, and the total the price times the factor when the factor is above 0. On closing, the chosen field decides alone: a per-unit value of zero or more is the price and a negative one removes it, a total is divided by the factor and a negative one gives 0, a factor of 0 makes a total change nothing, and an empty field removes the price. The fields show the price with up to 8 places and the total in the places of its currency. A text that the user did not change gives the exact value of the opening, so a rounded total or a long price is never written back rounded, and a text that does not read as a number changes nothing. `AppModel.setPurchasePrice(_:ofPosition:)` writes nothing for a price equal to the stored one.
+
+The currency of a share is the currency of its stored price, else of its market value, else of the account. A stored price in US dollars on a share that the bank values in euros thus stays in dollars: the fields show the stored number, and the editor never stores 95 euros for 95 dollars.
+
+`Holding.identify` carries the price over in a refresh. A delivered position that takes the ID of a stored one, by ISIN, security number, or name as before, keeps the stored price when the quantity is equal and the bank sends no price or one in the same currency, a percentage counting as one currency. It takes the price of the bank, also none, when the quantity changed, and the price of the bank when its currency differs or none is stored. The rule applies to every stored price, whoever entered it, because there is only one. `AppModel.removesShownRows` previews a refresh through the same function, so a list under "Gains" starts over exactly when the stored result leaves it. A migration that runs again over stored positions goes through the same function.
+
+`Store.setPurchasePrice(_:ofHolding:)` writes the three columns, and `Ledger.setPurchasePrice(_:of:)` then changes the position, in this order, through `AppModel`. A new price can take the position out of "Gains" or move it in a list sorted by the purchase price or the profit, so such a change runs inside `replacingTable`, as a new comment does. The row, the total in the header, and the totals of the asset classes read the ledger, so they show the new profit at once.
+
+The popover. `AppModel.purchasePriceEditor` holds the position and the table key, as `openedPosition` does, and the purchase price cell of that row presents the popover with its arrow at the price. The cell and not the row carries the modifier, so a change redraws only the price cells on screen. SwiftUI reports no disappearance of the content of a popover in a table cell (tested: `onDisappear` never ran), so the popover keeps what closing stores in `AppModel.purchaseEntry` on every key, and clearing `purchasePriceEditor` stores it. Return clears it, and so does the binding of the popover when a click outside closes it, a new editor for another position, and a change of the view. Escape drops the entry first, so it stores nothing. Each line has a radio group with one entry, which shows chosen while the selection is its tag, so the label, the field, and the sign line up in a grid. A field that does not read as a number shows in red, as an amount field does.
+
+The double click. `PositionClickWatcher` gets every mouse-down of the window. A plain click with the click count 1 opens or closes the position on the mouse-up, as before. The second mouse-down of a double click has the click count 2, and the watcher hands its row to `doubleClick` once the tracking loop of the table returned, so the popover does not open while the table holds the mouse. The first click has opened or closed the position by then, and the second click does not toggle it again, so the comment line changes once. A wait for a possible second click before a single click acts would delay every opening of a position by the double-click interval of the system, up to a few tenths of a second. A double click on a ribbon or on the heading of a class opens no editor, as a single click there opens nothing.
+
+Escape. The popover has no cancel button, so Escape is the one way to leave it without a change, as in other popovers of macOS. Return and a click outside store.
+
 ## Risks / Trade-offs
 
 - A sidebar wider than its default in the narrowest window can leave the table narrower than its columns, and the German filter bar wider than the view. The user can make the window wider or the sidebar narrower.
 - The columns of the positions can no longer be resized or moved, because the header is drawn outside the table. The draft has no resized columns, and the transaction table has hidden headers too.
 - `PositionClickWatcher` reads the clicks of the window, which a future SwiftUI version could offer as a click action of a row. Until then it is the one place that knows about `NSTableView`. A click that the debug harness sends never passes the monitor of the window, so the harness hands it to the watcher directly, and only a click of a person checks the monitor.
 - A bank that sends a foreign national number without an ISIN shows it under "WKN", because hbci4java keeps it as `wkn`. No recorded answer of a bank shows this. The bank tests of issue #11 can check it.
+- The refresh keeps a stored price of the bank too when the bank sends a new one for the same quantity in the same currency. A bank that corrects its own price without a purchase or a sale shows the old price until the quantity changes or the user clears it.
+- The popover stores through `AppModel.purchaseEntry` and not through the life of its view. A future SwiftUI that reports the disappearance would allow the simpler form.
 - OpenSpec applies this delta only after the changes that it modifies are archived, in the order of the context.
 - Saved searches do not keep the portfolio filters, against the text of #612, because a saved search shows no positions. The owner confirms this before part 3.
