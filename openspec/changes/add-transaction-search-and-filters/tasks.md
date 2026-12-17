@@ -48,6 +48,11 @@ One task per requirement of the spec. A task is checked only when a test or a ch
 
 - [ ] 2.1 Check every scenario of the spec in a release build and record the result in the pull request. Checked in the Perf build on 18 November 2026 (owner decision): 52 passed, 4 failed, 3 not checkable. Failed: "Amount with decimals" (#473), "End before start" (#474), "Date filter" of the hint (#475), and "Ten years of history", where typing one more letter over 50,000 names took 150 ms on a busy Mac (perf scenario type-name-over-50000-names, #51). Not checkable in the harness: ⌘F, Escape in the search field, and the menu entry of last month (the harness picks only the current month). Open: the owner's walk-through in a Release build.
 
+## 3. The narrowest window (owner feedback of 17 December 2026)
+
+- [x] 3.1 Short filter bar in a narrow window. The bar takes the first of three layouts that fits: one line as before, one line with "All" and the icon "Daily balance", and two lines. Verified in the Debug build with the debug harness on the `seed` data and the made-up bank with the login "depot", sidebar 328 points, in English and German, light and dark: at 1000 points the account, group, category, and saved search views, in the list, the bar chart, and the pie chart, show one line with "All" or "Alle". A pixel probe finds the text of each view between 346 and 983.5 points, where the base reached the edge at 998. At 1280 points every menu reads "Show All" or "Alle anzeigen" and the account view shows the checkbox "Daily balance". AX shows one "Period" menu and one "Daily balance" control in each layout, the icon as a checkbox named "Daily balance".
+- [x] 3.2 Filter bar in two lines. Verified in the same harness runs: at 1000 points the German saved search with "12 Monate", "Wohnen › Lebensmittel", and "Girokonto", and the account view with a sidebar of 440 points, show "Kategorie" and "Konto", or "Kategorie" and the icon "Tagessaldo", in a second line below "Zeitraum". The text of the saved search ends at 736 points.
+
 ## Workflow follow-up
 
 - Archive the change with `openspec archive add-transaction-search-and-filters` when every task is checked.
