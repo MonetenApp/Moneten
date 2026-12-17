@@ -77,7 +77,7 @@ These points were not observed and are decided here:
 The owner decided these points on 17 December 2026, for v0.1:
 
 - The user adds, changes, and clears the purchase price of a position. A position has one purchase price. A price that the user enters replaces the price of the bank, and the app keeps no second price and no mark that the user entered it.
-- A refresh that delivers the same security with the same quantity keeps the stored purchase price, unless the bank sends one in another currency or none is stored. A new quantity takes the price of the bank, also none. This applies to a price of the bank too: a bank that sends a new price for the same quantity in the same currency no longer replaces the stored one.
+- A refresh that delivers the same security with the same quantity keeps the stored purchase price, unless the bank sends one in another currency or none is stored. A new quantity takes the price of the bank, also none. This applies to a price of the bank too: a bank that sends a new price for the same quantity in the same currency no longer replaces the stored one. A migration that runs again over stored positions follows the same rule, so it also keeps a stored price for the same quantity.
 - The editor has no purchase date, and no cancel button. A cleared price stays empty until a refresh delivers one.
 
 These points are decided here:
@@ -86,3 +86,6 @@ These points are decided here:
 - A stored purchase price in another currency than the market value, such as a share in US dollars that the bank values in euros, shows and stays in its own currency in the editor. The fields show the stored amount, so opening and closing the editor never turns 95 US dollars into 95 euros.
 - The first click of a double click opens or closes the position as a single click does, and the second click opens the editor. A wait for a possible second click would delay every single click.
 - A negative entry is not refused while the user types. A negative price for one unit stores no purchase price, and a negative purchase amount stores the price 0.
+- A refresh that changes the quantity, the currency, or the purchase price of a position while its editor is open closes the editor and stores nothing, because the fields show values that the position no longer has. A field that the user did not change never stores the value of the opening.
+- Two lots of one security keep their own purchase prices when the bank sends them in another order: a delivered position takes the stored position of the same security with the same quantity first.
+- A value whose purchase value or profit is larger than the largest amount of the app shows in red and changes nothing, as a text that does not read as a number.

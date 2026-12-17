@@ -5,7 +5,8 @@ import SwiftUI
 /// Two radio buttons choose the price of one unit or the total, and only the chosen field takes input. The fields do not
 /// follow each other, and a change of the radio button shows the values of the opening again. Return and a click outside
 /// store the entry when the popover closes, through `AppModel.purchaseEntry`. Escape stores nothing: without a cancel button, it
-/// is the one way out.
+/// is the one way out. A refresh that changes the quantity, the currency, or the price of the position closes the popover
+/// without storing, because its fields show values that the position no longer has.
 struct PurchasePricePopover: View {
 	let model: AppModel
 	let id: UUID
@@ -38,6 +39,12 @@ struct PurchasePricePopover: View {
 			focus = chosen
 			keepEntry()
 		}
+		.onChange(of: isCurrent) { _, current in
+			if !current {
+				model.purchaseEntry = nil
+				close()
+			}
+		}
 		.onChange(of: unit) { keepEntry() }
 		.onChange(of: total) { keepEntry() }
 		.onExitCommand {
@@ -60,15 +67,21 @@ struct PurchasePricePopover: View {
 				.frame(width: 110)
 				.disabled(field != kind)
 				.focused($focus, equals: kind)
-				.foregroundStyle(PurchasePriceEditor.isReadable(text.wrappedValue, currency: currency, locale: .current) ? Color.primary : Palette.red)
+				.foregroundStyle(editor.isReadable(text.wrappedValue, in: kind, locale: .current) ? Color.primary : Palette.red)
 				.onSubmit(close)
 			Text(verbatim: Self.sign(of: currency)).foregroundStyle(Palette.secondaryText)
 		}
 	}
 
+	/// Whether the position still has the values that the editor opened with.
+	private var isCurrent: Bool {
+		let ledger = model.ledger
+		return ledger.holding(id).map { editor.isCurrent($0, accountCurrency: ledger.positionCurrency(of: $0)) } ?? false
+	}
+
 	/// What closing stores, kept in the model, which stores it however the popover closes.
 	private func keepEntry() {
-		model.purchaseEntry = (id, editor.closing(field, text: field == .unit ? unit : total, locale: .current))
+		model.purchaseEntry = (id, editor, editor.closing(field, text: field == .unit ? unit : total, locale: .current))
 	}
 
 	private func close() {

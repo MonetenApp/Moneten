@@ -83,11 +83,11 @@ struct PurchasePriceTests {
 	@Test("A price of one unit of zero or more is stored with the day of the stored price, a negative one or an empty field removes it")
 	func closingWithTheUnitPrice() {
 		let editor = PurchasePriceEditor(share(price: Quote(amount: 20, currency: "EUR", day: bought)), accountCurrency: "EUR")
-		#expect(editor.closing(.unit, Self.decimal("22.5")) == Quote(amount: Self.decimal("22.5"), currency: "EUR", day: bought))
-		#expect(editor.closing(.unit, 0) == Quote(amount: 0, currency: "EUR", day: bought))
-		#expect(editor.closing(.unit, -5) == nil)
-		#expect(editor.closing(.unit, nil) == nil)
-		#expect(editor.closing(.unit, 20) == Quote(amount: 20, currency: "EUR", day: bought))
+		#expect(editor.closing(.unit, Self.decimal("22.5")) == .price(Quote(amount: Self.decimal("22.5"), currency: "EUR", day: bought)))
+		#expect(editor.closing(.unit, 0) == .price(Quote(amount: 0, currency: "EUR", day: bought)))
+		#expect(editor.closing(.unit, -5) == .price(nil))
+		#expect(editor.closing(.unit, nil) == .price(nil))
+		#expect(editor.closing(.unit, 20) == .unchanged)
 	}
 
 	@Test("An amount is divided by the units, a negative one stores 0, and an unchanged one keeps the stored price")
@@ -95,20 +95,20 @@ struct PurchasePriceTests {
 		let stored = Quote(amount: Self.decimal("0.3"), currency: "EUR", day: bought)
 		let editor = PurchasePriceEditor(share(quantity: 3, price: stored), accountCurrency: "EUR")
 		#expect(editor.total == Self.decimal("0.9"))
-		#expect(editor.closing(.total, Self.decimal("0.9")) == stored)
-		#expect(editor.closing(.total, 900) == Quote(amount: 300, currency: "EUR", day: bought))
-		#expect(editor.closing(.total, -1) == Quote(amount: 0, currency: "EUR", day: bought))
-		#expect(editor.closing(.total, nil) == nil)
+		#expect(editor.closing(.total, Self.decimal("0.9")) == .unchanged)
+		#expect(editor.closing(.total, 900) == .price(Quote(amount: 300, currency: "EUR", day: bought)))
+		#expect(editor.closing(.total, -1) == .price(Quote(amount: 0, currency: "EUR", day: bought)))
+		#expect(editor.closing(.total, nil) == .price(nil))
 		let empty = PurchasePriceEditor(share(), accountCurrency: "EUR")
-		#expect(empty.closing(.total, 900) == Quote(amount: Self.decimal("22.5"), currency: "EUR"))
-		#expect(empty.closing(.total, nil) == nil)
+		#expect(empty.closing(.total, 900) == .price(Quote(amount: Self.decimal("22.5"), currency: "EUR")))
+		#expect(empty.closing(.total, nil) == .price(nil))
 	}
 
 	@Test("The amount of a bond gives a rate in percent")
 	func closingABond() {
 		let editor = PurchasePriceEditor(bond(), accountCurrency: "EUR")
-		#expect(editor.closing(.total, 4900) == Quote(amount: 98, currency: nil))
-		#expect(editor.closing(.unit, Self.decimal("97.25")) == Quote(amount: Self.decimal("97.25"), currency: nil))
+		#expect(editor.closing(.total, 4900) == .price(Quote(amount: 98, currency: nil)))
+		#expect(editor.closing(.unit, Self.decimal("97.25")) == .price(Quote(amount: Self.decimal("97.25"), currency: nil)))
 	}
 
 	@Test("With the quantity 0 an amount changes nothing, and an empty field still removes the price")
@@ -116,9 +116,9 @@ struct PurchasePriceTests {
 		let stored = Quote(amount: 20, currency: "EUR")
 		let editor = PurchasePriceEditor(share(quantity: 0, price: stored), accountCurrency: "EUR")
 		#expect(editor.total == nil)
-		#expect(editor.closing(.total, 500) == stored)
-		#expect(editor.closing(.total, nil) == nil)
-		#expect(editor.closing(.unit, 21) == Quote(amount: 21, currency: "EUR"))
+		#expect(editor.closing(.total, 500) == .unchanged)
+		#expect(editor.closing(.total, nil) == .price(nil))
+		#expect(editor.closing(.unit, 21) == .price(Quote(amount: 21, currency: "EUR")))
 	}
 
 	@Test("A negative stored price leaves both fields empty")
@@ -146,16 +146,57 @@ struct PurchasePriceTests {
 		let german = Locale(identifier: "de_DE")
 		let stored = Quote(amount: Self.decimal("95.146858"), currency: "USD")
 		let editor = PurchasePriceEditor(share(quantity: 15, price: stored), accountCurrency: "EUR")
-		#expect(editor.closing(.total, text: "1427,20", locale: german) == stored)
-		#expect(editor.closing(.unit, text: "95,146858", locale: german) == stored)
-		#expect(editor.closing(.unit, text: "22,50 $", locale: german) == Quote(amount: Self.decimal("22.5"), currency: "USD"))
-		#expect(editor.closing(.unit, text: "22.50", locale: german) == Quote(amount: Self.decimal("22.5"), currency: "USD"))
-		#expect(editor.closing(.total, text: "1.500", locale: german) == Quote(amount: 100, currency: "USD"))
-		#expect(editor.closing(.unit, text: "zwanzig", locale: german) == stored)
-		#expect(editor.closing(.unit, text: " ", locale: german) == nil)
-		#expect(PurchasePriceEditor(bond(), accountCurrency: "EUR").closing(.unit, text: "97,5 %", locale: german) == Quote(amount: Self.decimal("97.5"), currency: nil))
-		#expect(PurchasePriceEditor.isReadable("22,50 €", currency: "EUR", locale: german))
-		#expect(!PurchasePriceEditor.isReadable("zwanzig", currency: "EUR", locale: german))
+		#expect(editor.closing(.total, text: "1427,20", locale: german) == .unchanged)
+		#expect(editor.closing(.unit, text: "95,146858", locale: german) == .unchanged)
+		#expect(editor.closing(.unit, text: "22,50 $", locale: german) == .price(Quote(amount: Self.decimal("22.5"), currency: "USD")))
+		#expect(editor.closing(.unit, text: "22.50", locale: german) == .price(Quote(amount: Self.decimal("22.5"), currency: "USD")))
+		#expect(editor.closing(.total, text: "1.500", locale: german) == .price(Quote(amount: 100, currency: "USD")))
+		#expect(editor.closing(.unit, text: "zwanzig", locale: german) == .unchanged)
+		#expect(editor.closing(.unit, text: " ", locale: german) == .price(nil))
+		#expect(PurchasePriceEditor(bond(), accountCurrency: "EUR").closing(.unit, text: "97,5 %", locale: german) == .price(Quote(amount: Self.decimal("97.5"), currency: nil)))
+		#expect(editor.isReadable("22,50 $", in: .unit, locale: german))
+		#expect(!editor.isReadable("zwanzig", in: .unit, locale: german))
+	}
+
+	@Test("An untouched field changes nothing, also an empty one")
+	func untouchedFields() {
+		let german = Locale(identifier: "de_DE")
+		let editor = PurchasePriceEditor(share(price: Quote(amount: 20, currency: "EUR", day: bought)), accountCurrency: "EUR")
+		#expect(editor.closing(.unit, text: "20,00", locale: german) == .unchanged)
+		#expect(editor.closing(.total, text: "800,00", locale: german) == .unchanged)
+		let empty = PurchasePriceEditor(share(), accountCurrency: "EUR")
+		#expect(empty.closing(.unit, text: "", locale: german) == .unchanged)
+		#expect(empty.closing(.total, text: "", locale: german) == .unchanged)
+	}
+
+	@Test("A value whose purchase value or profit no amount can hold reads as no number and changes nothing")
+	func valuesOutOfRange() {
+		let german = Locale(identifier: "de_DE")
+		let editor = PurchasePriceEditor(share(price: Quote(amount: 20, currency: "EUR")), accountCurrency: "EUR")
+		for field in [PurchasePriceEditor.Field.unit, .total] {
+			#expect(!editor.isReadable("100000000000000000000", in: field, locale: german))
+			#expect(editor.closing(field, text: "100000000000000000000", locale: german) == .unchanged)
+		}
+		#expect(editor.isReadable("1000000", in: .unit, locale: german))
+		#expect(editor.closing(.unit, text: "1000000", locale: german) == .price(Quote(amount: 1_000_000, currency: "EUR")))
+	}
+
+	@Test("An editor stays current while the quantity, the currencies, and the purchase price of the position stay, whatever the quote does")
+	func currentEditor() {
+		let opened = share(price: Quote(amount: 20, currency: "EUR", day: bought))
+		let editor = PurchasePriceEditor(opened, accountCurrency: "EUR")
+		var quoted = opened
+		quoted.quote = Quote(amount: 26, currency: "EUR")
+		quoted.marketValue = Money(minorUnits: 104_000, currency: "EUR")
+		#expect(editor.isCurrent(quoted, accountCurrency: "EUR"))
+		var bought = opened
+		bought.quantity = 45
+		#expect(!editor.isCurrent(bought, accountCurrency: "EUR"))
+		var repriced = opened
+		repriced.purchasePrice = Quote(amount: 21, currency: "EUR", day: self.bought)
+		#expect(!editor.isCurrent(repriced, accountCurrency: "EUR"))
+		let unpriced = PurchasePriceEditor(share(), accountCurrency: "EUR")
+		#expect(!unpriced.isCurrent(share(value: Money(minorUnits: 166_667, currency: "USD")), accountCurrency: "EUR"))
 	}
 
 	@Test("The ledger changes the purchase price of one position only, and nil removes it")
@@ -203,5 +244,35 @@ struct PurchasePriceTests {
 		let fund = Holding(accountID: depot.id, security: Security(name: "Beispiel Welt ETF", isin: "LU0000000002"), quantity: Self.decimal("12.3456"),
 			purchasePrice: Quote(amount: 90, currency: "EUR"))
 		#expect(refresh([fund], stored: [share(price: Quote(amount: 20, currency: "EUR"))]).first?.purchasePrice == Quote(amount: 90, currency: "EUR"))
+	}
+
+	@Test("Two lots of one security that the bank sends in the other order keep their own IDs, comments, and prices")
+	func lotsInTheOtherOrder() {
+		var small = share(quantity: 10, price: Quote(amount: 20, currency: "EUR"))
+		small.comment = "Erste Tranche"
+		let large = share(quantity: 20, price: Quote(amount: 30, currency: "EUR"))
+		let unpriced = Holding.identify([share(quantity: 20), share(quantity: 10)], stored: [small, large])
+		#expect(unpriced.map(\.id) == [large.id, small.id])
+		#expect(unpriced.map(\.purchasePrice) == [Quote(amount: 30, currency: "EUR"), Quote(amount: 20, currency: "EUR")])
+		#expect(unpriced.map(\.comment) == [nil, "Erste Tranche"])
+		let priced = Holding.identify([share(quantity: 20, price: Quote(amount: 31, currency: "EUR")), share(quantity: 10, price: Quote(amount: 21, currency: "EUR"))],
+			stored: [small, large])
+		#expect(priced.map(\.id) == [large.id, small.id])
+		#expect(priced.map(\.purchasePrice) == [Quote(amount: 30, currency: "EUR"), Quote(amount: 20, currency: "EUR")])
+		let numbered = { (quantity: Decimal, price: Quote?) in
+			Holding(accountID: depot.id, security: Security(name: "Muster Genuss", securityNumber: "A0MUST"), quantity: quantity, purchasePrice: price)
+		}
+		let first = numbered(10, Quote(amount: 20, currency: "EUR")), second = numbered(20, Quote(amount: 30, currency: "EUR"))
+		#expect(Holding.identify([numbered(20, nil), numbered(10, nil)], stored: [first, second]).map(\.id) == [second.id, first.id])
+	}
+
+	@Test("A single lot with a new quantity still keeps its ID and its comment and takes the price of the bank")
+	func singleLotWithANewQuantity() {
+		var stored = share(price: Quote(amount: 20, currency: "EUR"))
+		stored.comment = "Sparplan"
+		let result = Holding.identify([share(quantity: 45, price: Quote(amount: 21, currency: "EUR"))], stored: [stored])
+		#expect(result.map(\.id) == [stored.id])
+		#expect(result.map(\.comment) == ["Sparplan"])
+		#expect(result.map(\.purchasePrice) == [Quote(amount: 21, currency: "EUR")])
 	}
 }

@@ -5,6 +5,13 @@ import Foundation
 public struct PurchasePriceEditor: Sendable {
 	public enum Field: Sendable { case unit, total }
 
+	/// What closing the editor does: nothing, or store a price, nil to remove it. An untouched field is `unchanged` and not
+	/// the price of the opening, so it never writes that price over one that a refresh brought meanwhile.
+	public enum Entry: Equatable, Sendable {
+		case unchanged
+		case price(Quote?)
+	}
+
 	/// Whether the price of one unit is a percentage of the nominal amount.
 	public let isRate: Bool
 	/// The currency of the price of one unit, nil for a rate.
@@ -16,10 +23,15 @@ public struct PurchasePriceEditor: Sendable {
 	private let stored: Quote?
 	/// What the price of one unit is multiplied by to give the total: the number of units, or the nominal amount divided by 100.
 	private let factor: Decimal
+	/// The position as the editor opened, which a new price must still fit.
+	private let opened: Holding
+	private let accountCurrency: String
 
 	/// A stored price in another currency than the market value keeps its currency, so the field shows the stored amount and
 	/// closing the editor never reads 95 US dollars as 95 euros.
 	public init(_ holding: Holding, accountCurrency: String) {
+		opened = holding
+		self.accountCurrency = accountCurrency
 		stored = holding.purchasePrice
 		isRate = holding.purchaseIsRate
 		let currency = stored?.currency ?? holding.marketValue?.currency ?? accountCurrency
@@ -32,17 +44,35 @@ public struct PurchasePriceEditor: Sendable {
 		total = unit.flatMap { factor > 0 ? $0 * factor : nil }
 	}
 
-	/// The purchase price to store when the editor closes with `field` chosen and `value` in it, nil for an empty field. It is
-	/// the stored price when nothing changes, so the caller writes only a price that differs from it.
-	public func closing(_ field: Field, _ value: Decimal?) -> Quote? {
-		guard let value else { return nil }
-		func price(_ amount: Decimal) -> Quote { Quote(amount: amount, currency: unitCurrency, day: stored?.day) }
+	/// Whether `holding` still has the quantity, the currencies, and the purchase price that the editor opened with. Only then
+	/// does an entry made from the values of the opening mean the same for it: a total divided by an old quantity would not.
+	public func isCurrent(_ holding: Holding, accountCurrency: String) -> Bool {
+		let now = PurchasePriceEditor(holding, accountCurrency: accountCurrency)
+		return now.stored == stored && now.factor == factor && now.isRate == isRate && now.unitCurrency == unitCurrency
+			&& now.totalCurrency == totalCurrency
+	}
+
+	/// What the editor does when it closes with `field` chosen and `value` in it, nil for an empty field. A value of the opening
+	/// and a price whose amounts do not fit change nothing.
+	public func closing(_ field: Field, _ value: Decimal?) -> Entry {
+		entry(field, value) ?? .unchanged
+	}
+
+	/// As `closing(_:_:)`, but nil for a price whose purchase value or profit no amount can hold, as every source checks with
+	/// `Holding.amountsFit(in:)`, so such a price never hides the profit of the row.
+	private func entry(_ field: Field, _ value: Decimal?) -> Entry? {
+		guard let value else { return .price(nil) }
+		func price(_ amount: Decimal) -> Entry? {
+			var priced = opened
+			priced.purchasePrice = Quote(amount: amount, currency: unitCurrency, day: stored?.day)
+			return priced.amountsFit(in: accountCurrency) ? .price(priced.purchasePrice) : nil
+		}
 		switch field {
 		case .unit:
-			if value == unit { return stored }
-			return value >= 0 ? price(value) : nil
+			if value == unit { return .unchanged }
+			return value >= 0 ? price(value) : .price(nil)
 		case .total:
-			if value == total || factor <= 0 { return stored }
+			if value == total || factor <= 0 { return .unchanged }
 			return price(value >= 0 ? value / factor : 0)
 		}
 	}
@@ -57,20 +87,24 @@ public struct PurchasePriceEditor: Sendable {
 		}
 	}
 
-	/// What the editor stores when it closes with `text` in `field`: as `closing(_:_:)`, with the value of the opening for an
-	/// unchanged text, so a rounded total or a long price that the user did not touch changes nothing. A text that does not
-	/// read as a number changes nothing either.
-	public func closing(_ field: Field, text: String, locale: Locale) -> Quote? {
-		let trimmed = text.trimmingCharacters(in: .whitespaces)
-		if trimmed == openingText(field, locale: locale) { return closing(field, field == .unit ? unit : total) }
-		if trimmed.isEmpty { return closing(field, nil) }
-		guard let value = Self.value(of: trimmed, currency: field == .unit ? unitCurrency : totalCurrency, region: DecimalMark(region: locale)) else { return stored }
-		return closing(field, value)
+	/// What the editor does when it closes with `text` in `field`: as `closing(_:_:)`, and nothing for an unchanged text, so a
+	/// rounded total or a long price that the user did not touch changes nothing. A text that does not read as a number, or
+	/// whose amounts do not fit, changes nothing either.
+	public func closing(_ field: Field, text: String, locale: Locale) -> Entry {
+		reading(field, text: text, locale: locale) ?? .unchanged
 	}
 
-	/// Whether `text` is empty or reads as a number, so the field can mark a text that the editor would not store.
-	public static func isReadable(_ text: String, currency: String?, locale: Locale) -> Bool {
-		text.trimmingCharacters(in: .whitespaces).isEmpty || value(of: text, currency: currency, region: DecimalMark(region: locale)) != nil
+	/// Whether the editor would close with `text` in `field`, so the field can mark a text that it would not store.
+	public func isReadable(_ text: String, in field: Field, locale: Locale) -> Bool {
+		reading(field, text: text, locale: locale) != nil
+	}
+
+	private func reading(_ field: Field, text: String, locale: Locale) -> Entry? {
+		let trimmed = text.trimmingCharacters(in: .whitespaces)
+		if trimmed == openingText(field, locale: locale) { return .unchanged }
+		if trimmed.isEmpty { return entry(field, nil) }
+		guard let value = Self.value(of: trimmed, currency: field == .unit ? unitCurrency : totalCurrency, region: DecimalMark(region: locale)) else { return nil }
+		return entry(field, value)
 	}
 
 	/// The number in `text`, without the sign of the currency or the percent sign. A text that reads with either decimal mark

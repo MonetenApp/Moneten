@@ -1699,7 +1699,8 @@ final class DebugHarness {
 		// no selection from such a click. "<row>|top" clicks near the top of the row, on the heading of a class, and
 		// "<row>|bottom" near its end. "<row>|beside" clicks 2 points right of the asset class ribbon, at its middle. "<row>|double"
 		// sends a second click with the click count 2 after the first, as a double click, and also logs whether the editor of the
-		// purchase price shows.
+		// purchase price shows and the hash of the name of its position. "<row>|doubledrag" starts a drag of the position during
+		// the second click, as a press and drag does. A place and "double" combine, as in "<row>|bottom|double".
 		case "holdingclick": Task { await holdingClick(argument) }
 		// "<row>|<class>" clicks the middle of the asset class ribbon of the row: the watcher of the clicks gets the mouse-down
 		// there, and the button whose frame holds the point is pressed. It logs the entries of the menu at the pointer by
@@ -2962,7 +2963,8 @@ final class DebugHarness {
 		// "<row>|top" clicks 10 points below the top of the row, where the heading of a class stands under "Group by asset class",
 		// and "<row>|bottom" 10 points above its end, on the position below the heading.
 		let beside = parts.dropFirst().first == "beside"
-		let double = parts.dropFirst().first == "double"
+		let dragged = parts.contains("doubledrag")
+		let double = dragged || parts.contains("double")
 		let y = switch parts.dropFirst().first {
 		case "top": frame.minY + 10
 		case "bottom": frame.maxY - 10
@@ -2986,6 +2988,7 @@ final class DebugHarness {
 		if double, let second = event(.leftMouseDown, count: 2), let secondUp = event(.leftMouseUp, count: 2) {
 			try? await Task.sleep(for: .milliseconds(100))
 			watcher?.handle(second)
+			if dragged, let id = model.tableKey.portfolios.flatMap({ model.ledger.holdings(of: $0).first?.id }) { _ = model.startDrag(positions: [id]) }
 			NSApp.postEvent(secondUp, atStart: false)
 			window.sendEvent(second)
 		}
@@ -2999,6 +3002,7 @@ final class DebugHarness {
 			}
 			self.log("holdingclick", ("open", .flag(open != nil)), ("name", open.map { .hash($0.security.name) } ?? .word("-")),
 				("selected", .list(table.selectedRowIndexes.map { .position($0) })), ("editor", .flag(model.purchasePriceEditor?.key == model.tableKey)),
+				("edited", model.purchasePriceEditor.flatMap { model.ledger.holding($0.id) }.map { .hash($0.security.name) } ?? .word("-")),
 				("popover", .flag(self.popoverWindow != nil)))
 		}
 	}
@@ -3246,7 +3250,7 @@ final class DebugHarness {
 					let window = NSApp.windows.first { $0.isVisible && $0.className.contains("Menu") }
 					if let window, let view = window.contentView?.superview ?? window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
 						// The material of the menu draws as an opaque light area into the picture, so it goes for the picture.
-						func materials(in view: NSView) -> [NSView] {
+						@MainActor func materials(in view: NSView) -> [NSView] {
 							(view is NSVisualEffectView || String(describing: type(of: view)).contains("Glass") ? [view] : []) + view.subviews.flatMap(materials)
 						}
 						let hidden = materials(in: view).filter { !$0.isHidden }

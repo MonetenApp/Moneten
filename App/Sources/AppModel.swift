@@ -380,17 +380,22 @@ final class AppModel {
 
 	/// The position whose purchase price editor is open, with the view of its table, as `openedPosition`. The cell of its
 	/// purchase price shows the popover, so a position of another view never shows one. Clearing it, however the popover
-	/// closed, stores `purchaseEntry`: SwiftUI reports no disappearance of the content of a popover in a table cell.
+	/// closed, stores `purchaseEntry`: SwiftUI reports no disappearance of the content of a popover in a table cell. It stores
+	/// nothing when a refresh changed the quantity, the currency, or the price of the position after the editor opened.
 	var purchasePriceEditor: OpenedPosition? {
 		didSet {
 			guard let closed = oldValue, closed != purchasePriceEditor else { return }
-			if let entry = purchaseEntry, entry.id == closed.id { setPurchasePrice(entry.price, ofPosition: entry.id) }
+			if let pending = purchaseEntry, pending.id == closed.id, case let .price(price) = pending.entry, let holding = ledger.holding(closed.id),
+				pending.editor.isCurrent(holding, accountCurrency: ledger.positionCurrency(of: holding)) {
+				setPurchasePrice(price, ofPosition: closed.id)
+			}
 			purchaseEntry = nil
 		}
 	}
 
-	/// What the open editor stores when it closes, which it updates on every key; nil stores nothing, as after Escape.
-	@ObservationIgnored var purchaseEntry: (id: UUID, price: Quote?)?
+	/// What the open editor stores when it closes, which it updates on every key, with the editor that made it; nil stores
+	/// nothing, as after Escape.
+	@ObservationIgnored var purchaseEntry: (id: UUID, editor: PurchasePriceEditor, entry: PurchasePriceEditor.Entry)?
 
 	/// "Add Purchase Price..." and its other titles, and a double click on a position: the editor of its purchase price.
 	func editPurchasePrice(_ id: UUID, in key: TableKey) {
