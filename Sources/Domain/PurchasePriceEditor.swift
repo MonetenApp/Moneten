@@ -53,14 +53,9 @@ public struct PurchasePriceEditor: Sendable {
 	}
 
 	/// What the editor does when it closes with `field` chosen and `value` in it, nil for an empty field. A value of the opening
-	/// and a price whose amounts do not fit change nothing.
-	public func closing(_ field: Field, _ value: Decimal?) -> Entry {
-		entry(field, value) ?? .unchanged
-	}
-
-	/// As `closing(_:_:)`, but nil for a price whose purchase value or profit no amount can hold, as every source checks with
+	/// changes nothing. Nil for a price whose purchase value or profit no amount can hold, as every source checks with
 	/// `Holding.amountsFit(in:)`, so such a price never hides the profit of the row.
-	private func entry(_ field: Field, _ value: Decimal?) -> Entry? {
+	public func closing(_ field: Field, _ value: Decimal?) -> Entry? {
 		guard let value else { return .price(nil) }
 		func price(_ amount: Decimal) -> Entry? {
 			var priced = opened
@@ -102,9 +97,9 @@ public struct PurchasePriceEditor: Sendable {
 	private func reading(_ field: Field, text: String, locale: Locale) -> Entry? {
 		let trimmed = text.trimmingCharacters(in: .whitespaces)
 		if trimmed == openingText(field, locale: locale) { return .unchanged }
-		if trimmed.isEmpty { return entry(field, nil) }
+		if trimmed.isEmpty { return closing(field, nil) }
 		guard let value = Self.value(of: trimmed, currency: field == .unit ? unitCurrency : totalCurrency, region: DecimalMark(region: locale)) else { return nil }
-		return entry(field, value)
+		return closing(field, value)
 	}
 
 	/// The number in `text`, without the sign of the currency or the percent sign. A text that reads with either decimal mark
