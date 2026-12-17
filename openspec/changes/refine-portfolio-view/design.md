@@ -155,8 +155,25 @@ The mark of the order of the first label stands in place of the dot, so neither 
 
 The header keeps the narrowest name column of the table, 160 points, and takes no width from the view, so a table wider than the window cuts both on the right at the same place. The view of the table reports how far its clip view is scrolled sideways, and the header moves by that much. The scroll view of the table reaches under the sidebar, so the content starts at the left inset of the clip view, and the offset counts from there. Only the header reads the offset, through `HeaderScroll`, so a scroll draws no row again.
 
+### The narrowest window (part 7)
+
+On 17 December 2026 the owner asked for a portfolio view that is clean at every width of the window, in English and German, after part 6 reported three problems in the narrowest window of 900 points. Measured in harness snapshots of 4e2efd3 with the sidebar 328 points wide:
+
+- The view beside the sidebar is 572 points wide. The table with its narrowest name column is 655 points: the inset of 6 at both ends, the columns of 95, 160, 70, 104, and 146, and four gaps of 17. So the value column was cut, and the user had to scroll sideways. Without the name column the table takes 495 points, which leaves 77 points for the names, and 62 with a scroll bar that always shows.
+- The German filter bar is wider than the view, so the whole German view stood out of the window on the right, and "Group by asset class" wrapped into three lines in English.
+- "WKN 123456" ran into "shares", because the line of the ISIN and the WKN kept its full width.
+
+A minimum width on the portfolio view does not make the split view narrow the sidebar: the sidebar floats over the detail view, which spans the whole window. In a prototype with a minimum of 655 points, the sidebar stayed 328 points wide and the detail view grew to 963 points, so the view stood 63 points out of the window.
+
+So the main window is now at least 1000 points wide: the sidebar at its default width of 328 points, the table at its narrowest of 655 points, and 15 points for a scroll bar that always shows, 998 points in all. A sidebar that the user makes wider than its default still leaves the table narrower than its columns, and the table then scrolls sideways with its header, as part 6 built.
+
+The switch "Group by asset class" shows its name where the name fits in one line, and else an icon with the name in its help tag, as the pin of the transactions. The short German name "Gruppieren" did not fit: at 1000 points the German view stood about 13 points out of the window, and the class "Kryptowährungen" in the filter "Anlageklasse" makes the bar 18 points wider than "Alle anzeigen". With the icon the German bar fits at 1000 points, also with "Kryptowährungen": the balance of the header ends 17.5 points from the right edge, as in English.
+
+The ISIN and the WKN are now one text, so a narrow name column ends the line with an ellipsis inside the column. A name that the column cuts shows its full name in its help tag.
+
 ## Risks / Trade-offs
 
+- A sidebar wider than its default in the narrowest window can leave the table narrower than its columns, and the German filter bar wider than the view. The user can make the window wider or the sidebar narrower.
 - The columns of the positions can no longer be resized or moved, because the header is drawn outside the table. The draft has no resized columns, and the transaction table has hidden headers too.
 - `PositionClickWatcher` reads the clicks of the window, which a future SwiftUI version could offer as a click action of a row. Until then it is the one place that knows about `NSTableView`. A click that the debug harness sends never passes the monitor of the window, so the harness hands it to the watcher directly, and only a click of a person checks the monitor.
 - A bank that sends a foreign national number without an ISIN shows it under "WKN", because hbci4java keeps it as `wkn`. No recorded answer of a bank shows this. The bank tests of issue #11 can check it.

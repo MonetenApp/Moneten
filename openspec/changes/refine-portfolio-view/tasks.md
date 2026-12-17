@@ -59,6 +59,14 @@ A task is checked only when a test or a check in the running app shows the behav
 - [x] 6.3 The header in line with the cells at 900 points and when the table scrolls sideways. A harness check that scrolls the table to the right. At 900 points "Quantity" and "Anzahl" end where 5.000,00 € ends. A temporary harness command scrolled the clip view 60 points to the right: the header moved with the table, and "Quantity" stayed over 40.
 - [x] 6.4 The perf scenarios of the portfolio before and after. In the Perf build on a Mac with a load average of 20 to 50, no failure in either run, and every scenario of the portfolio under its budget of 500 ms on this branch. Base, then this change: sorting 165 and 173 ms, grouping 531 and 391 ms, comments 105 and 66 ms, a refresh that turns gains into losses 261 and 279 ms.
 
-## 7. Archive
+## 7. Part 7: the narrowest window (owner feedback of 17 December 2026)
 
-- [ ] 7.1 Archive in this order: `add-securities-accounts`, `redesign-portfolio-holdings`, `defer-v0.1-follow-ups`, then this change. `openspec validate --all --strict` passes after each step.
+- [x] 7.1 Measure the portfolio view at 1280 by 820 points and at the narrowest window of 900 points, in English and German, with the sidebar 328 points wide. Harness snapshots of 4e2efd3: the table needs 655 points and gets 572, so the value column is cut. The German filter bar is wider than the view, so the German view stands out of the window, and "Group by asset class" wraps into three lines in English. "WKN 123456" runs into "shares".
+- [x] 7.2 Every column without a sideways scroll beside the sidebar at its default width. A minimum width of the view left the sidebar at 328 points and pushed the view 63 points out of the window, so the main window is now at least 1000 points wide. Snapshots at 1000 points in English and German: the value ends 20 points from the right edge, and the balance of the header 17.5 points, in both languages.
+- [x] 7.3 The switch "Group by asset class" as an icon with the name in its help tag where the name does not fit. Snapshots in German at 1000 points, also with the filter at "Kryptowährungen" and with the switch on: the bar fits, and no label wraps. At 1280 points both languages show the name.
+- [x] 7.4 The ISIN and the WKN as one text that ends with an ellipsis inside the name column, and the full name in the help tag of the name. Snapshots with the name column at 160 points: "ISIN DE0001234567   WKN 1..." in German and "W..." in English with a sidebar of 440 points, both inside the column.
+- [x] 7.5 The perf scenarios of the portfolio before and after.
+
+## 8. Archive
+
+- [ ] 8.1 Archive in this order: `add-securities-accounts`, `redesign-portfolio-holdings`, `defer-v0.1-follow-ups`, then this change. `openspec validate --all --strict` passes after each step.
