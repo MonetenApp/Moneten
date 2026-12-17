@@ -814,6 +814,31 @@ struct PerfScenario {
 			}),
 	]
 
+	/// A click in the sidebar from one view to another in the large ledger of `DemoData.large`, and back: the stall from the
+	/// change of the selection until the new list, header, and chart are drawn. `perf switching` runs them.
+	static let switching: [PerfScenario] = [
+		switchScenario("account-to-account", from: "Giro 1", to: "Giro 2"),
+		switchScenario("account-to-account-back", from: "Giro 2", to: "Giro 1"),
+		switchScenario("account-to-group", from: "Giro 1", to: "Giro"),
+		switchScenario("group-to-account", from: "Giro", to: "Giro 1"),
+		switchScenario("group-to-group", from: "Giro", to: "Karten"),
+		switchScenario("group-to-group-back", from: "Karten", to: "Giro"),
+		switchScenario("account-to-portfolio", from: "Giro 1", to: "Depot A"),
+		switchScenario("portfolio-to-account", from: "Depot A", to: "Giro 1"),
+		switchScenario("portfolio-to-portfolio", from: "Depot A", to: "Depot D"),
+		switchScenario("portfolio-to-portfolio-back", from: "Depot D", to: "Depot A"),
+		switchScenario("portfolio-to-portfolio-group", from: "Depot A", to: "Depots"),
+		switchScenario("portfolio-group-to-account", from: "Depots", to: "Giro 1"),
+	]
+
+	private static func switchScenario(_ name: StaticString, from: String, to: String) -> PerfScenario {
+		PerfScenario(name: name, budget: .milliseconds(100), setUp: { await $0.select(from) }, run: { c in
+			let before = c.model.selection
+			c.harness.select(to)
+			if c.model.selection == before { c.fail("the view to switch to is missing") }
+		})
+	}
+
 	/// Runs the seal check of the launch again and logs how long it took.
 	@MainActor static func checkSeal(_ c: PerfContext) async {
 		let start = ContinuousClock.now
@@ -1164,21 +1189,32 @@ struct PerfContext {
 }
 
 extension DebugHarness {
-	func runPerf() async {
+	/// "switching <rounds> [<part of a name>]" runs the switch scenarios, or those whose name holds the part, that many times
+	/// on the large ledger. Any other argument runs every scenario of `PerfScenario.all` once.
+	func runPerf(_ argument: String) async {
 		guard let model else { return }
 		let context = PerfContext(model: model, harness: self, watchdog: MainThreadWatchdog())
-		if !model.ledger.groups.contains(where: { $0.name == "Bulk" }) {
+		let parts = argument.split(separator: " ")
+		let switching = parts.first == "switching"
+		if switching, !model.ledger.groups.contains(where: { $0.name == "Depots" }) {
+			await DemoData.large(model)
+		} else if !switching, !model.ledger.groups.contains(where: { $0.name == "Bulk" }) {
 			await DemoData.bulk(model, count: PerfScenario.transactions, newAccounts: PerfScenario.accounts)
 		}
 		await context.settle()
 		var failures = 0
 		var slow = 0
-		for scenario in PerfScenario.all {
+		let rounds = switching ? max(1, parts.dropFirst().first.flatMap { Int($0) } ?? 1) : 1
+		let only = parts.dropFirst(2).first.map(String.init)
+		let scenarios = switching ? PerfScenario.switching.filter { only.map("\($0.name)".contains) ?? true } : PerfScenario.all
+		for scenario in Array(repeating: scenarios, count: rounds).joined() {
 			await scenario.setUp(context)
 			context.watchdog.reset()
+			let start = ContinuousClock.now
 			await scenario.run(context)
 			let settled = await context.settle()
 			let stall = context.watchdog.longest
+			let busy = max(stall, context.watchdog.lastSlowPing.map { $0 - start } ?? .zero)
 			let shown = transactionTables().first?.numberOfRows ?? 0
 			let expected = model.visibleTransactions.count
 			let current = shown == expected
@@ -1191,7 +1227,8 @@ extension DebugHarness {
 			if failed { failures += 1 }
 			if isSlow { slow += 1 }
 			log("perf", ("", .word(scenario.name)), ("stall_ms", .count(Self.milliseconds(stall))), ("budget_ms", .count(Self.milliseconds(scenario.budget))),
-				("footprint_mb", .count(Int(MainThreadWatchdog.footprint() / 1_048_576))), ("result", .word(failed ? "fail" : isSlow ? "slow" : "pass")))
+				("footprint_mb", .count(Int(MainThreadWatchdog.footprint() / 1_048_576))), ("result", .word(failed ? "fail" : isSlow ? "slow" : "pass")),
+				("busy_ms", .count(Self.milliseconds(busy))))
 		}
 		log("perf done", ("failures", .count(failures)), ("slow", .count(slow)))
 	}
@@ -1208,6 +1245,7 @@ final class MainThreadWatchdog: Sendable {
 		var pendingSince: ContinuousClock.Instant?
 		var lastRun: ContinuousClock.Instant
 		var quietSince: ContinuousClock.Instant
+		var lastSlow: ContinuousClock.Instant?
 	}
 
 	private static let slow = Duration.milliseconds(50)
@@ -1233,7 +1271,7 @@ final class MainThreadWatchdog: Sendable {
 					s.longest = max(s.longest, ran - sent)
 					s.pendingSince = nil
 					s.lastRun = ran
-					if ran - sent > Self.slow { s.quietSince = ran }
+					if ran - sent > Self.slow { s.quietSince = ran; s.lastSlow = ran }
 				}
 				done.signal()
 			}
@@ -1243,8 +1281,12 @@ final class MainThreadWatchdog: Sendable {
 	}
 
 	func reset() {
-		state.withLock { $0.longest = .zero }
+		state.withLock { $0.longest = .zero; $0.lastSlow = nil }
 	}
+
+	/// When the main thread last ran a ping that waited longer than 50 ms since the last reset: the end of the busy time of a
+	/// scenario.
+	var lastSlowPing: ContinuousClock.Instant? { state.withLock { $0.lastSlow } }
 
 	/// The longest stall since the last reset, including a ping that has not run yet.
 	var longest: Duration {

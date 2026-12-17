@@ -406,6 +406,7 @@ final class DebugHarness {
 			}
 			do { try model.vault.removeSharedEntry() } catch { log("removepassword", ("failed", .type(of: error))) }
 		case "seed": Task { await DemoData.seed(model); log("seed done") }
+		case "large": Task { await DemoData.large(model); log("large done") }
 		// "<name>" starts a made-up refresh that shows one dialog of SyncDemo.requests.
 		case "syncdemo": SyncDemo.start(argument, in: model.sync)
 		case "synccancel": model.sync.cancelAll()
@@ -1276,7 +1277,7 @@ final class DebugHarness {
 			g.isExpanded = parts.last != "off"
 			model.save(group: g)
 		#if DEBUG || PERF_HARNESS
-		case "perf": Task { await runPerf() }
+		case "perf": Task { await runPerf(argument) }
 		#endif
 		case "view": model.viewMode = ViewMode(rawValue: argument) ?? .list
 		case "selectall": transactionTables().first?.selectAll(nil)
@@ -4220,6 +4221,74 @@ enum DemoData {
 		await model.replacingTable {
 			_ = try? model.merge(.file([coffee(today.adding(days: -1), pending: true), coffee(today.adding(days: -1), pending: true)]), into: giro.id)
 			_ = try? model.merge(.file([coffee(today, pending: false)]), into: giro.id)
+		}
+	}
+
+	/// A large made-up ledger, for the switch checks of `PerfScenario.switching`: 100,000 transactions over 15 years in
+	/// 18 accounts of four groups, categorized by rules, and the group "Depots" with four portfolios of 30, 50, 65, and 80
+	/// positions and a value for each day of the last six years.
+	@MainActor
+	static func large(_ model: AppModel) async {
+		let today = Day.today()
+		let rules: [String: String] = [
+			"living.groceries": #""REWE" OR "EDEKA" OR "Bäckerei*""#, "living.rent": #"name:"Wohnbau*" AND amount<0"#,
+			"living.electricity": #""Stadtwerke*""#, "living.internet": #""Telekom*""#, "mobility.fuel": #""Tankstelle" OR "ARAL""#,
+			"mobility.publicTransport": #""Bahn*""#, "leisure.restaurants": #""Restaurant*" OR "Café*""#, "leisure.travel": #""Hotel*""#,
+		]
+		for (key, rule) in rules {
+			if var c = model.ledger.categories.first(where: { $0.starterKey == key }) { c.rule = rule; model.save(category: c) }
+		}
+		let names = ["REWE Markt", "EDEKA Center", "Bäckerei Gutbrot", "Wohnbau Musterstadt eG", "Stadtwerke Musterstadt", "Telekom Beispiel",
+			"Tankstelle", "ARAL Station", "Bahn Beispiel", "Restaurant Beispiel", "Café Beispiel", "Hotel Beispiel", "Beispiel GmbH",
+			"Max Mustermann", "Erika Musterfrau", "Online Shop", "Baumarkt Beispiel", "Apotheke Beispiel", "Versicherung Beispiel AG", "Verein Beispiel"]
+		let groups: [(name: String, prefix: String, kind: AccountKind, rows: [Int])] = [
+			("Giro", "Giro", .giro, [20_000, 15_000, 7_000, 6_000, 6_000, 6_000]),
+			("Sparen", "Spar", .savings, [1_500, 1_500, 1_000, 1_000]),
+			("Karten", "Karte", .creditCard, [6_000, 5_000, 5_000, 4_000]),
+			("Firma", "Firma", .giro, [6_000, 4_000, 3_000, 2_000]),
+		]
+		var plan: [(UUID, Int)] = []
+		for g in groups {
+			await model.addGroup(name: g.name)
+			guard let group = model.ledger.groups.first(where: { $0.name == g.name })?.id else { return }
+			for n in g.rows.indices {
+				await model.addOfflineAccount(name: "\(g.prefix) \(n + 1)", kind: g.kind, currency: "EUR", groupID: group)
+				if let a = model.ledger.accounts.first(where: { $0.name == "\(g.prefix) \(n + 1)" }) { plan.append((a.id, g.rows[n])) }
+			}
+		}
+		let days = 15 * 365
+		await model.replacingTable {
+			for (k, (account, count)) in plan.enumerated() {
+				let ts = (0..<count).map { (i: Int) -> Transaction in
+					let n = (i * 7 + k) % names.count
+					let amount: Int64 = n == 12 ? 320_000 + Int64(i % 50) * 100 : -Int64(100 + (i * 37 + k * 11) % 25_000)
+					return Transaction(accountID: account, bookingDate: today.adding(days: -(i * days / count)), amountMinor: amount, name: names[n],
+						purpose: n == 12 ? "Gehalt" : i % 3 == 0 ? "" : "Purpose \(k)-\(i)", counterpartyIBAN: madeUpIBAN(i % 500))
+				}
+				_ = try? model.merge(.file(ts), into: account)
+			}
+		}
+		await model.addGroup(name: "Depots")
+		guard let depots = model.ledger.groups.first(where: { $0.name == "Depots" })?.id else { return }
+		let classes = AssetClass.allCases
+		for (n, count) in [30, 50, 65, 80].enumerated() {
+			let name = "Depot \(["A", "B", "C", "D"][n])"
+			await model.addOfflineAccount(name: name, kind: .portfolio, currency: "EUR", groupID: depots)
+			guard let depot = model.ledger.accounts.first(where: { $0.name == name }) else { return }
+			let holdings = (0..<count).map { i in
+				Holding(accountID: depot.id, security: Security(name: "Wertpapier \(name) \(i)", isin: "DE000\(n)\(String(format: "%06d", i))"),
+					quantity: Decimal(5 + i % 40), quote: Quote(amount: Decimal(20 + (i * 13) % 300), currency: "EUR", day: today),
+					purchasePrice: Quote(amount: Decimal(15 + (i * 17) % 300), currency: "EUR"), sourceAssetClass: classes[i % classes.count])
+			}
+			try? await model.sync.deliver(depot.id, RefreshResult(balance: nil, transactions: nil, isPortfolio: true, holdings: holdings))
+			// Saving the portfolio with the balance of a past day records the value of that day, the oldest first.
+			let base = Int64(5_000_000 * (n + 1))
+			for daysAgo in stride(from: 6 * 365, through: 0, by: -1) {
+				var past = depot
+				past.bankBalanceMinor = base + Int64((6 * 365 - daysAgo) * 1_000) + Int64((daysAgo * 7_919) % 300_000)
+				past.bankBalanceDate = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date())
+				model.save(account: past)
+			}
 		}
 	}
 

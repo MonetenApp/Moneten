@@ -27,6 +27,7 @@ scripts/release.sh dry-run                         # the release pipeline withou
 python3 scripts/release-notes.py check             # the format of CHANGELOG.md
 swift run --disable-keychain ext test Extensions/Example Fixtures/example/fixture.json Fixtures/example/expected.json
 scripts/perf-check.sh                              # UI performance scenarios in the Perf build; shows a window
+scripts/perf-check.sh switching 3                  # sidebar switches on 100,000 transactions, three rounds; not on CI
 scripts/check-alerts.sh                            # OK closes an alert of the main window for good, after scripts/build-app.sh debug; shows a window
 scripts/fints-probe-java.sh --build-only           # compiles the hbci4java probe, as CI does
 scripts/update-test-feed.sh DIR 0.1.2:204 0.1.3:205   # a test feed signed with the test update key, for a Debug build with MONETEN_FEED_URL
