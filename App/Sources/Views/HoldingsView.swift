@@ -95,10 +95,25 @@ struct HoldingsFilterBar: View {
 				Button("Outdated") { model.filter.quote = .outdated }
 			}
 			separator
-			// A switch and no filter: it hides nothing, so it gets no line below the list.
-			Toggle("Group by asset class", isOn: Binding(get: { model.filter.groupsByAssetClass }, set: { model.filter.groupsByAssetClass = $0 }))
-				.toggleStyle(.checkbox)
-				.padding(.leading, 6)
+			// A switch and no filter: it hides nothing, so it gets no line below the list. Where its name does not fit in one
+			// line, as in German in the narrowest window, it is an icon with the name in its help tag, as the pin and "Save
+			// Search" of the transactions are.
+			ViewThatFits(in: .horizontal) {
+				Toggle("Group by asset class", isOn: groupsByAssetClass)
+					.toggleStyle(.checkbox)
+					.fixedSize()
+					.padding(.leading, 6)
+				Toggle(isOn: groupsByAssetClass) {
+					Image(systemName: model.filter.groupsByAssetClass ? "square.grid.3x1.below.line.grid.1x2.fill" : "square.grid.3x1.below.line.grid.1x2")
+						.frame(width: 22, height: 22)
+						.contentShape(.rect)
+				}
+				.toggleStyle(.button)
+				.buttonStyle(.borderless)
+				.hoverHighlight()
+				.help("Group by asset class")
+				.accessibilityLabel("Group by asset class")
+			}
 			Spacer()
 		}
 		// As high as the filter bar of the transactions, whose pin is 22 points high, so the list does not move.
@@ -113,6 +128,10 @@ struct HoldingsFilterBar: View {
 
 	private var separator: some View {
 		Rectangle().fill(Palette.filterSeparator).frame(width: 1, height: 16)
+	}
+
+	private var groupsByAssetClass: Binding<Bool> {
+		Binding(get: { model.filter.groupsByAssetClass }, set: { model.filter.groupsByAssetClass = $0 })
 	}
 
 	private var gainTitle: String {
@@ -438,18 +457,16 @@ struct NameCell: View {
 		let opened = model.openedPosition
 		VStack(alignment: .leading, spacing: PositionColumns.lineGap) {
 			HStack(spacing: 6) {
-				Text(security.name).font(ListFont.name).lineLimit(1)
+				// The full name in the help tag, for a name that the column cuts.
+				Text(security.name).font(ListFont.name).lineLimit(1).help(security.name)
 				if let comment = holding.comment {
 					CommentMark()
 						.help(comment)
 						.accessibilityLabel("Comment: \(comment)")
 				}
 			}
-			HStack(spacing: 10) {
-				if let isin = security.isin { number("ISIN", isin) }
-				if let wkn = security.securityNumber { number("WKN", wkn) }
-			}
-			.lineLimit(1)
+			// One text, so a narrow column cuts its end with an ellipsis, and it never runs into the next column.
+			if let numbers = Self.numbers(of: security) { numbers.lineLimit(1) }
 			if let comment = holding.comment, opened?.id == holding.id, opened?.key == key {
 				HStack(alignment: .firstTextBaseline, spacing: 7) {
 					CommentMark().accessibilityHidden(true)
@@ -467,12 +484,14 @@ struct NameCell: View {
 		}
 	}
 
-	private func number(_ label: LocalizedStringKey, _ value: String) -> some View {
-		HStack(spacing: 3) {
-			Text(label).foregroundStyle(Palette.secondaryText)
-			Text(value).foregroundStyle(Palette.detail)
+	/// "ISIN DE0000000004   WKN 123456", each label in the color of the labels and its number in the color of the details.
+	/// One space after a label and three between the two numbers, about the 3 and 10 points of the draft. Nil without either.
+	private static func numbers(of security: Security) -> Text? {
+		let parts: [Text] = [("ISIN" as LocalizedStringKey, security.isin), ("WKN", security.securityNumber)].compactMap { label, value in
+			value.map { Text(label).foregroundStyle(Palette.secondaryText) + Text(verbatim: " " + $0).foregroundStyle(Palette.detail) }
 		}
-		.fixedSize()
+		guard let first = parts.first else { return nil }
+		return parts.dropFirst().reduce(first) { $0 + Text(verbatim: "   ") + $1 }
 	}
 }
 
