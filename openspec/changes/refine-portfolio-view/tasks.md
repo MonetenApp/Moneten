@@ -65,7 +65,7 @@ A task is checked only when a test or a check in the running app shows the behav
 - [x] 7.2 Every column without a sideways scroll beside the sidebar at its default width. A minimum width of the view left the sidebar at 328 points and pushed the view 63 points out of the window, so the main window is now at least 1000 points wide. Snapshots at 1000 points in English and German: the value ends 20 points from the right edge, and the balance of the header 17.5 points, in both languages.
 - [x] 7.3 The switch "Group by asset class" as an icon with the name in its help tag where the name does not fit. Snapshots in German at 1000 points, also with the filter at "Kryptowährungen" and with the switch on: the bar fits, and no label wraps. At 1280 points both languages show the name.
 - [x] 7.4 The ISIN and the WKN as one text that ends with an ellipsis inside the name column, and the full name in the help tag of the name. Snapshots with the name column at 160 points: "ISIN DE0001234567   WKN 1..." in German and "W..." in English with a sidebar of 440 points, both inside the column.
-- [x] 7.5 The perf scenarios of the portfolio before and after.
+- [x] 7.5 The perf scenarios of the portfolio before and after. In the Perf build on a Mac with a load average of 15 to 21, no failure in any run, and every scenario of the portfolio under its budget of 500 ms. Base, then two runs of this change: sorting 110, 135, and 178 ms, a refresh that reorders a sorted list 110, 191, and 158 ms, grouping 293, 306, and 315 ms, comments 58, 87, and 48 ms, a refresh that turns gains into losses 258, 296, and 261 ms. Sorting is slower in both runs; the others fall on both sides of the base.
 
 ## 8. Archive
 
