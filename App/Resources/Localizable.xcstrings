@@ -8992,6 +8992,16 @@
         }
       }
     },
+    "Purchase" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaufpreis"
+          }
+        }
+      }
+    },
     "Purchase price" : {
       "localizations" : {
         "de" : {
@@ -9102,6 +9112,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quartalsansicht"
+          }
+        }
+      }
+    },
+    "Quote" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kurs"
           }
         }
       }
