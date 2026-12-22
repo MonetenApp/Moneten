@@ -286,6 +286,18 @@ final class SelfTest {
 
 	/// `args` holds the path of the fixture. A difference writes the new lines there and fails, so
 	/// that the change shows in git and the Swift tests read what the helper sends today.
+	/// hbci4java reads its version from the manifest of its jar, and the state of an access notes it, so that an update reads
+	/// the bank parameters again. A jar without its manifest would give every version the same name.
+	static void pinnedVersion() {
+		String pinned;
+		try (java.util.stream.Stream<String> lock = java.nio.file.Files.lines(java.nio.file.Path.of("Tools/FinTSProbeJava/dependencies.lock"))) {
+			pinned = lock.filter(l -> l.contains(":hbci4j-core:")).map(l -> l.split("[: ]")[2]).findFirst().orElse("no version");
+		} catch (IOException e) {
+			pinned = e.toString();
+		}
+		expect("hbci4java names the version of the lock file", org.kapott.hbci.manager.HBCIUtils.version(), pinned);
+	}
+
 	static void run(String... args) {
 		// hbci4java logs to System.out; the report of the checks goes to stdout alone.
 		PrintStream report = System.out;
@@ -293,6 +305,7 @@ final class SelfTest {
 		expect("JSON round trip",
 			FinTSHelper.Json.write(FinTSHelper.Json.parse("{\"a\":\"x\\\"y\\\\\\n\\u00fc\",\"b\":[1,true,null,-2.5],\"c\":{}}")),
 			"{\"a\":\"x\\\"y\\\\\\nü\",\"b\":[1,true,null,-2.5],\"c\":{}}");
+		pinnedVersion();
 
 		// The bank cuts the tagged text every 27 characters, also inside a value.
 		UmsLine mt940 = line("2026-11-02", "2026-10-30", "-23.80", "EREF+RE-2026-1001 MREF+M-47", "11 CRED+DE98ZZZ09999999999 ", "SVWZ+Rechnung 1001");
@@ -858,8 +871,8 @@ final class SelfTest {
 		FinTSHelper.applyTanRules("fints.musterbank.example/fints", other);
 		// DAB BNP Paribas (70120400) shares the server of Consorsbank. hbci4java keeps the host with its path.
 		FinTSHelper.applyTanRules("Brokerage-HBCI.consorsbank.de/hbci?x=1", dab);
-		expect("Consorsbank: HKWPD without HKTAN", needtan(bpd, orders), "HKSAL=N HKKAZ=N HKCAZ=N HKWPD=N HKTAN=N");
-		expect("DAB BNP Paribas on the server of Consorsbank: the same rules", needtan(dab, orders), "HKSAL=N HKKAZ=N HKCAZ=N HKWPD=N HKTAN=N");
+		expect("Consorsbank: HKSAL and HKKAZ with HKTAN, HKWPD without", needtan(bpd, orders), "HKSAL=J HKKAZ=J HKCAZ=J HKWPD=N HKTAN=N");
+		expect("DAB BNP Paribas on the server of Consorsbank: the same rules", needtan(dab, orders), "HKSAL=J HKKAZ=J HKCAZ=J HKWPD=N HKTAN=N");
 		List<String> others = new ArrayList<>(List.of(needtan(other, orders)));
 		for (String host : new String[] { "brokerage-hbci.consorsbank.de.example/hbci", "brokerage-hbci-other.consorsbank.de/hbci", "brokerage-hbci.other.consorsbank.de/hbci" }) {
 			Properties lookalike = (Properties) other.clone();
@@ -1810,7 +1823,12 @@ final class SelfTest {
 		}
 		expect("hbci4java sent the orders, so a challenge from then on is for the download", sending.jobsSent + " " + FinTSHelper.Callback.purpose(sending),
 			"true download");
-		callback.fullHistory = true;
+		org.kapott.hbci.GV.HBCIJob transactions = job(new ArrayList<>()), balance = job(new ArrayList<>());
+		callback.fullHistory.add(transactions);
+		callback.jobs.put(transactions, 0);
+		callback.jobs.put(balance, 0);
+		callback.lastProgress = 0;
+		callback.status(passport, FinTSHelper.Callback.STATUS_SEND_TASK, new Object[] {transactions});
 		asked.clear();
 		answers.add("482915");
 		callback.callback(passport, FinTSHelper.Callback.NEED_PT_TAN, "pushTAN 2.0\n\nBitte TAN eingeben", 0, new StringBuffer());
@@ -1822,7 +1840,15 @@ final class SelfTest {
 		callback.callback(passport, FinTSHelper.Callback.NEED_PT_TAN, "pushTAN 2.0\n\nBitte TAN eingeben", 0, new StringBuffer());
 		expect("a challenge after the orders of a refresh of the full history may be for older transactions",
 			asked.get(0).contains("\"purpose\":\"download\"") + " " + asked.get(0).contains("\"history\":true"), "true true");
-		callback.fullHistory = false;
+		callback.status(passport, FinTSHelper.Callback.STATUS_SEND_TASK, new Object[] {balance});
+		asked.clear();
+		answers.add("482915");
+		callback.callback(passport, FinTSHelper.Callback.NEED_PT_TAN, "pushTAN 2.0\n\nBitte TAN eingeben", 0, new StringBuffer());
+		expect("a challenge of the balance in the same refresh is not for older transactions", asked.get(0).contains("history"), false);
+		callback.status(passport, FinTSHelper.Callback.STATUS_SEND_TASK, new Object[] {transactions});
+		callback.fullHistory.clear();
+		callback.jobs.clear();
+		callback.lastProgress = -1;
 		asked.clear();
 		answers.add("482915");
 		callback.callback(passport, FinTSHelper.Callback.NEED_PT_TAN, "pushTAN 2.0\n\nBitte TAN eingeben", 0, new StringBuffer());
@@ -1840,12 +1866,12 @@ final class SelfTest {
 				+ " " + FinTSHelper.from(Map.of("id", "DE02120300000000202051"), false, today), "2026-08-17 2026-11-01 null");
 		FinTSHelper.Callback restarting = new FinTSHelper.Callback(Map.of());
 		restarting.skipHistory = true;
-		restarting.fullHistory = true;
+		restarting.fullHistory.add(transactions);
 		expect("the next dialog after a canceled challenge for older transactions", restarting.restarts() + " "
 			+ (thrown(restarting::checkSwitch) instanceof FinTSHelper.SkipHistory), "true true");
 		restarting.restart();
 		expect("asks for 90 days and asks the user nothing more for the old dialog", restarting.narrowed + " " + restarting.restarts() + " "
-			+ restarting.fullHistory, "true false false");
+			+ restarting.fullHistory, "true false []");
 	}
 
 	/// The TAN media that hbci4java gets for each list of media it offers, starting from the medium
@@ -1950,7 +1976,7 @@ final class SelfTest {
 		}
 
 		public HBCIExecStatus execute() {
-			fullHistory.add(callback.fullHistory);
+			fullHistory.add(!callback.fullHistory.isEmpty());
 			during.run();
 			return new HBCIExecStatus();
 		}

@@ -60,6 +60,10 @@ final class MadeUpBank {
 	Set<String> needTAN = Set.of();
 	/// The bank wants the user to approve each order that comes with HKTAN, and else needs no approval for it (3076).
 	boolean asksTANForOrders;
+	/// Every login needs a TAN of the user, and not only the first one.
+	boolean asksTANForLogins;
+	/// The bank knows no anonymous dialog, so it gives its parameters only in a login.
+	boolean refusesAnonymous;
 	/// The connection breaks when an order comes with HKTAN.
 	boolean gone;
 	/// The return codes with which the bank refuses the next requests of an order, one for each request. An empty one
@@ -133,7 +137,7 @@ final class MadeUpBank {
 		boolean anonymous = !encrypted, ends = asked.stream().anyMatch(s -> Anonymizer.Message.code(s).equals("HKEND"));
 		String number = asked.get(0).get(4).get(0);
 		Answer a = new Answer();
-		if (mode != Mode.ANSWERS && !ends) {
+		if ((mode != Mode.ANSWERS || refusesAnonymous && anonymous) && !ends) {
 			a.add("HIRMG", 2, "", "9800::Dialog abgebrochen");
 			boolean product = mode == Mode.UNKNOWN_PRODUCT;
 			a.add("HIRMS", 2, product ? "3" : "2", product ? "9078::Produkt " + PRODUCT + " nicht registriert" : "9210::Anonymer Dialog nicht unterst\u00fctzt");
@@ -238,8 +242,9 @@ final class MadeUpBank {
 			return;
 		}
 		approved |= typed;
-		a.add("HIRMS", 2, to, typed ? "0020::TAN g\u00fcltig" : approved ? "3076::Starke Kundenauthentifizierung nicht notwendig" : "0030::Auftrag empfangen, bitte TAN eingeben");
-		a.add("HITAN", 6, to, typed ? "2++REF5544332" : approved ? "4++noref+nochallenge" : "4++REF5544332+Bitte Auftrag 5544332 freigeben+++Erikas Handy");
+		boolean free = approved && !asksTANForLogins;
+		a.add("HIRMS", 2, to, typed ? "0020::TAN g\u00fcltig" : free ? "3076::Starke Kundenauthentifizierung nicht notwendig" : "0030::Auftrag empfangen, bitte TAN eingeben");
+		a.add("HITAN", 6, to, typed ? "2++REF5544332" : free ? "4++noref+nochallenge" : "4++REF5544332+Bitte Auftrag 5544332 freigeben+++Erikas Handy");
 		// The accounts, which the bank held back until the TAN.
 		if (typed) accounts(a, to);
 	}

@@ -981,15 +981,13 @@ The app SHALL fetch the value of a securities account through the custody accoun
 
 - **GIVEN** a login at Consorsbank, whose bank parameters say that no order needs a TAN
 - **WHEN** the app refreshes a giro account and a securities account of the login
-- **THEN** the custody account balance goes without HKTAN
-- **AND** the balance and the transactions go first without HKTAN, as the bank parameters say, and once more with HKTAN after the code 9075
+- **THEN** the balance and the transactions go with HKTAN, and the custody account balance goes without HKTAN
 
 #### Scenario: DAB BNP Paribas on the server of Consorsbank
 
 - **GIVEN** a login at DAB BNP Paribas, whose FinTS server is brokerage-hbci.consorsbank.de
 - **WHEN** the app refreshes a giro account and a securities account of the login
-- **THEN** the custody account balance goes without HKTAN
-- **AND** the balance and the transactions go first without HKTAN, as the bank parameters say, and once more with HKTAN after the code 9075
+- **THEN** the balance and the transactions go with HKTAN, and the custody account balance goes without HKTAN
 
 #### Scenario: Another server with a similar name
 
@@ -1212,6 +1210,12 @@ The app SHALL send an order of a refresh a second time, once, with a request for
 - **THEN** the user approves the balance once
 - **AND** "Giro" shows its new balance
 
+#### Scenario: Balance in a refresh of the full history
+
+- **GIVEN** the first refresh of "Giro" asks for the full history
+- **WHEN** the bank refuses the balance of "Giro" with the code 9075 and asks for a TAN for the second request
+- **THEN** the dialog does not offer to skip older transactions
+
 #### Scenario: Bank refuses the second request
 
 - **WHEN** the bank refuses the balance of "Giro" with the code 9075 twice
@@ -1238,6 +1242,14 @@ The app SHALL read the bank parameters again in the first refresh with another v
 - **WHEN** the user refreshes "Visa" with the version 4.1.19
 - **THEN** the app asks the bank for its parameters, and "Visa" shows its new balance and transactions
 - **AND** the next refresh uses the stored parameters
+
+#### Scenario: Bank gives its parameters only in a login
+
+- **GIVEN** the last refresh of "Visa", the only account of its access, stored the bank parameters with the version 4.1.17 of the library
+- **AND** the bank refuses a dialog without a login
+- **WHEN** the user refreshes "Visa" with the version 4.1.19
+- **THEN** "Visa" shows its new balance and transactions
+- **AND** the app stores the parameters that the bank sends in the login
 
 ### Requirement: Send a request to comdirect again when comdirect asks for it
 

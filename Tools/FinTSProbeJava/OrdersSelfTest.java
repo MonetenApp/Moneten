@@ -20,7 +20,9 @@ final class OrdersSelfTest {
 		cardWithHKTAN();
 		repeatedWithHKTAN();
 		repeatedAtComdirect();
+		approvalsAtComdirect();
 		consorsbank();
+		fullHistory();
 		nationalNumber();
 		olderState();
 	}
@@ -158,6 +160,20 @@ final class OrdersSelfTest {
 		expect("comdirect asks for the orders of a card again", refresh(card, CARD) + " " + sent(card), CARD + " -1234.56 5 rows HKKKS:1, HKKKU:1, HKKKS:1, HKKKU:1, HKKKU:1");
 	}
 
+	/// A login of comdirect that needs a TAN each time: the order that hbci4java sends again with HKTAN needs one more, and
+	/// the second dialog another one for its login.
+	static void approvalsAtComdirect() throws Exception {
+		MadeUpBank bank = ProbeSelfTest.bankOf(b -> b.host = "fints.comdirect.de/fints");
+		refresh(bank, IBAN);
+		bank.asksTANForLogins = bank.asksTANForOrders = true;
+		bank.needTAN = Set.of("HKSAL");
+		bank.refusals.put("HKCAZ", List.of(RESEND));
+		ProbeSelfTest.stored = ProbeSelfTest.lastState;
+		expect("a balance that comdirect wants with HKTAN, and transactions that it wants again", refresh(bank, IBAN), "HKSAL:6, HKCAZ:1, HKSAL:6, HKCAZ:1, " + IBAN + " 1234.56 3 rows");
+		expect("the user approves each login and the balance, once each", ProbeSelfTest.challenges, "[login, download, login]");
+	}
+
+	/// The orders go to Consorsbank with HKTAN at once, so that none needs a second message.
 	static void consorsbank() throws Exception {
 		MadeUpBank bank = ProbeSelfTest.bankOf(b -> {
 			b.host = "brokerage-hbci.consorsbank.de/hbci";
@@ -166,8 +182,20 @@ final class OrdersSelfTest {
 		expect("Consorsbank wants the balance and the transactions with HKTAN, and the holdings without", ProbeSelfTest.refreshes(bank, 2,
 			ProbeSelfTest.requested(IBAN, null), ProbeSelfTest.requested("7654321987", null)).stream().map(r -> r.substring(r.indexOf(IBAN))).toList(),
 			Collections.nCopies(2, IBAN + " 1234.56 3 rows, 7654321987 1234.56 no rows"));
-		expect("no order of the holdings goes with HKTAN or twice", bank.orders.stream().filter(m -> m.contains("HKWPD")).map(m -> m.contains("HKTAN")).toList(), "[false, false]");
-		expect("each other order goes once with HKTAN in each run", bank.orders.stream().filter(m -> m.contains("HKTAN")).count(), "4");
+		String run = "HKSAL:6 & HKTAN:6, HKCAZ:1 & HKTAN:6, HKWPD:5";
+		expect("each order goes to Consorsbank once in each run", sent(bank), run + ", " + run);
+	}
+
+	/// Only the transactions can hold older ones, so only their TAN lets the user skip them. A skip at the TAN of the
+	/// balance would start a new dialog, which asks for the same TAN again.
+	static void fullHistory() throws Exception {
+		MadeUpBank bank = ProbeSelfTest.bankOf(b -> {
+			b.needTAN = Set.of("HKSAL", "HKCAZ");
+			b.asksTANForOrders = true;
+		});
+		String result = ProbeSelfTest.refreshes(bank, 1, FinTSHelper.message("account", "id", IBAN)).get(0);
+		expect("a refresh of the full history whose orders the bank wants with HKTAN", result, "HKSAL:6, HKCAZ:1, HKSAL:6, HKCAZ:1, " + IBAN + " 1234.56 3 rows");
+		expect("only the TAN of the transactions may be for older ones", ProbeSelfTest.challenges, "[login, download, download older transactions]");
 	}
 
 	/// An account whose IBAN neither the bank nor the app knows, at a bank whose orders all name the IBAN by their version.
@@ -192,21 +220,39 @@ final class OrdersSelfTest {
 		}
 	}
 
-	/// The state of an access keeps the bank parameters by the names of the hbci4java that read them, and 4.1.19 gave the
-	/// card statement other ones. The first refresh with another hbci4java must read the parameters again.
+	/// The names of the card orders in the bank parameters of this hbci4java, and the ones that hbci4java 4.1.17 stores:
+	/// another one for DKKKU, and a template without names for the orders that it does not know.
+	static final List<List<String>> NAMES_OF_4_1_17 = List.of(List.of("KreditkartenUmsatzDK", "KreditkartenUmsatz"),
+		List.of("KreditkartenUmsatzHKPar1.", "Template2DPar."), List.of("KreditkartenSaldoHKPar1.", "Template2DPar."),
+		List.of("ParKreditkartenUmsatzHK.timerange", "ParTemplate2D.dummy"), List.of("ParKreditkartenUmsatzHK.canmaxentries", "ParTemplate2D.dummy_2"),
+		List.of("ParKreditkartenUmsatzHK.canrange", "ParTemplate2D.dummy_3"), List.of("ParKreditkartenUmsatzHK.needaccount", "ParTemplate2D.dummy_4"),
+		List.of("ParKreditkartenSaldoHK.needaccount", "ParTemplate2D.dummy"));
+
+	/// The state of an access keeps the bank parameters by the names of the hbci4java that read them. The first refresh with
+	/// another hbci4java must know the old names, because it builds the orders before the login, and a bank without
+	/// anonymous dialogs gives new parameters only in the login. The access has only the card, so no other account logs in.
 	static void olderState() throws Exception {
-		MadeUpBank bank = withCard("DKKKU");
-		refresh(bank, CARD);
-		FinTSHelper.Passport.State state = FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(ProbeSelfTest.lastState));
-		PassportData d = state.data();
-		Properties older = new Properties();
-		d.bpd.forEach((key, value) -> {
-			if (!key.toString().startsWith("_moneten")) older.setProperty(key.toString().replace("KreditkartenUmsatzDK", "KreditkartenUmsatz"), value.toString());
-		});
-		d.bpd = older;
-		ProbeSelfTest.stored = Base64.getEncoder().encodeToString(FinTSHelper.Passport.serialize(d, state.tanMedium()));
-		bank.parameterRequests = 0;
-		expect("a card with the state of an older hbci4java", ProbeSelfTest.refreshes(bank, 3, ProbeSelfTest.requested(CARD, null)), Collections.nCopies(3, CARD + " -1234.56 1 rows"));
-		expect("the parameters are read once, and the user approves nothing", bank.parameterRequests + " " + approvals(), "1 0");
+		for (List<String> orders : List.of(List.of("DKKKU"), List.of("HKKKU", "HKKKS"))) {
+			for (boolean refuses : new boolean[] {false, true}) {
+				MadeUpBank bank = withCard(orders.toArray(new String[0]));
+				refresh(bank, CARD);
+				FinTSHelper.Passport.State state = FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(ProbeSelfTest.lastState));
+				PassportData d = state.data();
+				Properties older = new Properties();
+				d.bpd.forEach((key, value) -> {
+					String name = key.toString();
+					for (List<String> names : NAMES_OF_4_1_17) name = name.replace(names.get(0), names.get(1));
+					if (!name.startsWith("_moneten")) older.setProperty(name, value.toString());
+				});
+				d.bpd = older;
+				ProbeSelfTest.stored = Base64.getEncoder().encodeToString(FinTSHelper.Passport.serialize(d, state.tanMedium()));
+				bank.parameterRequests = 0;
+				bank.refusesAnonymous = refuses;
+				String what = orders + " with the state of an older hbci4java" + (refuses ? " at a bank without anonymous dialogs" : "");
+				expect("a card with " + what, ProbeSelfTest.refreshes(bank, 3, ProbeSelfTest.requested(CARD, null)),
+					Collections.nCopies(3, CARD + (orders.contains("DKKKU") ? " -1234.56 1 rows" : " -1234.56 5 rows")));
+				expect("the parameters are read once, and the user approves nothing, " + what, bank.parameterRequests + " " + approvals(), "1 0");
+			}
+		}
 	}
 }

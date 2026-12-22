@@ -111,7 +111,7 @@ final class CommerzbankGroup {
 			p.jobsSent = false;
 			p.ordersRepeated = true;
 		}
-		callback.fullHistory = false;
+		callback.fullHistory.clear();
 		callback.lastApproval = null;
 		try {
 			HBCIExecStatus status = handle.execute();

@@ -598,9 +598,10 @@ final class ProbeSelfTest {
 		return dialogs(bank, runs, false, accounts);
 	}
 
-	/// The lines of the last run for the app, the requests to the user of all runs, and the state that it stored
+	/// The lines of the last run for the app, the requests to the user of all runs with the purpose of each TAN
+	/// (`challenges`), and the state that it stored
 	/// (`lastState`). The first run starts from the state `stored`, when a check sets it before.
-	static List<String> lines = List.of(), asked = new ArrayList<>();
+	static List<String> lines = List.of(), asked = new ArrayList<>(), challenges = new ArrayList<>();
 	static String stored, lastState;
 
 	/// With `named`, each order also shows the account as the bank gets it.
@@ -609,6 +610,7 @@ final class ProbeSelfTest {
 		String state = stored;
 		stored = null;
 		asked.clear();
+		challenges.clear();
 		List<String> all = new ArrayList<>();
 		for (int run = 0; run < runs; run++) {
 			List<String> read = new ArrayList<>();
@@ -624,6 +626,7 @@ final class ProbeSelfTest {
 				String ask(Map<String, Object> request) {
 					request.put("id", ++lastID);
 					asked.add(FinTSHelper.string(request, "kind"));
+					if ("tan".equals(request.get("kind"))) challenges.add(request.get("purpose") + (Boolean.TRUE.equals(request.get("history")) ? " older transactions" : ""));
 					return switch (FinTSHelper.string(request, "kind")) {
 						case "tanMethod" -> "921";
 						case "tanMedium" -> "Erikas Handy";

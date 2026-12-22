@@ -480,9 +480,13 @@ public class FinTSHelper {
 			boolean replaced = present(user);
 			setUserId(replaced ? user : d.userId);
 			setSysId(d.sysId);
-			// hbci4java keeps the parameters by the names of its own version, and drops a segment that it does not know. So
-			// another version reads them again before its first login, as every version does after a week.
-			if (d.bpd != null && !HBCIUtils.version().equals(d.bpd.getProperty(READ_BY))) d.bpd.remove(READ_AT);
+			// hbci4java keeps the parameters by the names of its own version. So another version reads them again before its
+			// first login, as every version does after a week. A bank without anonymous dialogs gives them only in the login,
+			// which comes after the orders are built, so the old ones must do until then.
+			if (d.bpd != null && !HBCIUtils.version().equals(d.bpd.getProperty(READ_BY))) {
+				d.bpd.remove(READ_AT);
+				renameCardOrders(d.bpd);
+			}
 			setBPD(d.bpd);
 			setUPD(d.upd);
 			setHBCIVersion(d.hbciVersion);
@@ -490,6 +494,35 @@ public class FinTSHelper {
 			setFilterType(d.filter);
 			setAllowedTwostepMechanisms(d.twostepMechs);
 			setCurrentTANMethod(d.tanMethod);
+		}
+
+		/// The names of the parameters of the card orders in hbci4java 4.1.19, by the code of their segment: the segment, and
+		/// the group with its fields in the order of the specification.
+		private static final Map<String, List<String>> CARD_ORDERS = Map.of(
+			"DIKKUS:2", List.of("KreditkartenUmsatzDKPar2", "ParKreditkartenUmsatzDK", "timerange", "canmaxentries", "canrange"),
+			"HIKKUS:1", List.of("KreditkartenUmsatzHKPar1", "ParKreditkartenUmsatzHK", "timerange", "canmaxentries", "canrange", "needaccount"),
+			"HIKKSS:1", List.of("KreditkartenSaldoHKPar1", "ParKreditkartenSaldoHK", "needaccount"));
+
+		/// Gives the card orders of bank parameters that hbci4java 4.1.17 read the names of 4.1.19. The older version calls
+		/// DKKKU "KreditkartenUmsatz", and keeps HKKKU and HKKKS, which it does not know, as a template with the fields
+		/// "dummy", "dummy_2", and so on. No other name of a parameter changed.
+		static void renameCardOrders(Properties bpd) {
+			for (String key : bpd.stringPropertyNames()) {
+				if (!key.endsWith(".SegHead.code")) continue;
+				String segment = key.substring(0, key.length() - "SegHead.code".length());
+				List<String> names = CARD_ORDERS.get(bpd.getProperty(key) + ":" + bpd.getProperty(segment + "SegHead.version"));
+				if (names == null) continue;
+				String renamed = segment.substring(0, segment.indexOf('.') + 1) + names.get(0) + ".";
+				for (String old : bpd.stringPropertyNames()) {
+					if (!old.startsWith(segment)) continue;
+					String field = old.substring(segment.length()).replaceFirst("^ParKreditkartenUmsatz\\.", names.get(1) + ".");
+					for (int i = 2; i < names.size(); i++) {
+						if (field.equals("ParTemplate2D.dummy" + (i == 2 ? "" : "_" + (i - 1)))) field = names.get(1) + "." + names.get(i);
+					}
+					Object value = bpd.remove(old);
+					bpd.setProperty(renamed + field, value.toString());
+				}
+			}
 		}
 
 		/// Whether the customer ID of a state names the login of its user ID: the same text, on a server of the
@@ -671,9 +704,11 @@ public class FinTSHelper {
 		final Map<?, ?> command;
 		String host;
 		int port;
-		/// The refresh asks for the full history of an account, so a challenge of the download may be for
+		/// The orders of the refresh that ask for the full history of an account, so that their challenge may be for
 		/// transactions older than 90 days.
-		boolean fullHistory;
+		final Set<HBCIJob> fullHistory = Collections.newSetFromMap(new IdentityHashMap<>());
+		/// The order that hbci4java sent last. A challenge of the download is for it.
+		HBCIJob lastOrder;
 		/// The user canceled the challenge for older transactions. Every request after it ends the dialog.
 		boolean skipHistory;
 		/// The next dialog asks for the last 90 days in place of the full history.
@@ -759,7 +794,8 @@ public class FinTSHelper {
 			switchTo = null;
 			if (skipHistory) narrowed = true;
 			skipHistory = false;
-			fullHistory = false;
+			fullHistory.clear();
+			lastOrder = null;
 			lastApproval = null;
 			approvalAsked = false;
 			jobs.clear();
@@ -789,9 +825,10 @@ public class FinTSHelper {
 			return passport instanceof Passport p && p.jobsSent ? "download" : "login";
 		}
 
-		/// Whether the bank may ask for the challenge because of transactions older than 90 days.
+		/// Whether the bank may ask for the challenge because of transactions older than 90 days. The challenge of another
+		/// order, such as a balance that hbci4java sent again with HKTAN, would come again after a skip.
 		Boolean history(HBCIPassport passport) {
-			return fullHistory && "download".equals(purpose(passport)) ? true : null;
+			return "download".equals(purpose(passport)) && fullHistory.contains(lastOrder) ? true : null;
 		}
 
 		@Override
@@ -912,6 +949,7 @@ public class FinTSHelper {
 			}
 			if (statusTag != STATUS_SEND_TASK || o == null || o.length == 0) return;
 			Integer index = jobs.get(o[0]);
+			if (index != null) lastOrder = (HBCIJob) o[0];
 			if (index == null || index <= lastProgress) return;
 			withdrawApproval();
 			lastProgress = index;
@@ -1548,10 +1586,10 @@ public class FinTSHelper {
 	}
 
 	/// Whether an order goes with HKTAN ("J") or without ("N") on the FinTS server of Consorsbank, whatever its bank
-	/// parameters say. The server answers HKWPD with HKTAN with 9160 (hbci4j/hbci4java#155). It wants HKSAL, HKKAZ, and
-	/// HKCAZ with HKTAN, although its parameters say otherwise, and answers them with 9075, after which hbci4java sends
-	/// them again with HKTAN.
-	static final Map<String, String> CONSORSBANK_TAN_RULES = Map.of("HKWPD", "N");
+	/// parameters say. The server answers HKSAL and HKKAZ without HKTAN with 9075, although its parameters say that they
+	/// need no TAN, and HKWPD with HKTAN with 9160 (hbci4j/hbci4java#155). hbci4java would send an order again with HKTAN
+	/// after 9075, but only when the code names the order, which no run at the bank showed, and with one more message.
+	static final Map<String, String> CONSORSBANK_TAN_RULES = Map.of("HKSAL", "J", "HKKAZ", "J", "HKCAZ", "J", "HKWPD", "N");
 
 	/// The FinTS server of Consorsbank. DAB BNP Paribas uses it too.
 	static final String CONSORSBANK_SERVER = "brokerage-hbci.consorsbank.de";
@@ -1919,7 +1957,10 @@ public class FinTSHelper {
 				case "SaldoReq", "KreditkartenSaldoHK" -> balance = job;
 				case "WPDepotList" -> holdings = job;
 				case "KreditkartenUmsatzDK", "KreditkartenUmsatzHK" -> card = job;
-				default -> statements = job;
+				default -> {
+					statements = job;
+					if (from == null) callback.fullHistory.add(job);
+				}
 			}
 			callback.jobs.put(job, index);
 		}
@@ -1958,7 +1999,6 @@ public class FinTSHelper {
 			send(failed);
 		}
 		callback.jobCount = all.size();
-		callback.fullHistory = all.stream().anyMatch(j -> j.statements() != null && j.from() == null);
 		if (all.isEmpty()) return;
 		callback.lastProgress = 0;
 		send(message("progress", "done", 0, "of", all.size()));

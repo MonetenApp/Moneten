@@ -185,7 +185,6 @@ final class CommerzbankGroupSelfTest {
 		List<FinTSHelper.Jobs> all = new ArrayList<>();
 		all.add(FinTSHelper.queue(bank, accounts[0], GIRO, giroFrom, callback, 0));
 		all.add(FinTSHelper.queue(bank, accounts[1], SAVINGS, savingsFrom, callback, 1));
-		callback.fullHistory = all.stream().anyMatch(j -> j.statements() != null && j.from() == null);
 		bank.execute();
 		List<FinTSHelper.Jobs> after = new ArrayList<>();
 		List<String> lines = SelfTest.sent(() -> after.addAll(CommerzbankGroup.again(bank, passport, all, callback)));
