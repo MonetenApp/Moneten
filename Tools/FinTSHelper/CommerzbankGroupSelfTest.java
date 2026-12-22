@@ -122,7 +122,7 @@ final class CommerzbankGroupSelfTest {
 			return List.of("SaldoReq", "KUmsAll");
 		}
 
-		public HBCIJob newJob(String name) {
+		public HBCIJob newJob(String name, Konto k) {
 			int dialog = dialogs;
 			Konto[] account = new Konto[1];
 			return (HBCIJob) java.lang.reflect.Proxy.newProxyInstance(CommerzbankGroupSelfTest.class.getClassLoader(), new Class<?>[] {HBCIJob.class},
@@ -188,7 +188,7 @@ final class CommerzbankGroupSelfTest {
 		callback.fullHistory = all.stream().anyMatch(j -> j.statements() != null && j.from() == null);
 		bank.execute();
 		List<FinTSHelper.Jobs> after = new ArrayList<>();
-		List<String> lines = SelfTest.sent(() -> after.addAll(CommerzbankGroup.again(bank, passport, accounts, all, callback)));
+		List<String> lines = SelfTest.sent(() -> after.addAll(CommerzbankGroup.again(bank, passport, all, callback)));
 		StringBuilder results = new StringBuilder();
 		for (FinTSHelper.Jobs jobs : after) {
 			Map<String, Object> result = FinTSHelper.result(jobs.id(), jobs.from(), null, (GVRKUms) jobs.statements().getJobResult(), false);
@@ -229,7 +229,7 @@ final class CommerzbankGroupSelfTest {
 		FinTSHelper.Jobs first = FinTSHelper.queue(balances, accounts[0], GIRO, "2026-10-01", callback, 0);
 		balances.execute();
 		List<FinTSHelper.Jobs> after = new ArrayList<>();
-		SelfTest.sent(() -> after.addAll(CommerzbankGroup.again(balances, passport(free), accounts, List.of(first), callback)));
+		SelfTest.sent(() -> after.addAll(CommerzbankGroup.again(balances, passport(free), List.of(first), callback)));
 		SelfTest.expect("only the job that asked goes again", (after.get(0).balance() == first.balance()) + " " + (after.get(0).statements() != first.statements()),
 			"true true");
 

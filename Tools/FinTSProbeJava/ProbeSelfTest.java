@@ -14,7 +14,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
@@ -22,6 +25,7 @@ import java.util.stream.Stream;
 import javax.net.ssl.SSLHandshakeException;
 
 import org.kapott.hbci.callback.HBCICallback;
+import org.kapott.hbci.manager.HBCIUtils;
 
 final class ProbeSelfTest {
 	static final List<String> failures = new ArrayList<>();
@@ -63,6 +67,7 @@ final class ProbeSelfTest {
 		sizeOfAmounts();
 		anonymousDialog();
 		options();
+		accountsWithoutIBAN();
 		replays(dialogs);
 	}
 
@@ -572,6 +577,198 @@ final class ProbeSelfTest {
 		expect("an anonymous dialog takes no login", options("--anonymous", "--bank-code", "30330800", "--user", "erika"), "--anonymous takes no login and sends no orders");
 		expect("a login needs its address", options("--bank-code", "30330800", "--user", "erika"), "--bank-code, --url, and --user are required");
 		expect("an address without encryption", options("--anonymous", "--bank-code", "30330800", "--url", "http://bank.invalid/"), "--url must be an https address with a host");
+	}
+
+	static final String IBAN = MadeUpBank.IBAN;
+
+	/// An account of the command "refresh" for the last days, with the IBAN that the app knows or null.
+	static Map<String, Object> requested(String id, String iban) {
+		return FinTSHelper.message("account", "id", id, "iban", iban, "from", "2026-10-01");
+	}
+
+	/// Refreshes `accounts` at `bank` `runs` times in a row, each time with the state that the run before stored, as the app
+	/// does. Each run gives the orders that the bank got, and for each account what the app gets.
+	static List<String> refreshes(MadeUpBank bank, int runs, Object... accounts) throws Exception {
+		return dialogs(bank, runs, false, accounts);
+	}
+
+	/// With `named`, each order also shows the account as the bank gets it.
+	static List<String> dialogs(MadeUpBank bank, int runs, boolean named, Object... accounts) throws Exception {
+		Map<String, Object> command = FinTSHelper.message("refresh", "bankCode", MadeUpBank.CODE, "user", MadeUpBank.USER, "accounts", List.of(accounts));
+		String state = null;
+		List<String> all = new ArrayList<>();
+		for (int run = 0; run < runs; run++) {
+			List<String> read = new ArrayList<>();
+			Replay.bank = request -> {
+				for (List<List<String>> s : Anonymizer.parse(request).flat()) {
+					if (List.of("HKSAL", "HKCAZ", "HKKAZ").contains(Anonymizer.Message.code(s)) && s.size() < 7) read.add(Anonymizer.Message.code(s) + ":" + s.get(0).get(2)
+						+ (named ? " " + String.join(":", s.get(1)) : ""));
+				}
+				return bank.answer(request);
+			};
+			FinTSHelper.Callback callback = new FinTSHelper.Callback(command) {
+				@Override
+				String ask(Map<String, Object> request) {
+					request.put("id", ++lastID);
+					return switch (FinTSHelper.string(request, "kind")) {
+						case "tanMethod" -> "921";
+						case "tanMedium" -> "Erikas Handy";
+						case "pin" -> MadeUpBank.PIN;
+						default -> MadeUpBank.TAN;
+					};
+				}
+			};
+			Replay.start(callback);
+			FinTSHelper.Passport.loaded = state == null ? null : FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state)).data();
+			FinTSHelper.Passport.user = MadeUpBank.USER;
+			try {
+				for (String line : SelfTest.sent(() -> {
+					try {
+						FinTSHelper.dialog("refresh", command, callback, FinTSHelper.Bank::new);
+					} catch (IOException | RuntimeException e) {
+						FinTSHelper.send(FinTSHelper.failure(e));
+					}
+				})) {
+					Map<?, ?> m = (Map<?, ?>) FinTSHelper.Json.parse(line);
+					switch (FinTSHelper.string(m, "type")) {
+						case "state" -> state = FinTSHelper.string(m, "data");
+						case "failed" -> read.add("failed: " + m.get("text"));
+						case "accountFailed" -> read.add(m.get("account") + " fails: " + m.get("kind"));
+						case "result" -> read.add(m.get("account") + " " + (m.get("balance") instanceof Map<?, ?> b ? b.get("amount") : "no balance") + " "
+							+ (m.get("transactions") instanceof Map<?, ?> t ? ((List<?>) t.get("rows")).size() + " rows" : "no rows")
+							+ ((List<?>) m.get("errors")).stream().map(e -> " " + (((Map<?, ?>) e).get("kind") instanceof String kind ? kind : ((Map<?, ?>) e).get("code"))).reduce("", String::concat));
+						default -> { }
+					}
+				}
+			} finally {
+				FinTSHelper.Passport.loaded = null;
+				FinTSHelper.Passport.user = null;
+				HBCIUtils.done();
+			}
+			all.add(String.join(", ", read));
+		}
+		return all;
+	}
+
+	static MadeUpBank bankOf(java.util.function.Consumer<MadeUpBank> rules) {
+		MadeUpBank bank = new MadeUpBank(MadeUpBank.Mode.ANSWERS);
+		rules.accept(bank);
+		return bank;
+	}
+
+	/// The refresh of an account whose IBAN the bank does not send, or sends once (issue #654).
+	static void accountsWithoutIBAN() throws Exception {
+		String read = " 1234.56 3 rows", camt = "HKSAL:8, HKCAZ:1, ";
+		List<Integer> withIBAN = List.of(5, 6, 8), onlyWithIBAN = List.of(8);
+		expect("a bank that sends the IBAN", refreshes(bankOf(b -> b.balanceVersions = withIBAN), 3, requested(IBAN, IBAN)),
+			Collections.nCopies(3, camt + IBAN + read));
+		MadeUpBank silent = bankOf(b -> {
+			b.sendsIBAN = false;
+			b.offersSepaAccounts = false;
+			b.balanceVersions = withIBAN;
+		});
+		expect("a bank that never sends the IBAN, and an app that knows it", refreshes(silent, 3, requested("202051", IBAN)), Collections.nCopies(3, camt + "202051" + read));
+		expect("a bank that never sends the IBAN, and an account that the app knows by it", refreshes(silent, 1, requested(IBAN, null)), List.of(camt + IBAN + read));
+		expect("a bank that sends the IBAN only with the SEPA account data, and no BIC", refreshes(bankOf(b -> {
+			b.sendsIBAN = false;
+			b.sendsBIC = false;
+			b.balanceVersions = withIBAN;
+		}), 3, requested(IBAN, null)), Collections.nCopies(3, camt + IBAN + read));
+		expect("the same for an account that the app knows by its number", refreshes(bankOf(b -> {
+			b.sendsIBAN = false;
+			b.sendsBIC = false;
+			b.balanceVersions = withIBAN;
+		}), 3, requested("202051", null)), Collections.nCopies(3, camt + "202051" + read));
+		expect("a bank that sends the IBAN with the account data only once", refreshes(bankOf(b -> {
+			b.sendsIBANOnce = true;
+			b.offersSepaAccounts = false;
+			b.balanceVersions = withIBAN;
+		}), 3, requested("202051", null)), Collections.nCopies(3, camt + "202051" + read));
+
+		// The balance goes with the account number in version 6, and only CAMT needs the IBAN.
+		for (String unfit : new String[] {null, "", "DE03120300000000202051"}) {
+			expect("without a valid IBAN, the balance goes by the account number and CAMT fails alone: " + unfit, refreshes(silent, 1, requested("202051", unfit)),
+				List.of("HKSAL:6, 202051 1234.56 no rows noIBAN"));
+		}
+		expect("the IBAN of another account does not name this one", refreshes(silent, 1, requested("4711223344", IBAN)), List.of("HKSAL:6, HKKAZ:5, 4711223344 -46.12 2 rows"));
+		expect("without an IBAN, the transactions go in MT940 by the account number", refreshes(bankOf(b -> {
+			b.sendsIBAN = false;
+			b.offersSepaAccounts = false;
+			b.allowsMT940 = true;
+			b.balanceVersions = withIBAN;
+		}), 1, requested("202051", null)), List.of("HKSAL:6, HKKAZ:5, 202051 1234.56 2 rows"));
+		expect("an account whose orders all need its IBAN fails, and the other account goes on", refreshes(bankOf(b -> {
+			b.sendsIBAN = false;
+			b.offersSepaAccounts = false;
+			b.balanceVersions = onlyWithIBAN;
+		}), 1, requested("202051", null), requested("4711223344", null)), List.of("HKKAZ:5, 202051 fails: noIBAN, 4711223344 no balance 2 rows noIBAN"));
+		MadeUpBank refusing = bankOf(b -> {
+			b.sendsIBAN = false;
+			b.offersSepaAccounts = false;
+			b.balanceVersions = withIBAN;
+			b.refusesBalance = true;
+		});
+		expect("the error of the bank comes before the one of an order that was not built", refreshes(refusing, 1, requested("202051", null)),
+			List.of("HKSAL:6, 202051 no balance no rows 9010 noIBAN"));
+		expect("an account that the app knows by an IBAN with spaces and small letters", refreshes(silent, 1, requested("de02 1203 0000 0000 2020 51", null)),
+			List.of(camt + "de02 1203 0000 0000 2020 51" + read));
+		entriesWithOneNumber();
+	}
+
+	/// The refresh of accounts that share an account number. The IBAN of one must never name another, or the app stores the
+	/// transactions of one account in the other.
+	static void entriesWithOneNumber() throws Exception {
+		String national = ":280:" + MadeUpBank.CODE, byIBAN = "HKSAL:8 " + IBAN + ":BYLADEM1001, HKCAZ:1 " + IBAN + ":BYLADEM1001";
+		for (boolean listedFirst : new boolean[] {true, false}) {
+			for (boolean askedFirst : new boolean[] {true, false}) {
+				String order = ", the one with the IBAN " + (listedFirst ? "listed first" : "listed last") + " and " + (askedFirst ? "asked first" : "asked last");
+				String dollar = "HKSAL:6 202051:" + national;
+				String ofEuro = IBAN + " 1234.56 3 rows", ofDollar = "202051 1234.56 no rows noIBAN";
+				expect("two entries with one KTV" + order, dialogs(numbered(listedFirst, new MadeUpBank.Entry("", IBAN, "EUR"), new MadeUpBank.Entry("", "", "USD")), 3, true,
+					either(askedFirst, requested(IBAN, IBAN), requested("202051", null))), Collections.nCopies(3, both(askedFirst, byIBAN, dollar) + ", " + both(askedFirst, ofEuro, ofDollar)));
+				String first = "HKSAL:6 202051:00" + national;
+				expect("two subaccounts and the IBAN of the app for the wrong one" + order,
+					dialogs(numbered(listedFirst, new MadeUpBank.Entry("01", IBAN, "EUR"), new MadeUpBank.Entry("00", "", "EUR")), 3, true,
+						either(askedFirst, requested(IBAN, IBAN), requested("202051/00", IBAN))),
+					Collections.nCopies(3, both(askedFirst, byIBAN, first) + ", " + both(askedFirst, ofEuro, "202051/00 1234.56 no rows noIBAN")));
+			}
+		}
+		for (String subnumber : new String[] {"", "01"}) {
+			expect("the IBAN of the app fits two entries, the other one with the subnumber: " + subnumber,
+				dialogs(numbered(true, new MadeUpBank.Entry("00", "", "EUR"), new MadeUpBank.Entry(subnumber, "", "EUR")), 1, true, requested("202051/00", IBAN)),
+				List.of("HKSAL:6 202051:00" + national + ", 202051/00 1234.56 no rows noIBAN"));
+		}
+		expect("an account that the app holds twice, by its IBAN and by its number", dialogs(numbered(true, new MadeUpBank.Entry("", IBAN, "EUR")), 1, true,
+			requested("202051", null), requested(IBAN, null)), List.of(byIBAN + ", 202051 fails: sameAccount, " + IBAN + " 1234.56 3 rows"));
+		// hbci4java gives the IBAN of the SEPA account data to the first entry with the number, and copies it with its BIC to
+		// the other entries at the next login.
+		for (boolean askedFirst : new boolean[] {true, false}) {
+			MadeUpBank copied = numbered(true, new MadeUpBank.Entry("", "", "EUR"), new MadeUpBank.Entry("", "", "USD"));
+			copied.offersSepaAccounts = true;
+			String dollar = "HKSAL:6 202051:" + national;
+			expect("an IBAN that hbci4java copies to the second entry never goes out for it, the one with the IBAN " + (askedFirst ? "asked first" : "asked last"),
+				dialogs(copied, 3, true, either(askedFirst, requested(IBAN, IBAN), requested("202051", null))), Collections.nCopies(3,
+					both(askedFirst, byIBAN, dollar) + ", " + both(askedFirst, IBAN + " 1234.56 3 rows", "202051 1234.56 no rows noIBAN")));
+		}
+	}
+
+	/// A made-up bank that sends the IBAN only with the account data, which lists `entries` in this order or in reverse.
+	static MadeUpBank numbered(boolean inOrder, MadeUpBank.Entry... entries) {
+		List<MadeUpBank.Entry> listed = new ArrayList<>(List.of(entries));
+		if (!inOrder) Collections.reverse(listed);
+		return bankOf(b -> {
+			b.entries = listed;
+			b.offersSepaAccounts = false;
+			b.balanceVersions = List.of(5, 6, 8);
+		});
+	}
+
+	static Object[] either(boolean inOrder, Object a, Object b) {
+		return inOrder ? new Object[] {a, b} : new Object[] {b, a};
+	}
+
+	static String both(boolean inOrder, String a, String b) {
+		return inOrder ? a + ", " + b : b + ", " + a;
 	}
 
 	/// Replays every dialog of `folder`, one with a login through the helper and an anonymous one through the probe, and

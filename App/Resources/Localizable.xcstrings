@@ -7039,6 +7039,17 @@
         }
       }
     },
+    "Moneten could not build the request for this account from the data that the bank sent." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moneten konnte die Abfrage für dieses Konto aus den Daten, die die Bank gesendet hat, nicht erstellen."
+          }
+        }
+      }
+    },
     "Moneten could not check for updates." : {
       "localizations" : {
         "de" : {
@@ -11732,6 +11743,17 @@
         }
       },
       "extractionState" : "manual"
+    },
+    "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Bank hat die IBAN dieses Kontos nicht gesendet, und ihr FinTS-Server braucht die IBAN für diese Abfrage."
+          }
+        }
+      }
     },
     "The bank does not know Moneten yet. Banks take some weeks to accept a new app. Try again later." : {
       "localizations" : {

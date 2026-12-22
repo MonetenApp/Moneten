@@ -15,9 +15,11 @@ struct Command: Encodable {
 	/// The text of a newer bank list than the one in the jar of hbci4java, which the update key signed.
 	var bankList: String?
 
-	/// One account of a refresh and the first day to fetch. No day asks for the full history.
+	/// One account of a refresh and the first day to fetch. No day asks for the full history. The helper uses the IBAN
+	/// only when the bank sends none and it fits the account.
 	struct Period: Encodable, Equatable {
 		let id: String
+		let iban: String?
 		let from: String?
 	}
 }
@@ -224,6 +226,8 @@ struct Ask: Decodable {
 /// "loginReplaced" for the answer of the Deutsche Bank group that a new login replaced the login of the access, and
 /// "websiteLogin" for the answer of ING that it accepts the login only after a login on its website.
 /// "noJobs" marks an account that allows no job that the helper knows, so that `DKB` can name a card in its error.
+/// "noIBAN" and "orderNotBuilt" mark an order that the helper could not build, so the bank never got it.
+/// "sameAccount" marks an account of the bank that another account of the refresh names already.
 ///
 /// The codes are those of the FinTS return codes of the Deutsche Kreditwirtschaft
 /// (FinTS_Rueckmeldungscodes_2019-07-22): 9942 and 9340 a wrong PIN, 9930 a blocked PIN, 9933 a blocked
@@ -242,6 +246,15 @@ struct HelperError: Decodable, Equatable {
 	let text: String
 
 	var message: BankMessage { BankMessage(code: code, text: text) }
+
+	/// The text for the user: the text of the bank as it is, and the one of an order that was not built in the language of
+	/// the app.
+	var shownText: String {
+		switch failure {
+		case .ibanNotSent, .orderNotBuilt: failure.message
+		default: text
+		}
+	}
 
 	/// Whether the text of a 9931 reports a block that happened: it has a phrase of a finished block and no phrase of
 	/// attempts that remain, of a block to come, or of a denial. Every other text is a wrong PIN, which the project owner
@@ -280,6 +293,9 @@ struct HelperError: Decodable, Equatable {
 		case ("network", _), ("certificate", _): .network(text)
 		case ("unsupported", _): .unsupported(text)
 		case ("noJobs", _): .unsupported(text)
+		case ("noIBAN", _): .ibanNotSent
+		case ("orderNotBuilt", _): .orderNotBuilt
+		case ("sameAccount", _): HelperFailure.clash
 		case ("invalidChallenge", _): .invalidChallenge
 		case ("noTANMethod", _): .noTANMethod(message)
 		case ("approvalDeclined", _): .approvalDeclined(message)
@@ -368,7 +384,7 @@ struct AccountResult: Decodable {
 		let result = RefreshResult(balance: money, balanceDate: try balance?.date.map { try Self.day($0).date() }, transactions: fetched,
 			isComplete: transactions != nil && transactions?.from == nil, transactionFailure: transactionFailure, isPortfolio: securities == true,
 			holdings: try holdings?.map { try $0.holding(of: account, server: server) }, missesOlder: missesOlder)
-		let notices = errors.map { BankMessage(code: $0.code, text: $0.text, accountName: account.name) }
+		let notices = errors.map { BankMessage(code: $0.code, text: $0.shownText, accountName: account.name) }
 		return (.fetched(result), transactionFailure == nil ? notices : [])
 	}
 

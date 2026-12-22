@@ -50,7 +50,7 @@ struct AllDataTests {
 		try source.replaceParts(of: original.id, with: parts)
 		let file = try source.exportAllData(at: exportedAt).json()
 		let json = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
-		#expect(json["version"] as? Int == 4)
+		#expect(json["version"] as? Int == 5)
 		let entries = json["splitParts"] as? [[String: Any]] ?? []
 		#expect(entries.compactMap { $0["amount"] as? String } == ["-100.00", "-19.00"])
 		#expect(entries.compactMap { ($0["vat"] as? [String: Any])?["rate"] as? Int } == [1900, 1900])
@@ -105,7 +105,7 @@ struct AllDataTests {
 	func refreshErrorVersion() throws {
 		let file = try filledStore().exportAllData(at: exportedAt).json()
 		let json = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
-		#expect(json["version"] as? Int == 4)
+		#expect(json["version"] as? Int == 5)
 		let accounts = try #require(json["accounts"] as? [[String: Any]])
 		let error = try #require(accounts.compactMap { $0["refreshError"] as? [String: Any] }.first)
 		#expect(error["message"] == nil && error["code"] == nil)
@@ -471,12 +471,12 @@ struct AllDataTests {
 		#expect(text.contains(#""quantity" : "12.345""#))
 		#expect(text.contains(#""bookingDate" : "2026-11-02""#))
 		#expect(text.contains(#""exportedAt" : "2026-11-14T23:46:40.000Z""#))
-		#expect(text.contains(#""version" : 4"#))
+		#expect(text.contains(#""version" : 5"#))
 	}
 
 	/// "Decimal places of a token in the complete export": with 2 places for every code outside ISO 4217, these amounts
 	/// could not be stored at all (#581).
-	@Test("Token amounts have the places of their codes in the file, under version 4, and come back exactly")
+	@Test("Token amounts have the places of their codes in the file, under version 5, and come back exactly")
 	func tokenAmountsRoundTrip() throws {
 		defer { try? FileManager.default.removeItem(at: root) }
 		let source = try emptyStore("token-amounts-source")
@@ -491,7 +491,7 @@ struct AllDataTests {
 		let exported = try source.exportAllData(at: exportedAt)
 		let file = try exported.json()
 		let json = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
-		#expect(json["version"] as? Int == 4)
+		#expect(json["version"] as? Int == 5)
 		let entries = try #require(json["transactions"] as? [[String: Any]])
 		#expect(entries.compactMap { $0["amount"] as? String } == ["0.00012345", "0.004000", "-0.000000021"])
 		#expect((json["accounts"] as? [[String: Any]])?.first?["initialBalance"] as? String == "1.00000000")
@@ -523,7 +523,7 @@ struct AllDataTests {
 		#expect(exported.deletedTransactions.compactMap(\.fileIdentity).allSatisfy { $0.contains("8:-1500000") })
 		// The same file as version 3 wrote it, with 2 places for BTC and USDC.
 		var text = String(decoding: try exported.json(), as: UTF8.self)
-		for (new, old) in [(#""version" : 4"#, #""version" : 3"#), ("8:25000000", "2:25"), ("8:-1500000", "4:-150"),
+		for (new, old) in [(#""version" : 5"#, #""version" : 3"#), ("8:25000000", "2:25"), ("8:-1500000", "4:-150"),
 			(#""0.25000000""#, #""0.25""#), (#""-1.500000""#, #""-1.50""#)] {
 			#expect(text.contains(new))
 			text = text.replacingOccurrences(of: new, with: old)
@@ -580,10 +580,10 @@ struct AllDataTests {
 	@Test("A file of a newer format version is refused and names the need for a newer app")
 	func newerFormat() throws {
 		var json = try JSONSerialization.jsonObject(with: try filledStore().exportAllData(at: exportedAt).json()) as! [String: Any]
-		json["version"] = 5
-		#expect(throws: AllData.ReadError.newerVersion(5)) { try AllData(json: try JSONSerialization.data(withJSONObject: json)) }
-		#expect(AllData.ReadError.newerVersion(5).description
-			== "The file has format version 5, and this version of Moneten reads up to version 4. Install a newer version of Moneten to import it.")
+		json["version"] = 6
+		#expect(throws: AllData.ReadError.newerVersion(6)) { try AllData(json: try JSONSerialization.data(withJSONObject: json)) }
+		#expect(AllData.ReadError.newerVersion(6).description
+			== "The file has format version 6, and this version of Moneten reads up to version 5. Install a newer version of Moneten to import it.")
 		#expect(throws: AllData.ReadError.notAnExport) { try AllData(json: Data(#"{"format": "other", "version": 1}"#.utf8)) }
 	}
 

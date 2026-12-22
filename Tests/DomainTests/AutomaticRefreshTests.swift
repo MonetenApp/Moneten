@@ -62,6 +62,17 @@ struct AutomaticRefreshTests {
 		#expect(plan[Self.access]?.first?.since == Day(Self.eight).adding(days: -14))
 	}
 
+	@Test("The request of an account that its bank knows by its number holds the IBAN of the account in the app, also for the full history")
+	func requestHoldsIBAN() {
+		let iban = IBAN("DE02120300000000202051")
+		let giro = Account(position: 0, name: "Giro", kind: .giro, source: .bank, currency: "EUR", iban: iban, accessID: Self.access, remoteID: "202051")
+		let plan = Ledger(accounts: [giro, Self.account("Card")]).dueAccounts(at: Self.hours(24))[Self.access] ?? []
+		#expect(plan.map(\.remoteID) == ["202051", "R-Card"])
+		#expect(plan.map(\.iban) == [iban, nil])
+		let access = Access(source: .extension(id: "x"), bankName: "Musterbank", loginName: "erika77")
+		#expect(RefreshRequest(access: access, accounts: plan, enforced: true).accounts.map(\.iban) == [iban, nil])
+	}
+
 	@Test("A failed refresh is tried again one interval after the failure, not at every run")
 	func failure() {
 		let error = RefreshError(failure: .network("timeout"), date: Self.hours(3))

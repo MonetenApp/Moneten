@@ -28,6 +28,23 @@ final class MadeUpBank {
 	/// Changes the texts of the answers before their lengths are counted, for a login with other amounts.
 	private final UnaryOperator<String> edit;
 
+	/// What the bank sends of the IBAN of the current account: in the account data (HIUPD), and in the SEPA account data
+	/// (HKSPA), which it can leave out or send without a BIC.
+	boolean sendsIBAN = true, offersSepaAccounts = true, sendsBIC = true;
+	/// The bank leaves out the IBAN of the account data after the first balance.
+	boolean sendsIBANOnce;
+	/// The versions of the balance (HKSAL) that the bank offers, and whether each account with CAMT also allows MT940.
+	List<Integer> balanceVersions = List.of(5, 6);
+	boolean allowsMT940;
+	/// The bank refuses the balance.
+	boolean refusesBalance;
+	/// The entries of the account data for the number of the current account, in place of the one entry: subaccounts, or
+	/// accounts in two currencies with one number.
+	List<Entry> entries;
+
+	/// One entry of the account data: its subnumber and its IBAN, which both can be empty, and its currency.
+	record Entry(String subnumber, String iban, String currency) { }
+
 	MadeUpBank(Mode mode) {
 		this(mode, UnaryOperator.identity());
 	}
@@ -102,10 +119,17 @@ final class MadeUpBank {
 			case "HKSYN" -> a.add("HISYN", 4, to, "SYS?:4711815");
 			case "HKTAN" -> tan(a, segment, to);
 			case "HKTAB" -> a.add("HITAB", 4, to, "0+M:1::::::::::Erikas Handy:0171*****89");
-			case "HKSPA" -> a.add("HISPA", 1, to, "J:" + IBAN + ":BYLADEM1001:202051::280:" + CODE);
+			case "HKSPA" -> a.add("HISPA", 1, to, "J:" + IBAN + ":" + (sendsBIC ? "BYLADEM1001" : "") + ":202051::280:" + CODE);
 			case "HKSAL" -> {
-				String account = segment.get(1).get(0);
-				a.add("HISAL", 6, to, account + "::280:" + CODE + "+Girokonto Plus+EUR+" + edit.apply((account.equals("202051") ? "C:1234,56" : "D:46,12") + ":EUR:20261103:101559++500,:EUR"));
+				if (sendsIBANOnce) sendsIBAN = false;
+				if (refusesBalance) {
+					a.add("HIRMS", 2, to, "9010::Saldo nicht verf\u00fcgbar");
+					return;
+				}
+				// From version 7 on the order names the account by its IBAN.
+				int version = Integer.parseInt(segment.get(0).get(2));
+				String account = segment.get(1).get(0).equals(IBAN) ? "202051" : segment.get(1).get(0);
+				a.add("HISAL", version, to, (version < 7 ? account + "::280:" + CODE : String.join(":", segment.get(1))) + "+Girokonto Plus+EUR+" + edit.apply((account.equals("202051") ? "C:1234,56" : "D:46,12") + ":EUR:20261103:101559++500,:EUR"));
 			}
 			case "HKCAZ" -> a.add("HICAZ", 1, to, IBAN + ":BYLADEM1001:202051::280:" + CODE + "+" + CAMT_FORMAT + "+" + edited(camt(entry("46.12", "DBIT", "BOOK", "RE-2026-1001")
 				+ entry("1234.56", "CRDT", "BOOK", "RE-2026-1002"))) + "+" + edited(camt(entry("77.77", "DBIT", "PDNG", "RE-2026-1001"))));
@@ -132,24 +156,26 @@ final class MadeUpBank {
 
 	static final String CAMT_FORMAT = "urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08";
 
-	private static void parameters(Answer a, String to) {
+	private void parameters(Answer a, String to) {
 		a.add("HIBPA", 3, to, "78+280:" + CODE + "+Musterbank eG+3+1+300+9999");
 		a.add("HISHV", 3, to, "J+PIN:1:2");
-		a.add("HISALS", 5, to, "1+1");
-		a.add("HISALS", 6, to, "1+1+1");
+		for (int version : balanceVersions) a.add("HISALS", version, to, version == 5 ? "1+1" : version < 8 ? "1+1+1" : "1+1+1+N");
 		a.add("HIKAZS", 5, to, "1+1+360:J:N");
 		a.add("HICAZS", 1, to, "1+1+1+360:N:N:" + CAMT_FORMAT);
 		a.add("HIWPDS", 5, to, "1+1+J:N:N");
-		a.add("HISPAS", 1, to, "1+1+1+J:N:N:sepade?:xsd?:pain.001.001.03.xsd");
+		if (offersSepaAccounts) a.add("HISPAS", 1, to, "1+1+1+J:N:N:sepade?:xsd?:pain.001.001.03.xsd");
 		a.add("HITABS", 4, to, "1+1+1");
 		a.add("HITANS", 6, to, "1+1+1+J:N:0:921:2:mobileTAN:mobileTAN:1.0:smsTAN:6:1:TAN-Nummer:3:J:1:N:0:0:N:N:00:2:N:1");
 		a.add("HIPINS", 1, to, "1+1+1+5:20:6:Benutzername:Kundennummer:HKSAL:N:HKKAZ:N:HKCAZ:N:HKWPD:N:HKSPA:N:HKTAB:N");
 	}
 
-	private static void accounts(Answer a, String to) {
+	private void accounts(Answer a, String to) {
 		String user = escaped(USER);
 		a.add("HIUPA", 4, to, user + "+0+0+Erika Mustermann");
-		a.add("HIUPD", 6, to, "202051::280:" + CODE + "+" + IBAN + "+" + user + "+1+EUR+Erika Mustermann++Privatkonto++HKSAL:1+HKCAZ:1+HKSPA:1");
+		for (Entry e : entries != null ? entries : List.of(new Entry("", sendsIBAN ? IBAN : "", "EUR"))) {
+			a.add("HIUPD", 6, to, "202051:" + e.subnumber() + ":280:" + CODE + "+" + e.iban() + "+" + user + "+1+" + e.currency()
+				+ "+Erika Mustermann++Privatkonto++HKSAL:1+HKCAZ:1" + (allowsMT940 ? "+HKKAZ:1" : "") + "+HKSPA:1");
+		}
 		a.add("HIUPD", 6, to, "4711223344::280:" + CODE + "++" + user + "+1+EUR+Erika Mustermann++Privatkonto++HKSAL:1+HKKAZ:1");
 		a.add("HIUPD", 6, to, "7654321987::280:" + CODE + "++" + user + "+30+EUR+Erika Mustermann++Privatkonto++HKWPD:1");
 	}
