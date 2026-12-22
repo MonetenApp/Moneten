@@ -100,8 +100,8 @@ struct BankDataTests {
 	func header() throws {
 		let header = try #require(BankData.Header(Self.list))
 		#expect(header.serial == 20261117084700)
-		#expect(header.hbci4java == [4, 1, 17])
-		#expect(header.isAtLeast([4, 1, 17]) && header.isAtLeast([4, 1, 9]) && !header.isAtLeast([4, 1, 18]) && !header.isAtLeast([4, 2]))
+		#expect(header.hbci4java == [4, 1, 19])
+		#expect(header.isAtLeast([4, 1, 19]) && header.isAtLeast([4, 1, 9]) && !header.isAtLeast([4, 1, 20]) && !header.isAtLeast([4, 2]))
 		#expect(BankData.Header(Data("# serial=20261117084700\n12030000=x|||||||\n".utf8)) == nil)
 		#expect(BankData.Header(Data("12030000=x|||||||\n# serial=20261117084700\n# hbci4java=4.1.19\n".utf8)) == nil)
 		#expect(BankData.Header(Data("# serial=2026\n# hbci4java=4.1.19\n".utf8)) == nil)

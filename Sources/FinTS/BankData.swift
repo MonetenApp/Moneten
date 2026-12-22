@@ -62,7 +62,7 @@ enum BankData {
 			hbci4java = version
 		}
 
-		/// "4.1.19" as [4, 1, 17], which compare in order, or nil for anything else.
+		/// "4.1.19" as [4, 1, 19], which compare in order, or nil for anything else.
 		static func version(_ text: String) -> [Int]? {
 			let parts = text.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
 			guard !parts.isEmpty, parts.allSatisfy({ $0 != nil }) else { return nil }
