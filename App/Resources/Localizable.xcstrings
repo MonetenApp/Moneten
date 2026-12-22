@@ -7070,6 +7070,17 @@
         }
       }
     },
+    "Moneten could not read the answer of the bank." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moneten konnte die Antwort der Bank nicht lesen."
+          }
+        }
+      }
+    },
     "Moneten could not read these copies of the database, so the password has not been changed. Close the program that uses them, or move them to the Trash, and try again." : {
       "localizations" : {
         "de" : {
@@ -7091,6 +7102,17 @@
         }
       },
       "extractionState" : "manual"
+    },
+    "Moneten did not ask the bank for this account, because the connection ended before." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moneten hat dieses Konto bei der Bank nicht abgefragt, weil die Verbindung vorher endete."
+          }
+        }
+      }
     },
     "Moneten does not send it again and removes it at the next unlock. %@" : {
       "localizations" : {
@@ -11510,6 +11532,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Die Programmdatei von Moneten ist beschädigt. Legen Sie Moneten in den Papierkorb, laden Sie es erneut und installieren Sie es. Ihre Konten bleiben erhalten, weil Moneten seine Daten an einem anderen Ort speichert."
+          }
+        }
+      }
+    },
+    "The approval in the banking app took longer than the bank allows." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Freigabe in der Banking-App hat länger gedauert, als die Bank erlaubt."
           }
         }
       }

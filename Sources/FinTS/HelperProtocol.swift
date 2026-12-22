@@ -228,6 +228,8 @@ struct Ask: Decodable {
 /// "websiteLogin" for the answer of ING that it accepts the login only after a login on its website.
 /// "noJobs" marks an account that allows no job that the helper knows, so that `DKB` can name a card in its error.
 /// "noIBAN" and "orderNotBuilt" mark an order that the helper could not build, so the bank never got it.
+/// "unreadable" marks an order whose answer the helper could not read, "notAsked" an order that never went to the bank,
+/// because the connection ended before, and "approvalExpired" an approval that took longer than the bank allows.
 /// "sameAccount" marks an account of the bank that another account of the refresh names already, or for which the bank sent
 /// the data of the account with the same number in another currency. "ibanNotConfirmed" marks an account that an earlier build
 /// may have added with the IBAN of another subaccount.
@@ -250,11 +252,10 @@ struct HelperError: Decodable, Equatable {
 
 	var message: BankMessage { BankMessage(code: code, text: text) }
 
-	/// The text for the user: the text of the bank as it is, and the one of an order that was not built in the language of
-	/// the app.
+	/// The text for the user: the text of the bank as it is, and a sentence of the app in the language of the app.
 	var shownText: String {
 		switch failure {
-		case .ibanNotSent, .orderNotBuilt: failure.message
+		case .ibanNotSent, .orderNotBuilt, .answerNotRead, .notAsked, .approvalExpired: failure.message
 		default: text
 		}
 	}
@@ -298,6 +299,9 @@ struct HelperError: Decodable, Equatable {
 		case ("noJobs", _): .unsupported(text)
 		case ("noIBAN", _): .ibanNotSent
 		case ("orderNotBuilt", _): .orderNotBuilt
+		case ("unreadable", _): .answerNotRead
+		case ("notAsked", _): .notAsked
+		case ("approvalExpired", _): .approvalExpired
 		case ("sameAccount", _): HelperFailure.clash
 		case ("ibanNotConfirmed", _): .ibanNotConfirmed
 		case ("invalidChallenge", _): .invalidChallenge

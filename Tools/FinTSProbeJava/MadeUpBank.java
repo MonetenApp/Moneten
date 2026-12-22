@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BinaryOperator;
 import java.util.function.UnaryOperator;
 
 final class MadeUpBank {
@@ -75,6 +76,19 @@ final class MadeUpBank {
 	final Map<String, List<String>> refusals = new HashMap<>();
 	/// The segments with orders of each message, joined by " & ", as the bank got them.
 	final List<String> orders = new ArrayList<>();
+	/// Changes the fields of each segment of an answer, by its code, and the text of each statement, by the code "text",
+	/// before its length is counted. It makes an answer that does not read.
+	BinaryOperator<String> sends = (code, fields) -> fields;
+	/// The bank gives the next answer to an order with this code the number of another message.
+	String misnumbers = "";
+	/// The transactions in CAMT come in parts, and this answer is not the last one.
+	boolean moreCAMT;
+	/// The user approves in the banking app: the bank offers the method 922 of HKTAN 7 and allows this many questions for the
+	/// approval, each of which it answers with 3956 until `approvesAfter` of them came. Null for a TAN by text message.
+	Integer approvalRequests;
+	int approvesAfter;
+	/// How often the bank was asked whether the user approved.
+	int approvalQuestions;
 	/// How often a dialog asked for the bank parameters.
 	int parameterRequests;
 	/// An order that waits for the TAN of the user.
@@ -127,14 +141,14 @@ final class MadeUpBank {
 	}
 
 	/// The segments of an answer. FinTS puts the return codes HIRMG and HIRMS first, and numbers the segments from 2 on.
-	private static final class Answer {
+	private final class Answer {
 		private record Segment(String code, String tail) { }
 
 		private final List<Segment> segments = new ArrayList<>();
 
 		/// Adds the segment `code` in `version`, which answers the segment `to` of the request, or the whole message when `to` is empty.
 		void add(String code, int version, String to, String fields) {
-			segments.add(new Segment(code, ":" + version + (to.isEmpty() ? "" : ":" + to) + "+" + fields + "'"));
+			segments.add(new Segment(code, ":" + version + (to.isEmpty() ? "" : ":" + to) + "+" + sends.apply(code, fields) + "'"));
 		}
 
 		int count() {
@@ -158,7 +172,7 @@ final class MadeUpBank {
 	}
 
 	private String edited(String text) {
-		return binary(edit.apply(text));
+		return binary(sends.apply("text", edit.apply(text)));
 	}
 
 	/// The answer to one message, both without the Base64 of the transport.
@@ -182,6 +196,10 @@ final class MadeUpBank {
 			if (gone && orders.get(orders.size() - 1).contains("HKTAN")) throw new ConnectException("Connection refused");
 		}
 		for (List<List<String>> segment : asked) if (!refused(a, segment, asked)) answer(a, segment, asked, anonymous);
+		if (!misnumbers.isEmpty() && asked.stream().anyMatch(s -> Anonymizer.Message.code(s).equals(misnumbers))) {
+			misnumbers = "";
+			number = "99";
+		}
 		return message(a, number, encrypted);
 	}
 
@@ -210,7 +228,7 @@ final class MadeUpBank {
 		String to = segment.get(0).get(1);
 		switch (Anonymizer.Message.code(segment)) {
 			case "HKVVB" -> {
-				a.add("HIRMS", 2, to, "0020::Auftrag ausgef\u00fchrt" + (anonymous ? "" : "+3920::Zugelassene Verfahren f\u00fcr Erika Mustermann:921"));
+				a.add("HIRMS", 2, to, "0020::Auftrag ausgef\u00fchrt" + (anonymous ? "" : "+3920::Zugelassene Verfahren f\u00fcr Erika Mustermann:" + (approvalRequests == null ? "921" : "922")));
 				boolean asks = segment.get(1).get(0).equals("0");
 				if (asks) parameterRequests++;
 				if (!anonymous) logins++;
@@ -247,8 +265,11 @@ final class MadeUpBank {
 				a.add("HISAL", version, to, answered + "+Girokonto Plus+EUR+" + edit.apply((own != null ? own : account.equals("202051") ? "C:1234,56" : "D:46,12")
 					+ (own != null && own.matches(".*:[A-Z]{3}") ? "" : ":EUR") + ":20261103:101559++500,:EUR"));
 			}
-			case "HKCAZ" -> a.add("HICAZ", 1, to, segment.get(1).get(0) + ":BYLADEM1001:202051::280:" + CODE + "+" + CAMT_FORMAT + "+" + edited(owned(segment, camt(entry("46.12", "DBIT", "BOOK", "RE-2026-1001")
+			case "HKCAZ" -> {
+				if (moreCAMT) a.add("HIRMS", 2, to, "3040::Es liegen weitere Informationen vor:SEITE2-CAMT");
+				a.add("HICAZ", 1, to, segment.get(1).get(0) + ":BYLADEM1001:202051::280:" + CODE + "+" + CAMT_FORMAT + "+" + edited(owned(segment, camt(entry("46.12", "DBIT", "BOOK", "RE-2026-1001")
 				+ entry("1234.56", "CRDT", "BOOK", "RE-2026-1002")))) + "+" + edited(owned(segment, camt(entry("77.77", "DBIT", "PDNG", "RE-2026-1001")))));
+			}
 			case "HKKAZ" -> {
 				boolean second = segment.size() > 6;
 				if (!second) a.add("HIRMS", 2, to, "3040::Es liegen weitere Informationen vor:SEITE2-4711");
@@ -290,9 +311,18 @@ final class MadeUpBank {
 	/// The login with HKTAN: a TAN for the first one, and none for the later ones.
 	private void tan(Answer a, List<List<String>> segment, String to) {
 		boolean typed = segment.get(1).get(0).equals("2");
+		int version = Integer.parseInt(segment.get(0).get(2));
+		if (segment.get(1).get(0).equals("S")) {
+			typed = ++approvalQuestions > approvesAfter;
+			if (!typed) {
+				a.add("HIRMS", 2, to, "3956::Freigabe steht noch aus");
+				a.add("HITAN", version, to, "S++" + segment.get(5).get(0));
+				return;
+			}
+		}
 		if (waiting != null) {
 			a.add("HIRMS", 2, to, typed ? "0020::TAN g\u00fcltig" : "0030::Auftrag empfangen, bitte TAN eingeben");
-			a.add("HITAN", 6, to, typed ? "2++REF7788990" : "4++REF7788990+Bitte Auftrag 7788990 freigeben+++Erikas Handy");
+			a.add("HITAN", version, to, typed ? segment.get(1).get(0) + "++REF7788990" : "4++REF7788990+Bitte Auftrag 7788990 freigeben+++Erikas Handy");
 			if (!typed) return;
 			List<List<String>> order = new ArrayList<>(waiting);
 			order.set(0, List.of(order.get(0).get(0), to, order.get(0).get(2)));
@@ -303,7 +333,7 @@ final class MadeUpBank {
 		approved |= typed;
 		boolean free = approved && !asksTANForLogins;
 		a.add("HIRMS", 2, to, typed ? "0020::TAN g\u00fcltig" : free ? "3076::Starke Kundenauthentifizierung nicht notwendig" : "0030::Auftrag empfangen, bitte TAN eingeben");
-		a.add("HITAN", 6, to, typed ? "2++REF5544332" : free ? "4++noref+nochallenge" : "4++REF5544332+Bitte Auftrag 5544332 freigeben+++Erikas Handy");
+		a.add("HITAN", version, to, typed ? segment.get(1).get(0) + "++REF5544332" : free ? "4++noref+nochallenge" : "4++REF5544332+Bitte Auftrag 5544332 freigeben+++Erikas Handy");
 		// The accounts, which the bank held back until the TAN.
 		if (typed) accounts(a, to);
 	}
@@ -319,7 +349,8 @@ final class MadeUpBank {
 		a.add("HIWPDS", 5, to, "1+1+J:N:N");
 		if (offersSepaAccounts) a.add("HISPAS", 1, to, "1+1+1+J:" + (allowsNationalNumber ? "J" : "N") + ":N:sepade?:xsd?:pain.001.001.03.xsd");
 		a.add("HITABS", 4, to, "1+1+1");
-		a.add("HITANS", 6, to, "1+1+1+J:N:0:921:2:mobileTAN:mobileTAN:1.0:smsTAN:6:1:TAN-Nummer:3:J:1:N:0:0:N:N:00:2:N:1");
+		if (approvalRequests == null) a.add("HITANS", 6, to, "1+1+1+J:N:0:921:2:mobileTAN:mobileTAN:1.0:smsTAN:6:1:TAN-Nummer:3:J:1:N:0:0:N:N:00:2:N:1");
+		else a.add("HITANS", 7, to, "1+1+1+N:N:0:922:2:SealOne:Decoupled:1.0:Musterapp:::Freigabe in der App:3:N:1:N:0:0:N:N:00:0:N:1:" + approvalRequests + ":0:0:N:J");
 		String needtan = "HKSAL:N:HKKAZ:N:HKCAZ:N:HKWPD:N:HKSPA:N:HKTAB:N" + (cardOrders == null ? "" : ":DKKKU:N:HKKKU:N:HKKKS:N");
 		for (String order : saysTAN) needtan = needtan.replace(order + ":N", order + ":J");
 		a.add("HIPINS", 1, to, "1+1+1+5:20:6:Benutzername:Kundennummer:" + needtan);

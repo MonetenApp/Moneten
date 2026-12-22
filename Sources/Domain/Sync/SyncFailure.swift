@@ -64,6 +64,12 @@ public enum SyncFailure: Error, Sendable, Hashable {
 	case orderNotBuilt
 	/// An earlier build may have added the account with the IBAN of another subaccount, so it gets no data by this IBAN.
 	case ibanNotConfirmed
+	/// The bank answered an order for the account, but the app could not read the answer, so it stored nothing of it.
+	case answerNotRead
+	/// The connection ended before the app asked the bank for the account, so the next refresh asks for it.
+	case notAsked
+	/// The approval in the app of the bank did not come within the number of questions for it that the bank allows.
+	case approvalExpired
 	/// The login of an extension returned neither nothing, a message, nor a challenge.
 	case invalidLogin(extensionName: String)
 	/// ListAccounts of an extension returned something other than a list or a message.
@@ -121,7 +127,7 @@ public enum SyncFailure: Error, Sendable, Hashable {
 	/// cannot tell it apart from other messages.
 	public var mayAskForNewSetup: Bool {
 		switch self {
-		case .bank, .approvalDeclined, .challengeExpired, .invalidChallenge, .loginReplaced: true
+		case .bank, .approvalDeclined, .approvalExpired, .challengeExpired, .invalidChallenge, .loginReplaced: true
 		// The connectors stored these sentences as answers of the bank before #462, so they keep the answer of `bank`.
 		case .nothingSent, .invalidLogin, .noAccountList, .accountListedTwice, .hostNotAllowed: true
 		default: false
@@ -150,6 +156,7 @@ public enum SyncFailure: Error, Sendable, Hashable {
 		case let .approvalDeclined(m), let .noTANMethod(m): m
 		case let .noTANMethodOfBank(m, _): m
 		case .needsUser, .loginRejected, .challengeExpired, .invalidChallenge, .notRegistered, .notFetched, .offline, .network, .unsupported, .notSaved: nil
+		case .answerNotRead, .notAsked, .approvalExpired: nil
 		case .nothingSent, .ibanNotSent, .orderNotBuilt, .ibanNotConfirmed, .invalidLogin, .noAccountList, .accountListedTwice, .hostNotAllowed: nil
 		}
 	}
@@ -212,6 +219,12 @@ public enum SyncFailure: Error, Sendable, Hashable {
 			String(localized: "Moneten could not build the request for this account from the data that the bank sent.")
 		case .ibanNotConfirmed:
 			String(localized: "The bank does not confirm that this account has this IBAN. Choose “Look for New Accounts...” to see the accounts that the bank lists.")
+		case .answerNotRead:
+			String(localized: "Moneten could not read the answer of the bank.")
+		case .notAsked:
+			String(localized: "Moneten did not ask the bank for this account, because the connection ended before.")
+		case .approvalExpired:
+			String(localized: "The approval in the banking app took longer than the bank allows.")
 		case let .invalidLogin(name):
 			String(localized: "The login of \(name) returned a value that is not valid.")
 		case let .noAccountList(name):
@@ -250,6 +263,7 @@ extension SyncFailure: Codable {
 		case approvalDeclined, challengeExpired, invalidChallenge, notRegistered, noTANMethod, noTANMethodOfBank, notFetched, bank
 		case offline, network, unsupported, notSaved
 		case nothingSent, ibanNotSent, orderNotBuilt, ibanNotConfirmed, invalidLogin, noAccountList, accountListedTwice, hostNotAllowed
+		case answerNotRead, notAsked, approvalExpired
 	}
 
 	private var reason: Reason {
@@ -278,6 +292,9 @@ extension SyncFailure: Codable {
 		case .ibanNotSent: .ibanNotSent
 		case .orderNotBuilt: .orderNotBuilt
 		case .ibanNotConfirmed: .ibanNotConfirmed
+		case .answerNotRead: .answerNotRead
+		case .notAsked: .notAsked
+		case .approvalExpired: .approvalExpired
 		case .invalidLogin: .invalidLogin
 		case .noAccountList: .noAccountList
 		case .accountListedTwice: .accountListedTwice
@@ -344,6 +361,9 @@ extension SyncFailure: Codable {
 		case .ibanNotSent: .ibanNotSent
 		case .orderNotBuilt: .orderNotBuilt
 		case .ibanNotConfirmed: .ibanNotConfirmed
+		case .answerNotRead: .answerNotRead
+		case .notAsked: .notAsked
+		case .approvalExpired: .approvalExpired
 		case .invalidLogin: .invalidLogin(extensionName: try extensionName())
 		case .noAccountList: .noAccountList(extensionName: try extensionName())
 		case .accountListedTwice: .accountListedTwice(extensionName: try extensionName(), accountNumber: try c.decode(String.self, forKey: .accountNumber),

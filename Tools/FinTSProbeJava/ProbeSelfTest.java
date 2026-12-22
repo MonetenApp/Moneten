@@ -609,6 +609,8 @@ final class ProbeSelfTest {
 	/// (`challenges`), and the state that it stored (`lastState`). The first run starts from the state `stored`, when a check sets it before.
 	static List<String> lines = List.of(), asked = new ArrayList<>(), challenges = new ArrayList<>();
 	static String stored, lastState;
+	/// The user cancels the refresh at the next TAN.
+	static boolean cancels;
 
 	/// With `named`, each order also shows the account as the bank gets it.
 	static List<String> dialogs(MadeUpBank bank, int runs, boolean named, Object... accounts) throws Exception {
@@ -641,7 +643,8 @@ final class ProbeSelfTest {
 				String ask(Map<String, Object> request) {
 					request.put("id", ++lastID);
 					asked.add(FinTSHelper.string(request, "kind"));
-					if ("tan".equals(request.get("kind"))) challenges.add(request.get("purpose") + (Boolean.TRUE.equals(request.get("history")) ? " older transactions" : ""));
+					if (cancels && "tan".equals(request.get("kind"))) throw new org.kapott.hbci.exceptions.AbortedException("canceled");
+				if ("tan".equals(request.get("kind"))) challenges.add(request.get("purpose") + (Boolean.TRUE.equals(request.get("history")) ? " older transactions" : ""));
 					return switch (FinTSHelper.string(request, "kind")) {
 						case "tanMethod" -> "921";
 						case "tanMedium" -> "Erikas Handy";

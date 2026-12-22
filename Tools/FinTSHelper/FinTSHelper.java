@@ -82,6 +82,7 @@ import javax.net.ssl.X509ExtendedTrustManager;
 import org.kapott.hbci.GV.GVKreditkartenSaldoHK;
 import org.kapott.hbci.GV.GVKreditkartenUmsatzDK;
 import org.kapott.hbci.GV.GVKreditkartenUmsatzHK;
+import org.kapott.hbci.GV.GVTAN2Step;
 import org.kapott.hbci.GV.HBCIJob;
 import org.kapott.hbci.GV.HBCIJobImpl;
 import org.kapott.hbci.GV_Result.GVRKUms;
@@ -92,6 +93,7 @@ import org.kapott.hbci.GV_Result.GVRWPDepotList;
 import org.kapott.hbci.GV_Result.HBCIJobResult;
 import org.kapott.hbci.callback.AbstractHBCICallback;
 import org.kapott.hbci.dialog.DialogContext;
+import org.kapott.hbci.dialog.KnownReturncode;
 import org.kapott.hbci.dialog.DialogEvent;
 import org.kapott.hbci.dialog.HBCIDialogEnd;
 import org.kapott.hbci.exceptions.AbortedException;
@@ -154,6 +156,8 @@ public class FinTSHelper {
 			super("the user canceled the challenge for older transactions");
 		}
 	}
+
+	static final String APPROVAL_EXPIRED = "The approval in the banking app took longer than the bank allows.";
 
 	/// A masked diagnostic on stderr.
 	static void diagnostic(String text) {
@@ -738,14 +742,50 @@ public class FinTSHelper {
 		/// the download.
 		boolean jobsSent;
 
-		/// The orders of this dialog went to the bank before, so none goes twice in it.
-		boolean ordersRepeated;
+		/// The dialog of the orders, and the text of its last answer, or null while the bank sent none, for `UnreadableAnswer`.
+		private DialogContext orders;
+		private String answer;
+		/// The callback of the run, which knows the orders. The probe runs without one.
+		Callback callback;
 
-		/// Whether hbci4java sends an order again with HKTAN, once, because the bank answered it without HKTAN with 9075.
+		/// Whether hbci4java sends an order again with HKTAN, once, because the bank answered it without HKTAN with 9075. An
+		/// order that went to the bank in the dialog before does not go twice in this one. hbci4java asks before it reads the
+		/// result of an order, so this is also the place to look at an answer that does not read.
 		@Override
 		public boolean shouldRetryWithTan(HBCIJobImpl task, HBCIMsgStatus status, int segment) {
-			return !ordersRepeated && super.shouldRetryWithTan(task, status, segment);
+			if (callback != null && callback.reads(task)) {
+				UnreadableAnswer.message(callback.lastOrder, status, answer, orders);
+				if (UnreadableAnswer.marked(callback.lastOrder.getJobResult()) || callback.repeatedOrders.contains(task)) return false;
+			}
+			return super.shouldRetryWithTan(task, status, segment);
 		}
+
+		/// The number of times that the app may ask the bank whether the user approved, or null for no limit, which FinTS
+		/// writes as 0 and hbci4java takes for "never".
+		@Override
+		public Integer getDecoupledMaxRefreshes() {
+			Integer most = super.getDecoupledMaxRefreshes();
+			return most == null || most == 0 ? null : most;
+		}
+
+		/// Asks for the approval once more, or fails with an error of its own once the bank allows no further question.
+		/// `approvalEnd` keeps the reason, because hbci4java wraps it into the error of the order.
+		@Override
+		public boolean shouldPerformDecoupledRefresh(HBCIStatus status) {
+			Integer most = getDecoupledMaxRefreshes();
+			try {
+				if (status != null && most != null && decoupledRefreshes >= most && KnownReturncode.W3956.searchReturnValue(status.getWarnings()) != null) {
+					throw new Failure("approvalExpired", null, APPROVAL_EXPIRED);
+				}
+				return super.shouldPerformDecoupledRefresh(status);
+			} catch (RuntimeException e) {
+				approvalEnd = e;
+				throw e;
+			}
+		}
+
+		/// Why the wait for an approval ended without the bank: it took too long, or the user canceled or chose otherwise.
+		RuntimeException approvalEnd;
 
 		/// The dialog whose last message the bank answered, until it ends. After a change of the TAN
 		/// method or a canceled challenge for older transactions hbci4java leaves it open at the bank, where a
@@ -769,7 +809,10 @@ public class FinTSHelper {
 			}
 			// Recorded before hbci4java handles the answer, because a change of the method throws there.
 			if (event == DialogEvent.MSG_SENT && present(ctx.getDialogId()) && !"0".equals(ctx.getDialogId())) open = ctx;
-			if (event == DialogEvent.JOBS_CREATED) jobsSent = true;
+			if (event == DialogEvent.JOBS_CREATED) {
+				jobsSent = true;
+				orders = ctx;
+			}
 			if (event == DialogEvent.MSG_SENT && block == null) {
 				HBCIRetVal w = blocking(ctx.getMsgStatus());
 				if (w != null) block = new Failure(kind(w.code, w.text), w.code, Out.withoutSecrets(w.text));
@@ -883,8 +926,10 @@ public class FinTSHelper {
 		/// The orders of the refresh that ask for the full history of an account, so that their challenge may be for
 		/// transactions older than 90 days.
 		final Set<HBCIJob> fullHistory = Collections.newSetFromMap(new IdentityHashMap<>());
-		/// The order that hbci4java sent last. A challenge of the download is for it.
+		/// The order that hbci4java sent last, or whose answer it reads. A challenge of the download is for it.
 		HBCIJob lastOrder;
+		/// The orders that hbci4java began to send, and the ones of the second dialog that the bank got in the first one.
+		final Set<HBCIJob> sentOrders = Collections.newSetFromMap(new IdentityHashMap<>()), repeatedOrders = Collections.newSetFromMap(new IdentityHashMap<>());
 		/// The user canceled the challenge for older transactions. Every request after it ends the dialog.
 		boolean skipHistory;
 		/// The next dialog asks for the last 90 days in place of the full history.
@@ -949,6 +994,18 @@ public class FinTSHelper {
 			}
 		}
 
+		/// Notes the order whose answer hbci4java reads next. The answer to HKTAN is for the order that it belongs to, and not
+		/// always for the one sent last: while an approval waits, hbci4java sends the other orders before it asks the bank
+		/// again. False for a request that is no order of the refresh.
+		boolean reads(HBCIJobImpl<?> task) {
+			for (HBCIJob job : jobs.keySet()) {
+				if (job != task && !(task instanceof GVTAN2Step tan && job instanceof HBCIJobImpl<?> order && tan.belongToTask(order))) continue;
+				lastOrder = job;
+				return true;
+			}
+			return false;
+		}
+
 		/// Ends the dialog when the user changed the TAN method or canceled the challenge for older transactions,
 		/// also when hbci4java kept the exception of the callback in a status instead of throwing it.
 		void checkSwitch() {
@@ -971,6 +1028,8 @@ public class FinTSHelper {
 			if (skipHistory) narrowed = true;
 			skipHistory = false;
 			fullHistory.clear();
+			sentOrders.clear();
+			repeatedOrders.clear();
 			lastOrder = null;
 			lastApproval = null;
 			approvalAsked = false;
@@ -1109,6 +1168,11 @@ public class FinTSHelper {
 					}
 					Inbox.check();
 				}
+				// Whether hbci4java ignores an error in the result of an order. An empty answer means yes.
+				case HAVE_ERROR -> {
+					if (lastOrder == null || passport instanceof Passport p && p.approvalEnd != null) set(retData, "no");
+					else UnreadableAnswer.result(lastOrder, msg);
+				}
 				case HAVE_INST_MSG -> send(message("notice", "text", Out.withoutSecrets(msg)));
 				default -> diagnostic("FinTSHelper: callback " + reason + " not handled");
 			}
@@ -1118,6 +1182,12 @@ public class FinTSHelper {
 		public void status(HBCIPassport passport, int statusTag, Object[] o) {
 			if (statusTag == STATUS_MSG_SEND || statusTag == STATUS_MSG_RAW_RECV_ENCRYPTED) send(message("alive"));
 			if (statusTag == STATUS_DIALOG_END_DONE && passport instanceof Passport p) p.open = null;
+			if (passport instanceof Passport p) {
+				// An answer whose envelope does not read has no text.
+				if (statusTag == STATUS_MSG_SEND) p.answer = null;
+				if (statusTag == STATUS_MSG_RAW_RECV_ENCRYPTED) p.answer = "";
+				if (statusTag == STATUS_MSG_RAW_RECV) p.answer = String.valueOf(o[0]);
+			}
 			// A new dialog: the messages of the dialogs before it say nothing about its PIN.
 			if (statusTag == STATUS_DIALOG_INIT) {
 				pinErrors.clear();
@@ -1125,7 +1195,10 @@ public class FinTSHelper {
 			}
 			if (statusTag != STATUS_SEND_TASK || o == null || o.length == 0) return;
 			Integer index = jobs.get(o[0]);
-			if (index != null) lastOrder = (HBCIJob) o[0];
+			if (index != null) {
+				lastOrder = (HBCIJob) o[0];
+				sentOrders.add(lastOrder);
+			}
 			if (index == null || index <= lastProgress) return;
 			withdrawApproval();
 			lastProgress = index;
@@ -1710,11 +1783,30 @@ public class FinTSHelper {
 		return all;
 	}
 
-	/// The error of a job, or of the message when the job has none.
+	/// Whether the result of a job counts: the bank carried the job out, and its answer reads.
+	static boolean reads(HBCIJobResult result) {
+		return result.isOK() && !UnreadableAnswer.marked(result);
+	}
+
+	/// Whether the dialog ended before the bank sent the last part (3040) of the answer of a job. A part that does not read
+	/// is an error of its own.
+	static boolean incomplete(HBCIJob job) {
+		return !UnreadableAnswer.marked(job.getJobResult()) && ((HBCIJobImpl<?>) job).redo() != null;
+	}
+
+	/// The error of rows that hbci4java read and that the helper cannot use, such as one without a date.
+	static Map<String, Object> unread(RuntimeException e) {
+		StackTraceElement[] at = e.getStackTrace();
+		diagnostic("FinTSHelper: an answer does not read: " + e.getClass().getSimpleName() + (at.length == 0 ? "" : " at " + at[0]));
+		return message("error", "kind", "unreadable", "text", UnreadableAnswer.TEXT);
+	}
+
+	/// The error of a job, or of the message when the job has none. A refusal of the bank comes before what the helper noted.
 	static Map<String, Object> problem(HBCIJobResult result) {
 		HBCIRetVal r = relevant(errors(result.getJobStatus(), result.getGlobStatus()));
 		if (r != null) return message("error", "kind", kind(r.code, r.text), "code", r.code, "text", Out.withoutSecrets(r.text));
-		return message("error", "text", "The bank did not answer the request.");
+		Map<String, Object> marked = UnreadableAnswer.error(result);
+		return marked != null ? marked : message("error", "text", "The bank did not answer the request.");
 	}
 
 	/// The meaning of an error that only the helper knows: an app that the user blocked in the online banking of a
@@ -2340,12 +2432,19 @@ public class FinTSHelper {
 		callback.withdrawApproval();
 		callback.checkSwitch();
 		requireLogin(status);
-		all = CommerzbankGroup.again(handle, passport, all, callback);
+		all = SecondDialog.run(handle, passport, all, callback, status);
 		for (Jobs jobs : all) {
 			HBCIJob statements = jobs.statements(), card = jobs.card(), holdings = jobs.holdings();
 			if (card != null) {
 				send(alone(jobs.id(), () -> {
-					Map<String, Object> result = card(jobs.id(), jobs.from(), card.getJobResult(), ((HBCIJobImpl) card).redo() != null, jobs.currency());
+					Map<String, Object> result;
+					try {
+						result = card(jobs.id(), jobs.from(), card.getJobResult(), incomplete(card), jobs.currency());
+					} catch (RuntimeException e) {
+						// The balance of an order of its own stays when the rows do not read.
+						if (incomplete(card) || jobs.balance() == null || !reads(jobs.balance().getJobResult())) throw e;
+						result = message("result", "account", jobs.id(), "errors", List.of(unread(e)));
+					}
 					if (jobs.balance() != null) addBalance(result, (GVRSaldoReq) jobs.balance().getJobResult());
 					addErrors(result, jobs.unbuilt());
 					return checkAccount(result, jobs.balance(), jobs.account(), accounts);
@@ -2353,13 +2452,13 @@ public class FinTSHelper {
 				continue;
 			}
 			if (holdings != null) {
-				send(alone(jobs.id(), () -> value(jobs.id(), (GVRWPDepotList) holdings.getJobResult(), ((HBCIJobImpl) holdings).redo() != null, jobs.currency(),
+				send(alone(jobs.id(), () -> value(jobs.id(), (GVRWPDepotList) holdings.getJobResult(), incomplete(holdings), jobs.currency(),
 					bondsAsUnits(passport.getHost()))));
 				continue;
 			}
 			send(alone(jobs.id(), () -> {
 				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
-					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && ((HBCIJobImpl) statements).redo() != null);
+					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && incomplete(statements));
 				addErrors(result, jobs.unbuilt());
 				return checkAccount(result, jobs.balance(), jobs.account(), accounts);
 			}));
@@ -2380,8 +2479,12 @@ public class FinTSHelper {
 
 	/// The balance of an account, or of a card, whose raw data `CardBalanceJob` leaves to `cardBalance`. Null without one.
 	static Map<String, Object> balance(GVRSaldoReq answer) {
-		if (!answer.isOK()) return null;
-		if (answer.getEntries().length == 0) return cardBalance(answer.getResultData(), null);
+		if (!reads(answer)) return null;
+		if (answer.getEntries().length == 0) {
+			Map<String, Object> balance = cardBalance(answer.getResultData(), null);
+			if (balance == null && hasCardBalance(answer.getResultData())) UnreadableAnswer.mark(answer, "unreadable", null, UnreadableAnswer.TEXT);
+			return balance;
+		}
 		GVRSaldoReq.Info info = answer.getEntries()[0];
 		if (info.ready == null) return null;
 		Value v = info.ready.value;
@@ -2402,7 +2505,7 @@ public class FinTSHelper {
 	/// `bondsAsUnits` that the server is one of `BONDS_AS_UNITS`.
 	static Map<String, Object> value(String id, GVRWPDepotList list, boolean incomplete, String currency, boolean bondsAsUnits) {
 		if (incomplete) throw new Failure(null, "3040", "The bank sent only part of the securities account, so nothing of this account was stored.");
-		if (!list.isOK()) return message("result", "account", id, "errors", List.of(problem(list)));
+		if (!reads(list)) return message("result", "account", id, "errors", List.of(problem(list)));
 		BigDecimalValue zero = new BigDecimalValue(BigDecimal.ZERO, present(currency) ? currency.trim() : "EUR");
 		GVRWPDepotList.Entry[] statement = list.getEntries();
 		HBCIRetVal[] notes = list.getJobStatus().getWarnings();
@@ -2619,7 +2722,8 @@ public class FinTSHelper {
 		try {
 			return message.get();
 		} catch (RuntimeException e) {
-			Map<String, Object> failed = failure(e);
+			// An error of the helper has its own text. The text of any other one can quote the answer.
+			Map<String, Object> failed = e instanceof Failure ? failure(e) : unread(e);
 			failed.put("type", "accountFailed");
 			failed.put("account", id);
 			return failed;
@@ -2637,11 +2741,17 @@ public class FinTSHelper {
 			if (balance == null) errors.add(problem(balanceResult));
 		}
 		if (statementsResult != null) {
-			if (statementsResult.isOK()) {
-				List<Object> rows = new ArrayList<>();
-				addRows(rows, statementsResult.getFlatData(), false, originals(statementsResult, false));
-				addRows(rows, statementsResult.getFlatDataUnbooked(), true, originals(statementsResult, true));
-				transactions = message("transactions", "from", from, "rows", rows);
+			if (reads(statementsResult)) {
+				try {
+					List<Object> rows = new ArrayList<>();
+					addRows(rows, statementsResult.getFlatData(), false, originals(statementsResult, false));
+					addRows(rows, statementsResult.getFlatDataUnbooked(), true, originals(statementsResult, true));
+					transactions = message("transactions", "from", from, "rows", rows);
+				} catch (RuntimeException e) {
+					// A row that does not read leaves the balance.
+					if (balance == null) throw e;
+					errors.add(unread(e));
+				}
 			} else {
 				errors.add(problem(statementsResult));
 			}
@@ -2672,7 +2782,7 @@ public class FinTSHelper {
 	/// accounts of the login.
 	static Map<String, Object> card(String id, String from, HBCIJobResult statement, boolean incomplete, String currency) {
 		if (incomplete) throw new Failure(null, "3040", "The bank sent only part of the transactions, so nothing of this account was stored.");
-		if (!statement.isOK()) return message("result", "account", id, "errors", List.of(problem(statement)));
+		if (!reads(statement)) return message("result", "account", id, "errors", List.of(problem(statement)));
 		Properties data = statement.getResultData();
 		boolean common = statement instanceof GVRKreditkartenUmsatzHK;
 		Map<String, Object> result = message("result", "account", id, "balance", cardBalance(data, currency),
@@ -2802,6 +2912,10 @@ public class FinTSHelper {
 		return amount;
 	}
 
+	private static boolean hasCardBalance(Properties data) {
+		return parts(data).stream().anyMatch(part -> data.getProperty(part + ".balance.value") != null);
+	}
+
 	/// The balance of the first part of the answer that has one, which is the amount that the user owes on the card
 	/// when it is negative.
 	static Map<String, Object> cardBalance(Properties data, String currency) {
@@ -2874,6 +2988,9 @@ public class FinTSHelper {
 		try {
 			passport.setHost(callback.host);
 			passport.setPort(callback.port);
+			passport.callback = callback;
+			// hbci4java asks the callback (HAVE_ERROR) before an answer that does not read ends the dialog.
+			HBCIUtils.setParam("client.errors.ignoreJobResultStoreErrors", "callback");
 			handle = open.apply(passport);
 			loggedIn(type, command, callback, handle, passport);
 			return true;

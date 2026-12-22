@@ -1372,6 +1372,108 @@ The app SHALL fetch all accounts of one login that are due in a refresh inside o
 - **THEN** the user enters one TAN
 - **AND** all three accounts are refreshed
 
+### Requirement: Keep the other accounts when an answer does not read
+
+The app SHALL fetch every other account of a refresh when it cannot read one answer of the bank, in the same dialog as long as the bank keeps the dialog open.
+
+#### Scenario: Balance without its date
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot" in one dialog
+- **WHEN** the bank answers the balance request of "Savings" without the date of the balance
+- **THEN** "Giro" shows its new balance of 1.234,56 € and "Depot" its new value of 14.200,00 €
+- **AND** the bank sees one login, and the user approves nothing
+
+#### Scenario: Two answers in one refresh
+
+- **GIVEN** a refresh of "Giro", "Holiday", and "Card" in one dialog
+- **WHEN** the CAMT document of "Giro" ends early and the balance of "Holiday" has no date
+- **THEN** "Card" shows its new balance of -87,20 €
+
+### Requirement: Say that an answer does not read
+
+The app SHALL store nothing of an answer that it cannot read, and say on the account "Moneten could not read the answer of the bank."
+
+#### Scenario: Transactions that do not read
+
+- **GIVEN** "Giro" has 12 transactions, and its last refresh was on 09.11.2026
+- **WHEN** a refresh on 10.11.2026 gets a CAMT document with 3 transactions for "Giro" that ends early
+- **THEN** "Giro" keeps its 12 transactions and shows "Moneten could not read the answer of the bank."
+- **AND** the next refresh asks for the transactions since the refresh of 09.11.2026 again
+
+#### Scenario: Answer that does not read with a refusal
+
+- **WHEN** the bank answers the balance request of "Giro" with a balance without its date, the code 9930, and the text "Zugang gesperrt"
+- **THEN** "Giro" shows that the bank blocked the access with the text "Zugang gesperrt"
+
+### Requirement: Keep the part of an account that reads
+
+The app SHALL store the balance or the transactions of an account when it can read only one of the two.
+
+#### Scenario: Balance that does not read
+
+- **GIVEN** "Giro" shows the balance of 500,00 € from 09.11.2026
+- **WHEN** a refresh on 10.11.2026 gets 3 new transactions of "Giro" and a balance without its date
+- **THEN** "Giro" shows the 3 transactions and keeps the balance of 500,00 € from 09.11.2026
+- **AND** the app shows a notice that names "Giro" and says "Moneten could not read the answer of the bank."
+
+#### Scenario: Transactions that do not read beside a balance
+
+- **GIVEN** the last refresh of "Savings" was on 08.11.2026
+- **WHEN** a refresh on 11.11.2026 gets the balance of 2.750,00 € and an MT940 statement that does not read
+- **THEN** "Savings" shows the balance of 2.750,00 € and an error
+- **AND** the time of its last successful refresh stays on 08.11.2026
+
+### Requirement: Send orders that never went out in a second dialog
+
+The app SHALL send the orders of a refresh that never went out, because an answer that does not read ended the dialog, once in a second dialog.
+
+#### Scenario: Answer that ends the dialog
+
+- **GIVEN** a refresh of "Giro" and "Savings" in one dialog
+- **WHEN** the answer to the balance request of "Giro" has the number of another message, which ends the dialog
+- **THEN** the app logs in a second time and sends the transaction request of "Giro" and both requests of "Savings"
+- **AND** it does not send the balance request of "Giro" again
+
+#### Scenario: Second dialog ends early too
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot", whose first dialog ended at an answer for "Giro"
+- **WHEN** the second dialog ends at an answer for "Savings" before the app asked for "Depot"
+- **THEN** the app starts no third dialog
+- **AND** "Depot" shows "Moneten did not ask the bank for this account, because the connection ended before."
+
+### Requirement: No second dialog after a refusal
+
+The app SHALL start no second dialog after the bank refused the PIN or blocked the access, after the user canceled, or without a network connection.
+
+#### Scenario: Block in the first dialog
+
+- **GIVEN** a refresh of "Giro" and "Savings" at `fints.comdirect.de`
+- **WHEN** comdirect asks to send the transaction request of "Giro" again and answers the one of "Savings" with the code 9930
+- **THEN** the bank sees one login
+
+#### Scenario: Cancel in the first dialog
+
+- **GIVEN** a refresh of "Giro" and "Depot"
+- **WHEN** the user cancels the approval for the balance of "Giro"
+- **THEN** the app sends no request for "Depot" and does not log in again
+
+### Requirement: Say that an approval took too long
+
+The app SHALL say "The approval in the banking app took longer than the bank allows." when the user did not approve before the bank allows no further question for the approval.
+
+#### Scenario: Approval of an order that never comes
+
+- **GIVEN** the bank allows 3 questions for an approval
+- **WHEN** the bank asks for an approval of the balance of "Giro", and the user approves nothing
+- **THEN** the app shows that text for "Giro"
+- **AND** "Depot", which needs no approval, shows its new value
+
+#### Scenario: Bank without a limit
+
+- **GIVEN** the bank sets the number of questions to 0, which means no limit
+- **WHEN** the user approves the login after the fourth question
+- **THEN** the refresh goes on
+
 ### Requirement: Show notices of the bank
 
 The app SHALL show a notice that the bank sends through FinTS, such as planned maintenance, in a window titled "Notice" with the name of the bank and the text of the bank when the refresh ends. A notice about one account also names the account and the code of the bank. Each notice is shown once until the app locks. A notice of an automatic refresh waits until a refresh that the user started ends or the main window comes forward.
@@ -1504,7 +1606,7 @@ The app SHALL read the bank parameters again in the first refresh with another v
 
 ### Requirement: Send a request to comdirect again when comdirect asks for it
 
-The app SHALL send a request of a refresh to the FinTS server `fints.comdirect.de` a second time, once, in a dialog of its own, when comdirect answers it with a text that contains "Bitte senden Sie die Anfrage erneut" and the request needs no TAN. A request needs no TAN when the PIN/TAN parameters of the bank mark it so and it asks for no full history. Any other request, and a second answer with that text in an error, fails its account with the text of the bank.
+The app SHALL send a request of a refresh to the FinTS server `fints.comdirect.de` a second time, once, in a second dialog, when comdirect answers it with a text that contains "Bitte senden Sie die Anfrage erneut" and the request needs no TAN. A request needs no TAN when the PIN/TAN parameters of the bank mark it so and it asks for no full history. Any other request, and a second answer with that text in an error, fails its account with the text of the bank.
 
 #### Scenario: Second answer succeeds
 
@@ -1542,7 +1644,7 @@ The app SHALL send a request of a refresh to the FinTS server `fints.comdirect.d
 
 ### Requirement: Keep the other accounts when the second request to comdirect fails
 
-The app SHALL fail only the accounts with a request in the second dialog with comdirect when that dialog fails, and keep the answers of the first dialog for the other accounts of the refresh.
+The app SHALL fail only the accounts with a request that comdirect asked to send again when the second dialog fails, and keep the answers of the first dialog for the other accounts of the refresh.
 
 #### Scenario: Second dialog fails
 
