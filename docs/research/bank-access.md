@@ -68,7 +68,7 @@ The product registration number arrived on 11 November 2026. The FinTSProbe of i
 The probe asks a bank for its parameters in an anonymous dialog (issue #650). It needs no login and no PIN, only the product ID, which the first line takes from the login Keychain without showing it:
 
 ```sh
-export FINTS_PRODUCT_ID="$(security find-generic-password -s 'Moneten FinTS product ID' -a moneten -w)"
+export FINTS_PRODUCT_ID="$(security find-generic-password -s 'Moneten FinTS product ID' -w)"
 scripts/fints-probe-java.sh --anonymous --bank-code 12030000
 ```
 
