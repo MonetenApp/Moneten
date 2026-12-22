@@ -2,7 +2,7 @@
 
 This page lists what ships in each release. The specs in [openspec/changes](../openspec/changes/) define the behavior. The GitHub issues track the work. Run `python3 scripts/roadmap.py` to regenerate this page from both.
 
-The project has 59 changes with 1391 requirements. A change leaves this page when its code is merged and the change is archived into [openspec/specs](../openspec/specs/).
+The project has 59 changes with 1394 requirements. A change leaves this page when its code is merged and the change is archived into [openspec/specs](../openspec/specs/).
 
 ## v0.1 Read
 
@@ -29,7 +29,7 @@ Fetch, categorize, and understand your money. Read-only.
 | [add-encrypted-database](../openspec/changes/add-encrypted-database/proposal.md) | `database-encryption` | 25 | [#2](https://github.com/MonetenApp/Moneten/issues/2), [#4](https://github.com/MonetenApp/Moneten/issues/4), [#26](https://github.com/MonetenApp/Moneten/issues/26), [#335](https://github.com/MonetenApp/Moneten/issues/335) |
 | [add-extension-developer-tools](../openspec/changes/add-extension-developer-tools/proposal.md) | `extension-developer-tools` | 19 | [#16](https://github.com/MonetenApp/Moneten/issues/16), [#17](https://github.com/MonetenApp/Moneten/issues/17), [#105](https://github.com/MonetenApp/Moneten/issues/105) |
 | [add-file-import](../openspec/changes/add-file-import/proposal.md) | `transaction-import` | 39 | [#22](https://github.com/MonetenApp/Moneten/issues/22), [#23](https://github.com/MonetenApp/Moneten/issues/23) |
-| [add-fints-banking](../openspec/changes/add-fints-banking/proposal.md) | `fints-banking` | 53 | [#9](https://github.com/MonetenApp/Moneten/issues/9), [#10](https://github.com/MonetenApp/Moneten/issues/10), [#11](https://github.com/MonetenApp/Moneten/issues/11), [#12](https://github.com/MonetenApp/Moneten/issues/12), [#13](https://github.com/MonetenApp/Moneten/issues/13), [#230](https://github.com/MonetenApp/Moneten/issues/230), [#235](https://github.com/MonetenApp/Moneten/issues/235), [#650](https://github.com/MonetenApp/Moneten/issues/650) |
+| [add-fints-banking](../openspec/changes/add-fints-banking/proposal.md) | `fints-banking` | 56 | [#9](https://github.com/MonetenApp/Moneten/issues/9), [#10](https://github.com/MonetenApp/Moneten/issues/10), [#11](https://github.com/MonetenApp/Moneten/issues/11), [#12](https://github.com/MonetenApp/Moneten/issues/12), [#13](https://github.com/MonetenApp/Moneten/issues/13), [#230](https://github.com/MonetenApp/Moneten/issues/230), [#235](https://github.com/MonetenApp/Moneten/issues/235), [#650](https://github.com/MonetenApp/Moneten/issues/650), [#654](https://github.com/MonetenApp/Moneten/issues/654) |
 | [add-localization-and-formatting](../openspec/changes/add-localization-and-formatting/proposal.md) | `localization-and-formatting` | 23 | [#5](https://github.com/MonetenApp/Moneten/issues/5) |
 | [add-login-credentials](../openspec/changes/add-login-credentials/proposal.md) | `login-credentials` | 16 | [#4](https://github.com/MonetenApp/Moneten/issues/4), [#13](https://github.com/MonetenApp/Moneten/issues/13), [#26](https://github.com/MonetenApp/Moneten/issues/26), [#543](https://github.com/MonetenApp/Moneten/issues/543) |
 | [add-main-window](../openspec/changes/add-main-window/proposal.md) | `main-window` | 33 | [#5](https://github.com/MonetenApp/Moneten/issues/5), [#543](https://github.com/MonetenApp/Moneten/issues/543), [#614](https://github.com/MonetenApp/Moneten/issues/614) |
@@ -59,6 +59,7 @@ Fetch, categorize, and understand your money. Read-only.
 | [#23 Import CAMT.053 and MT940 files](https://github.com/MonetenApp/Moneten/issues/23) | area: import | #7 |
 | [#25 Sign, notarize, and update the app with Sparkle](https://github.com/MonetenApp/Moneten/issues/25) | area: release | #1 |
 | [#552 Owner checklist for v0.1.0: Release walk-through, bank tests, release](https://github.com/MonetenApp/Moneten/issues/552) |  | None |
+| [#654 DKB refresh fails with "error while adding task Saldo8" when the bank sends no IBAN](https://github.com/MonetenApp/Moneten/issues/654) | bug, area: fints | None |
 
 ## v0.2 Pay
 

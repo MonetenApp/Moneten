@@ -372,7 +372,7 @@ extension Ledger {
 				let overlap = last.adding(days: -14, calendar: calendar)
 				return oldestPending[a.id].map { min(max($0, last.adding(days: -90, calendar: calendar)), overlap) } ?? overlap
 			}
-			plan[accessID, default: []].append(AccountRequest(accountID: a.id, name: a.name, remoteID: remoteID, since: since,
+			plan[accessID, default: []].append(AccountRequest(accountID: a.id, name: a.name, remoteID: remoteID, iban: a.iban, since: since,
 				lastFetched: a.refreshedAt.map { Day($0, calendar: calendar) }, currency: a.currency,
 				balance: a.bankBalanceMinor.map { Money(minorUnits: $0, currency: a.currency) }, refreshedAt: a.refreshedAt, comment: a.comment))
 		}

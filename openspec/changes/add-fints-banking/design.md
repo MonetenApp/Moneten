@@ -82,6 +82,15 @@ A cancel or a failure sends the cancel line, terminates the helper after 5 secon
 
 The helper sends the passport of hbci4java as the new state after a successful run: bank parameters, user parameters, system ID, the TAN method, and the TAN medium. It holds no PIN. A failed run sends no state, so the next run starts from the last good one and may register again.
 
+### Accounts without an IBAN
+
+hbci4java names an account by its IBAN and its BIC in the balance (HKSAL) and in MT940 (HKKAZ) from version 7 on, and in CAMT (HKCAZ). Without them it fails with "property my.iban is not set" inside "error while adding task Saldo8 to current dialog" (#654). The BIC comes from the bank directory when the bank sends none. The IBAN comes from the first of these sources that has one:
+
+1. The account data (HIUPD) or the SEPA account data (HKSPA) of the bank. hbci4java asks for HKSPA once and drops its IBAN with the next account data when it came without a BIC. `Passport.keepIBANs` puts it back, by country, bank code, number, and subnumber, so the stored state keeps it.
+2. The IBAN of the account in the app, which the refresh sends as `iban` beside the ID, or the ID itself when it is an IBAN. `fits` checks it against the account of the bank. A German IBAN of a bank with subaccounts can hold the subnumber too. Such an IBAN does not fit, because the rules differ from bank to bank. When an ID is an IBAN that the bank no longer sends, `find` takes the only account that it fits.
+
+Without an IBAN, `Bank.newJob` limits HKSAL and HKKAZ to version 6 through the parameter `kernel.gv.<segment>.segversion.max` of hbci4java, when the bank offers such a version, and `jobs` prefers MT940 over CAMT. An order that still cannot be built stays out of the dialog. Its error has the kind `noIBAN` or `orderNotBuilt`, which the app words in its own language, and each cause goes to the diagnostics. The account fails only when none of its orders was built.
+
 ### Notices of the bank
 
 `FinTSConnector` puts the institute messages of the bank, and the error of a balance request that failed beside transactions that worked, into `ConnectorReport.notices`. Such an error keeps its code and the name of its account. When the helper fails the run after it sent notices, the connector throws `FailureWithNotices`, so the notice of a maintenance survives the failed login that the maintenance causes. `listAccounts` does the same, also when the helper ends without the accounts, and the assistant "Add Account" shows the notices next to the error of its login step. `SyncCoordinator.noticed` hands the notices to the app when a refresh ends, also when every account was fetched and also when the access failed. The error of the accounts lists them too. A canceled refresh brings none, also when the cancel comes while the app stores an account.

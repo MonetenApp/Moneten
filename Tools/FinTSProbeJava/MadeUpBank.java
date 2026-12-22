@@ -31,6 +31,8 @@ final class MadeUpBank {
 	/// What the bank sends of the IBAN of the current account: in the account data (HIUPD), and in the SEPA account data
 	/// (HKSPA), which it can leave out or send without a BIC.
 	boolean sendsIBAN = true, offersSepaAccounts = true, sendsBIC = true;
+	/// The bank leaves out the IBAN of the account data after the first balance.
+	boolean sendsIBANOnce;
 	/// The versions of the balance (HKSAL) that the bank offers, and whether each account with CAMT also allows MT940.
 	List<Integer> balanceVersions = List.of(5, 6);
 	boolean allowsMT940;
@@ -111,6 +113,7 @@ final class MadeUpBank {
 			case "HKTAB" -> a.add("HITAB", 4, to, "0+M:1::::::::::Erikas Handy:0171*****89");
 			case "HKSPA" -> a.add("HISPA", 1, to, "J:" + IBAN + ":" + (sendsBIC ? "BYLADEM1001" : "") + ":202051::280:" + CODE);
 			case "HKSAL" -> {
+				if (sendsIBANOnce) sendsIBAN = false;
 				// From version 7 on the order names the account by its IBAN.
 				int version = Integer.parseInt(segment.get(0).get(2));
 				String account = segment.get(1).get(0).equals(IBAN) ? "202051" : segment.get(1).get(0);

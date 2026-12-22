@@ -100,7 +100,7 @@ public struct RefreshRequest: Sendable {
 		self.access = access
 		self.state = state
 		self.accounts = enforced
-			? accounts.map { AccountRequest(accountID: $0.accountID, name: $0.name, remoteID: $0.remoteID, lastFetched: $0.lastFetched, currency: $0.currency,
+			? accounts.map { AccountRequest(accountID: $0.accountID, name: $0.name, remoteID: $0.remoteID, iban: $0.iban, lastFetched: $0.lastFetched, currency: $0.currency,
 				balance: $0.balance, refreshedAt: $0.refreshedAt, comment: $0.comment) }
 			: accounts
 	}
@@ -113,6 +113,8 @@ public struct AccountRequest: Sendable, Equatable {
 	public let name: String
 	/// The account number or IBAN that the source knows the account by.
 	public let remoteID: String
+	/// The IBAN of the account in the app, for a bank that does not send it. A source can know the account by another ID.
+	public let iban: IBAN?
 	/// The first day to fetch. Nil asks for everything the bank has.
 	public let since: Day?
 	/// The day of the last successful fetch, nil before the first. An answer that starts after it may miss
@@ -126,11 +128,12 @@ public struct AccountRequest: Sendable, Equatable {
 	/// The notes of the account, which an extension reads in its account table.
 	public let comment: String?
 
-	public init(accountID: UUID, name: String, remoteID: String, since: Day? = nil, lastFetched: Day? = nil, currency: String, balance: Money? = nil,
-		refreshedAt: Date? = nil, comment: String? = nil) {
+	public init(accountID: UUID, name: String, remoteID: String, iban: IBAN? = nil, since: Day? = nil, lastFetched: Day? = nil, currency: String,
+		balance: Money? = nil, refreshedAt: Date? = nil, comment: String? = nil) {
 		self.accountID = accountID
 		self.name = name
 		self.remoteID = remoteID
+		self.iban = iban
 		self.since = since
 		self.lastFetched = lastFetched
 		self.currency = currency

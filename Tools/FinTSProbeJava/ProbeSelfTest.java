@@ -673,6 +673,11 @@ final class ProbeSelfTest {
 			b.sendsBIC = false;
 			b.balanceVersions = withIBAN;
 		}), 3, requested("202051", null)), Collections.nCopies(3, camt + "202051" + read));
+		expect("a bank that sends the IBAN with the account data only once", refreshes(bankOf(b -> {
+			b.sendsIBANOnce = true;
+			b.offersSepaAccounts = false;
+			b.balanceVersions = withIBAN;
+		}), 3, requested("202051", null)), Collections.nCopies(3, camt + "202051" + read));
 
 		// The balance goes with the account number in version 6, and only CAMT needs the IBAN.
 		for (String unfit : new String[] {null, "", "DE03120300000000202051"}) {

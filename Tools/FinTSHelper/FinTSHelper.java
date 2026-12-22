@@ -427,7 +427,6 @@ public class FinTSHelper {
 
 		Passport() {
 			super("PinTan");
-			keepIBANs();
 		}
 
 		/// Notes the IBANs of the account data, and puts a noted one back into an account that lost it. An IBAN that the
@@ -534,6 +533,8 @@ public class FinTSHelper {
 
 		@Override
 		public void onDialogEvent(DialogEvent event, DialogContext ctx) {
+			// Before hbci4java replaces the account data with the ones of the answer.
+			if (event == DialogEvent.MSG_SENT) keepIBANs();
 			// Recorded before hbci4java handles the answer, because a change of the method throws there.
 			if (event == DialogEvent.MSG_SENT && present(ctx.getDialogId()) && !"0".equals(ctx.getDialogId())) open = ctx;
 			if (event == DialogEvent.JOBS_CREATED) jobsSent = true;
@@ -1677,8 +1678,8 @@ public class FinTSHelper {
 	}
 
 	/// The jobs that a refresh sends for an account: the custody account balance of a securities account
-	/// that allows it, or else the balance and the transactions, in CAMT when the account allows it. An account without an
-	/// IBAN gets MT940 when that needs none. A credit
+	/// that allows it, or else the balance and the transactions, in CAMT when the account allows it, or in MT940 for an
+	/// account without an IBAN when the bank offers MT940 by the account number. A credit
 	/// card that allows no transaction list but the card statement DKKKU, which DKB and other banks offer for
 	/// their cards, gets only the card statement, which brings the balance and the transactions in one answer.
 	static List<String> jobs(HBCIHandler handle, Konto k) {
@@ -2453,7 +2454,7 @@ public class FinTSHelper {
 			run((Map<?, ?>) Json.parse(line));
 		} catch (Throwable e) {
 			if (!canceled(e)) {
-				for (Throwable t : causes(e)) diagnostic("FinTSHelper: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+				diagnostic("FinTSHelper: " + e.getClass().getSimpleName() + ": " + e.getMessage());
 				send(failure(e));
 			}
 		}

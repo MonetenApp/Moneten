@@ -158,6 +158,56 @@ The app SHALL fetch transactions in the CAMT format when the bank offers it for 
 - **WHEN** the app fetches the transactions of "Savings"
 - **THEN** it requests MT940 and shows booking date, value date, amount, counterparty, and purpose
 
+### Requirement: IBAN of an account that the bank does not send
+
+The app SHALL refresh an account for which the bank sends no IBAN with the IBAN that the bank sent earlier, and otherwise with the IBAN that the app holds for the account. It uses the IBAN that it holds only when the IBAN fits: its check digits are right, and a German IBAN contains the bank code and the account number that the bank lists for the account. An IBAN that the bank sends always wins, and the app never computes an IBAN from the bank code and the account number.
+
+#### Scenario: The app knows the IBAN
+
+- **GIVEN** the bank lists the account 202051 with the bank code 12030000 and without an IBAN
+- **AND** "Giro" in the app is that account and has the IBAN DE02120300000000202051
+- **WHEN** the user refreshes "Giro" three times
+- **THEN** each refresh fetches the balance and the transactions of "Giro"
+
+#### Scenario: The bank sends the IBAN once
+
+- **GIVEN** the bank sent the IBAN DE02120300000000202051 without a BIC in the first refresh of "Giro" and never again
+- **WHEN** the user refreshes "Giro" two more times
+- **THEN** each refresh fetches the balance and the transactions of "Giro"
+
+#### Scenario: The IBAN belongs to another account
+
+- **GIVEN** the bank lists the account 4711223344 without an IBAN, and the app holds the IBAN DE02120300000000202051 for it
+- **WHEN** the user refreshes the account
+- **THEN** the app does not send that IBAN to the bank
+
+### Requirement: Orders with the account number for an account without an IBAN
+
+The app SHALL fetch the balance and the transactions of an account without a known IBAN with the versions of the orders that name the account by its account number, when the bank offers such versions. It then prefers MT940 over CAMT, because CAMT needs the IBAN.
+
+#### Scenario: Older versions offered
+
+- **GIVEN** the bank offers the balance in the versions 6 and 8, CAMT, and MT940 in the version 5 for "Savings", and neither the bank nor the app knows its IBAN
+- **WHEN** the user refreshes "Savings"
+- **THEN** the app requests the balance in the version 6 and the transactions in MT940
+
+### Requirement: Order that the app cannot build
+
+The app SHALL leave the other orders and the other accounts of the login as they are when it cannot build an order for an account, and it SHALL say in the error of the account what is missing. The log names the cause without the account number or the IBAN.
+
+#### Scenario: One account without an IBAN
+
+- **GIVEN** the bank offers the balance and the transactions only with the IBAN, sends the IBAN of "Giro", and sends none for "Savings", whose IBAN the app does not know
+- **WHEN** the user refreshes both accounts
+- **THEN** "Giro" shows its new balance and transactions
+- **AND** the error of "Savings" is "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request."
+
+#### Scenario: Only the transactions need the IBAN
+
+- **GIVEN** the bank offers the balance with the account number and the transactions only in CAMT, and neither the bank nor the app knows the IBAN of "Savings"
+- **WHEN** the user refreshes "Savings"
+- **THEN** "Savings" shows its new balance and the error that the bank did not send the IBAN
+
 ### Requirement: A normal refresh asks for at most 90 days
 
 The app SHALL ask in a normal refresh for the transactions since the last successful fetch of the account with an overlap of 14 days, or from its oldest pending transaction when that is earlier, and for no more than the last 90 days. The bank then needs no TAN for older transactions, and the refresh can remove a pending transaction that the bank dropped. Only when the 90 days start after the day of the last successful fetch does the account view say that older transactions may be missing.
