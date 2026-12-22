@@ -17,7 +17,7 @@ struct RefreshErrorTests {
 		.notFetched, .bank(bank), .offline, .network("Connection reset by peer"), .unsupported("noJobs"), .notSaved("SQLite error 19"),
 		.nothingSent, .invalidLogin(extensionName: "Beispielbank"), .noAccountList(extensionName: "Beispielbank"),
 		.accountListedTwice(extensionName: "Beispielbank", accountNumber: "123", currency: "EUR"), .hostNotAllowed("evil.example"),
-		.ibanNotSent, .orderNotBuilt, .ibanNotConfirmed,
+		.ibanNotSent, .orderNotBuilt, .ibanNotConfirmed, .answerNotRead, .notAsked, .approvalExpired,
 	])
 	func roundTrip(failure: SyncFailure) throws {
 		let error = RefreshError(failure: failure, date: Self.date, notices: ["Wartung am 14.11.2026"], waitsForUser: failure.waitsForUser,
@@ -97,6 +97,20 @@ struct RefreshErrorTests {
 		#expect(failure.message == english)
 		#expect(String(data: try JSONEncoder().encode(failure), encoding: .utf8) == #"{"reason":"\#(reason)"}"#)
 		#expect(!failure.mayAskForNewSetup && !failure.waitsForUser && !failure.dialogResolves && !failure.rejectsPIN)
+		#expect(failure.bankMessage == nil)
+	}
+
+	@Test("An answer that does not read, an account that was not asked for, and a late approval are stored as their reasons alone", arguments: [
+		(SyncFailure.answerNotRead, "answerNotRead", "Moneten could not read the answer of the bank."),
+		(.notAsked, "notAsked", "Moneten did not ask the bank for this account, because the connection ended before."),
+		(.approvalExpired, "approvalExpired", "The approval in the banking app took longer than the bank allows."),
+	])
+	func unreadableAnswer(failure: SyncFailure, reason: String, english: String) throws {
+		#expect(failure.message == english)
+		#expect(String(data: try JSONEncoder().encode(failure), encoding: .utf8) == #"{"reason":"\#(reason)"}"#)
+		#expect(!failure.waitsForUser && !failure.dialogResolves && !failure.rejectsPIN)
+		// An authentication that did not finish can mean that the access needs a new setup. The other two cannot.
+		#expect(failure.mayAskForNewSetup == (failure == .approvalExpired))
 		#expect(failure.bankMessage == nil)
 	}
 

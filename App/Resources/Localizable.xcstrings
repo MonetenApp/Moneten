@@ -7070,6 +7070,17 @@
         }
       }
     },
+    "Moneten could not read the answer of the bank." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moneten konnte die Antwort der Bank nicht lesen."
+          }
+        }
+      }
+    },
     "Moneten could not read these copies of the database, so the password has not been changed. Close the program that uses them, or move them to the Trash, and try again." : {
       "localizations" : {
         "de" : {
@@ -7091,6 +7102,17 @@
         }
       },
       "extractionState" : "manual"
+    },
+    "Moneten did not ask the bank for this account, because the connection ended before." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moneten hat dieses Konto bei der Bank nicht abgefragt, weil die Verbindung vorher endete."
+          }
+        }
+      }
     },
     "Moneten does not send it again and removes it at the next unlock. %@" : {
       "localizations" : {
@@ -11514,6 +11536,17 @@
         }
       }
     },
+    "The approval in the banking app took longer than the bank allows." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Freigabe in der Banking-App hat länger gedauert, als die Bank erlaubt."
+          }
+        }
+      }
+    },
     "The asset classes of MoneyMoney were not migrated, because Moneten has its own. Each position shows under \"Others\" until you choose its asset class." : {
       "localizations" : {
         "de" : {
@@ -11846,17 +11879,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Die Bank hat mit einer ungültigen Challenge geantwortet."
-          }
-        }
-      },
-      "extractionState" : "manual"
-    },
-    "The bank sent a transaction without a booking date, so nothing of this account was stored." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Bank hat einen Umsatz ohne Buchungsdatum gesendet, daher wurde für dieses Konto nichts gespeichert."
           }
         }
       },

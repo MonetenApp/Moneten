@@ -32,8 +32,12 @@ final class Replay {
 	/// The bank behind every https address, once `install` ran.
 	static Bank bank;
 
+	private static boolean installed;
+
 	/// Puts `bank` behind every https address of this process. Java allows this once.
-	static void install() {
+	static synchronized void install() {
+		if (installed) return;
+		installed = true;
 		URL.setURLStreamHandlerFactory(protocol -> !protocol.equals("https") ? null : new URLStreamHandler() {
 			@Override
 			protected URLConnection openConnection(URL url) {
@@ -116,8 +120,10 @@ final class Replay {
 		return null;
 	}
 
-	/// Starts hbci4java as `FinTSHelper.run` does, for a dialog with `bank`.
+	/// Starts hbci4java as `FinTSHelper.run` does, for a dialog with `bank`. It installs `bank` itself, because a check
+	/// that uses the address of a real bank would otherwise reach that bank.
 	static void start(FinTSHelper.Callback callback) {
+		install();
 		callback.host = "replay.invalid/fints";
 		callback.port = 443;
 		Properties props = new Properties();

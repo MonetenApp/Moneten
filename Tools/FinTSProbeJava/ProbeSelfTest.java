@@ -609,6 +609,12 @@ final class ProbeSelfTest {
 	/// (`challenges`), and the state that it stored (`lastState`). The first run starts from the state `stored`, when a check sets it before.
 	static List<String> lines = List.of(), asked = new ArrayList<>(), challenges = new ArrayList<>();
 	static String stored, lastState;
+	/// The user cancels the refresh at the next TAN.
+	static boolean cancels;
+	/// The user cancels the next challenge for older transactions.
+	static boolean skips;
+	/// The next message with this order fails before it goes to the bank.
+	static String unsendable = "";
 
 	/// With `named`, each order also shows the account as the bank gets it.
 	static List<String> dialogs(MadeUpBank bank, int runs, boolean named, Object... accounts) throws Exception {
@@ -641,13 +647,27 @@ final class ProbeSelfTest {
 				String ask(Map<String, Object> request) {
 					request.put("id", ++lastID);
 					asked.add(FinTSHelper.string(request, "kind"));
+					if (cancels && "tan".equals(request.get("kind"))) throw new org.kapott.hbci.exceptions.AbortedException("canceled");
 					if ("tan".equals(request.get("kind"))) challenges.add(request.get("purpose") + (Boolean.TRUE.equals(request.get("history")) ? " older transactions" : ""));
+					if (skips && Boolean.TRUE.equals(request.get("history"))) {
+						skips = false;
+						skipHistory = true;
+						throw new FinTSHelper.SkipHistory();
+					}
 					return switch (FinTSHelper.string(request, "kind")) {
 						case "tanMethod" -> "921";
 						case "tanMedium" -> "Erikas Handy";
 						case "pin" -> MadeUpBank.PIN;
 						default -> MadeUpBank.TAN;
 					};
+				}
+
+				@Override
+				public void status(org.kapott.hbci.passport.HBCIPassport passport, int statusTag, Object[] o) {
+					super.status(passport, statusTag, o);
+					if (statusTag != STATUS_MSG_SIGN || !(lastOrder instanceof org.kapott.hbci.GV.HBCIJobImpl<?> job) || !job.getHBCICode().equals(unsendable)) return;
+					unsendable = "";
+					throw new org.kapott.hbci.exceptions.HBCI_Exception("a made-up error of a message");
 				}
 			};
 			Replay.start(callback);

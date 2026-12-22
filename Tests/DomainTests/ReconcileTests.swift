@@ -522,6 +522,21 @@ struct ReconcileTests {
 		#expect(account.bankBalanceMinor == 5_000 && account.initialBalanceMinor == 10_000)
 	}
 
+	@Test("Transactions without a balance keep the stored balance with its date, and the app proposes no calibration for the newer rows")
+	func transactionsWithoutBalance() throws {
+		let giro = Account(position: 0, name: "Giro", kind: .giro, source: .bank, bankBalanceMinor: 120_000, bankBalanceDate: day(9).date(in: .current),
+			initialBalanceMinor: 120_000, initialBalanceIsSet: true, initialBalanceIsDerived: true)
+		var rent = row(10, -40_000, "Rent", sourceID: "TX-9")
+		rent.accountID = giro.id
+		let r = merge(.refresh(RefreshResult(balance: nil, transactions: FetchedTransactions(rows: [rent], from: day(1)))), into: giro, at: day(10).date(in: .current))
+		var ledger = Ledger(accounts: [giro], transactions: [])
+		ledger.apply(r)
+		let account = try #require(ledger.account(giro.id))
+		#expect(ledger.transactions.map(\.name) == ["Rent"])
+		#expect(account.bankBalanceMinor == 120_000 && account.bankBalanceDate == giro.bankBalanceDate && account.initialBalanceMinor == 120_000)
+		#expect(ledger.proposedCalibration(of: account, today: day(10), refresh: .idle) == nil)
+	}
+
 	@Test("A file of older rows leaves a derived initial balance for the calibration proposal")
 	func fileImportLeavesDerivedValue() {
 		let fee = Transaction(accountID: derivedCard.id, bookingDate: day(1, month: 10), amountMinor: -700, name: "Old fee", fileIdentity: "csv:1")

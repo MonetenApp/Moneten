@@ -314,11 +314,14 @@ struct FinTSConnectorTests {
 		#expect(recorded.first?["accounts"] == #"[{"currency":"USD","iban":"DE02120300000000202051","id":"202051"},{"currency":"EUR","id":"1234567890"}]"#)
 	}
 
-	@Test("An order that the helper could not build fails only its account and says what is missing", arguments: [
+	@Test("An order without an answer that reads fails only its account, says why, and keeps the other order of the account", arguments: [
 		("noIBAN", SyncFailure.ibanNotSent, "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request."),
 		("orderNotBuilt", .orderNotBuilt, "Moneten could not build the request for this account from the data that the bank sent."),
+		("unreadable", .answerNotRead, "Moneten could not read the answer of the bank."),
+		("notAsked", .notAsked, "Moneten did not ask the bank for this account, because the connection ended before."),
+		("approvalExpired", .approvalExpired, "The approval in the banking app took longer than the bank allows."),
 	])
-	func orderNotBuilt(kind: String, expected: SyncFailure, shown: String) async throws {
+	func orderWithoutAnswer(kind: String, expected: SyncFailure, shown: String) async throws {
 		let loan = AccountRequest(accountID: UUID(), name: "Loan", remoteID: "777", currency: "EUR")
 		let card = AccountRequest(accountID: UUID(), name: "Card", remoteID: "4711", currency: "EUR")
 		let report = try await refresh(#"""
@@ -335,8 +338,34 @@ struct FinTSConnectorTests {
 		#expect(giro.balance == Money(minorUnits: 10_000, currency: "EUR"))
 		guard case let .fetched(balanceOnly) = report.outcomes[loan.accountID] else { Issue.record("loan not fetched"); return }
 		#expect(balanceOnly.balance == Money(minorUnits: 20_000, currency: "EUR"))
+		#expect(balanceOnly.transactions == nil)
 		#expect(balanceOnly.transactionFailure == expected)
+		// Rows without a balance are a success, so the next refresh asks from this day on.
+		guard case let .fetched(rowsOnly) = report.outcomes[card.accountID] else { Issue.record("card not fetched"); return }
+		#expect(rowsOnly.balance == nil && rowsOnly.transactions != nil && rowsOnly.transactionFailure == nil)
 		#expect(report.notices == [BankMessage(text: shown, accountName: "Card")])
+	}
+
+	@Test("Transactions whose approval ended or whose order still waited for one keep the pending rows and the day of the last refresh", arguments: [
+		("approvalExpired", SyncFailure.approvalExpired), ("notAsked", .notAsked),
+	])
+	func waitingOrder(kind: String, expected: SyncFailure) async throws {
+		let last = Day(year: 2026, month: 11, day: 9).date(in: .current), now = Day(year: 2026, month: 11, day: 10).date(in: .current)
+		var savings = Account(id: Self.savings.accountID, position: 0, name: "Savings", kind: .savings, source: .bank, refreshedAt: last)
+		let pending = Transaction(accountID: savings.id, bookingDate: Day(year: 2026, month: 11, day: 8), amountMinor: -4_612, name: "Coffee Shop", isPending: true, isFetched: true)
+		let report = try await refresh(#"""
+			read cmd
+			echo '{"type":"result","account":"1234567890","balance":{"amount":"-46.12","currency":"EUR"},"errors":[{"type":"error","kind":"\#(kind)","text":"text of the helper"}]}'
+			"""#, accounts: [Self.savings])
+		guard case let .fetched(result) = report.outcomes[savings.id] else { Issue.record("savings not fetched"); return }
+		#expect(result.transactions == nil)
+		let merged = reconcile(.refresh(result), into: savings, stored: [pending], deleted: [], rules: Categorizer(ledger: Ledger()), now: now)
+		#expect(merged.dropped.isEmpty && merged.account?.bankBalanceMinor == -4_612)
+		// The coordinator records this failure for the account in place of a success.
+		let failure = try #require(result.transactionFailure)
+		#expect(failure == expected)
+		savings.record(.failed(RefreshError(failure: failure, date: now)))
+		#expect(savings.refreshedAt == last)
 	}
 
 	@Test("The error of the bank comes before the error of an order that the helper could not build")
@@ -886,7 +915,7 @@ struct FinTSConnectorTests {
 		#expect(camt.last?.bookingDate == Day(year: 2026, month: 11, day: 10))
 
 		guard case let .failed(failure) = report.outcomes[card.accountID] else { Issue.record("card not failed"); return }
-		#expect(failure == HelperFailure.noBookingDate)
+		#expect(failure == .answerNotRead)
 
 		// The card statement of a credit card brings its balance and its transactions in one answer.
 		guard case let .fetched(statement) = report.outcomes[creditCard.accountID] else { Issue.record("credit card not fetched"); return }
@@ -1004,7 +1033,7 @@ struct FinTSConnectorTests {
 		(#"{"type":"result","account":"DE02120300000000202051","transactions":{"rows":[{"booked":"2026-11-02","amount":"-92233720368547758.08","pending":false}]},"errors":[]}"#,
 			HelperFailure.tooLarge),
 		(#"{"type":"result","account":"DE02120300000000202051","transactions":{"rows":[{"amount":"-1","pending":true}]},"errors":[]}"#,
-			SyncFailure.unsupported("The bank sent a transaction without a booking date, so nothing of this account was stored.")),
+			SyncFailure.answerNotRead),
 		(#"{"type":"result","account":"DE02120300000000202051","balance":{"amount":"1","currency":"EUR"},"errors":[],"securities":true,"holdings":[{"name":"Gold","quantity":"12abc"}]}"#,
 			HelperFailure.unreadable),
 		(#"{"type":"result","account":"DE02120300000000202051","balance":{"amount":"1","currency":"EUR"},"errors":[],"securities":true,"holdings":[{"name":"Gold"}]}"#,
@@ -1090,6 +1119,8 @@ struct FinTSConnectorTests {
 			.approvalDeclined(BankMessage(code: "9951", text: "Zeitüberschreitung im Zwei-Schritt-Verfahren"))),
 		(#"{"type":"failed","code":"9951","text":"Zeitüberschreitung im Zwei-Schritt-Verfahren"}"#, .bank(BankMessage(code: "9951", text: "Zeitüberschreitung im Zwei-Schritt-Verfahren"))),
 		(#"{"type":"failed","kind":"approvalDeclined","code":"9941","text":"Freigabe abgelehnt"}"#, .approvalDeclined(BankMessage(code: "9941", text: "Freigabe abgelehnt"))),
+		(#"{"type":"failed","kind":"approvalExpired","text":"text of the helper"}"#, .approvalExpired),
+		(#"{"type":"failed","kind":"unreadable","text":"text of the helper"}"#, .answerNotRead),
 		// The access has the Bankleitzahl of DKB, so the next step names the DKB app (DKBTests).
 		(#"{"type":"failed","kind":"noTANMethod","code":"9075","text":"Starke Kundenauthentifizierung notwendig"}"#,
 			.noTANMethodOfBank(BankMessage(code: "9075", text: "Starke Kundenauthentifizierung notwendig"), nextStep: .dkbApp)),
