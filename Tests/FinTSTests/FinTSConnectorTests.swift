@@ -315,10 +315,10 @@ struct FinTSConnectorTests {
 	}
 
 	@Test("An order that the helper could not build fails only its account and says what is missing", arguments: [
-		("noIBAN", "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request."),
-		("orderNotBuilt", "Moneten could not build the request for this account from the data that the bank sent."),
+		("noIBAN", SyncFailure.ibanNotSent, "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request."),
+		("orderNotBuilt", .orderNotBuilt, "Moneten could not build the request for this account from the data that the bank sent."),
 	])
-	func orderNotBuilt(kind: String, shown: String) async throws {
+	func orderNotBuilt(kind: String, expected: SyncFailure, shown: String) async throws {
 		let loan = AccountRequest(accountID: UUID(), name: "Loan", remoteID: "777", currency: "EUR")
 		let card = AccountRequest(accountID: UUID(), name: "Card", remoteID: "4711", currency: "EUR")
 		let report = try await refresh(#"""
@@ -329,13 +329,34 @@ struct FinTSConnectorTests {
 			echo '{"type":"result","account":"4711","transactions":{"rows":[]},"errors":[{"type":"error","kind":"\#(kind)","text":"text of the helper"}]}'
 			"""#, accounts: [Self.giro, Self.savings, loan, card])
 		guard case let .failed(failure) = report.outcomes[Self.savings.accountID] else { Issue.record("savings did not fail"); return }
-		#expect(failure == .unsupported(shown))
+		#expect(failure == expected)
+		#expect(failure.message == shown)
 		guard case let .fetched(giro) = report.outcomes[Self.giro.accountID] else { Issue.record("giro not fetched"); return }
 		#expect(giro.balance == Money(minorUnits: 10_000, currency: "EUR"))
 		guard case let .fetched(balanceOnly) = report.outcomes[loan.accountID] else { Issue.record("loan not fetched"); return }
 		#expect(balanceOnly.balance == Money(minorUnits: 20_000, currency: "EUR"))
-		#expect(balanceOnly.transactionFailure == .unsupported(shown))
+		#expect(balanceOnly.transactionFailure == expected)
 		#expect(report.notices == [BankMessage(text: shown, accountName: "Card")])
+	}
+
+	@Test("The error of the bank comes before the error of an order that the helper could not build")
+	func bankErrorFirst() async throws {
+		let report = try await refresh(#"""
+			read cmd
+			echo '{"type":"result","account":"DE02120300000000202051","errors":[{"type":"error","code":"9010","text":"Saldo nicht verfügbar"},{"type":"error","kind":"noIBAN","text":"text of the helper"}]}'
+			"""#, accounts: [Self.giro])
+		guard case let .failed(failure) = report.outcomes[Self.giro.accountID] else { Issue.record("giro did not fail"); return }
+		#expect(failure == .bank(BankMessage(code: "9010", text: "Saldo nicht verfügbar")))
+	}
+
+	@Test("A second request for one account of the bank fails with the text of two equal accounts")
+	func sameAccount() async throws {
+		let report = try await refresh(#"""
+			read cmd
+			echo '{"type":"accountFailed","kind":"sameAccount","text":"text of the helper","account":"1234567890"}'
+			"""#, accounts: [Self.savings])
+		guard case let .failed(failure) = report.outcomes[Self.savings.accountID] else { Issue.record("savings did not fail"); return }
+		#expect(failure == .unsupported("Two accounts of this access are the same account at the bank."))
 	}
 
 	@Test("Reports a rejection or a block to the session when it arrives, before a cancel during the end of the helper", arguments: [

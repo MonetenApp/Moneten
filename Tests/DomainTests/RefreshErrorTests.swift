@@ -17,6 +17,7 @@ struct RefreshErrorTests {
 		.notFetched, .bank(bank), .offline, .network("Connection reset by peer"), .unsupported("noJobs"), .notSaved("SQLite error 19"),
 		.nothingSent, .invalidLogin(extensionName: "Beispielbank"), .noAccountList(extensionName: "Beispielbank"),
 		.accountListedTwice(extensionName: "Beispielbank", accountNumber: "123", currency: "EUR"), .hostNotAllowed("evil.example"),
+		.ibanNotSent, .orderNotBuilt,
 	])
 	func roundTrip(failure: SyncFailure) throws {
 		let error = RefreshError(failure: failure, date: Self.date, notices: ["Wartung am 14.11.2026"], waitsForUser: failure.waitsForUser,
@@ -84,6 +85,25 @@ struct RefreshErrorTests {
 		#expect(error.failure == .bank(BankMessage(text: "ListAccounts of Beispielbank returned no list of accounts.")))
 		#expect(error.message == "ListAccounts of Beispielbank returned no list of accounts.")
 		#expect(error.code == nil)
+	}
+
+	@Test("An order that the app could not build is stored as its reason alone, and shows in the language of the app", arguments: [
+		(SyncFailure.ibanNotSent, "ibanNotSent", "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request."),
+		(.orderNotBuilt, "orderNotBuilt", "Moneten could not build the request for this account from the data that the bank sent."),
+	])
+	func orderNotBuilt(failure: SyncFailure, reason: String, english: String) throws {
+		#expect(failure.message == english)
+		#expect(String(data: try JSONEncoder().encode(failure), encoding: .utf8) == #"{"reason":"\#(reason)"}"#)
+		#expect(!failure.mayAskForNewSetup && !failure.waitsForUser && !failure.dialogResolves && !failure.rejectsPIN)
+		#expect(failure.bankMessage == nil)
+	}
+
+	@Test("The text of an order that an older build could not build still reads as it was stored")
+	func orderStoredAsText() throws {
+		let old = #"{"failure":{"reason":"unsupported","detail":"Die Bank hat die IBAN dieses Kontos nicht gesendet."},"date":0,"notices":[]}"#
+		let error = try JSONDecoder().decode(RefreshError.self, from: Data(old.utf8))
+		#expect(error.failure == .unsupported("Die Bank hat die IBAN dieses Kontos nicht gesendet."))
+		#expect(error.message == "Die Bank hat die IBAN dieses Kontos nicht gesendet.")
 	}
 
 	@Test("A stored failure that lacks the answer of the bank fails to read")

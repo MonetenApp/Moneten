@@ -36,6 +36,14 @@ final class MadeUpBank {
 	/// The versions of the balance (HKSAL) that the bank offers, and whether each account with CAMT also allows MT940.
 	List<Integer> balanceVersions = List.of(5, 6);
 	boolean allowsMT940;
+	/// The bank refuses the balance.
+	boolean refusesBalance;
+	/// The entries of the account data for the number of the current account, in place of the one entry: subaccounts, or
+	/// accounts in two currencies with one number.
+	List<Entry> entries;
+
+	/// One entry of the account data: its subnumber and its IBAN, which both can be empty, and its currency.
+	record Entry(String subnumber, String iban, String currency) { }
 
 	MadeUpBank(Mode mode) {
 		this(mode, UnaryOperator.identity());
@@ -114,6 +122,10 @@ final class MadeUpBank {
 			case "HKSPA" -> a.add("HISPA", 1, to, "J:" + IBAN + ":" + (sendsBIC ? "BYLADEM1001" : "") + ":202051::280:" + CODE);
 			case "HKSAL" -> {
 				if (sendsIBANOnce) sendsIBAN = false;
+				if (refusesBalance) {
+					a.add("HIRMS", 2, to, "9010::Saldo nicht verf\u00fcgbar");
+					return;
+				}
 				// From version 7 on the order names the account by its IBAN.
 				int version = Integer.parseInt(segment.get(0).get(2));
 				String account = segment.get(1).get(0).equals(IBAN) ? "202051" : segment.get(1).get(0);
@@ -160,8 +172,10 @@ final class MadeUpBank {
 	private void accounts(Answer a, String to) {
 		String user = escaped(USER);
 		a.add("HIUPA", 4, to, user + "+0+0+Erika Mustermann");
-		a.add("HIUPD", 6, to, "202051::280:" + CODE + "+" + (sendsIBAN ? IBAN : "") + "+" + user + "+1+EUR+Erika Mustermann++Privatkonto++HKSAL:1+HKCAZ:1"
-			+ (allowsMT940 ? "+HKKAZ:1" : "") + "+HKSPA:1");
+		for (Entry e : entries != null ? entries : List.of(new Entry("", sendsIBAN ? IBAN : "", "EUR"))) {
+			a.add("HIUPD", 6, to, "202051:" + e.subnumber() + ":280:" + CODE + "+" + e.iban() + "+" + user + "+1+" + e.currency()
+				+ "+Erika Mustermann++Privatkonto++HKSAL:1+HKCAZ:1" + (allowsMT940 ? "+HKKAZ:1" : "") + "+HKSPA:1");
+		}
 		a.add("HIUPD", 6, to, "4711223344::280:" + CODE + "++" + user + "+1+EUR+Erika Mustermann++Privatkonto++HKSAL:1+HKKAZ:1");
 		a.add("HIUPD", 6, to, "7654321987::280:" + CODE + "++" + user + "+30+EUR+Erika Mustermann++Privatkonto++HKWPD:1");
 	}

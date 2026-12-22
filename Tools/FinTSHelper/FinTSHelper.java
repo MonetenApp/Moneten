@@ -55,6 +55,7 @@ import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -430,17 +431,29 @@ public class FinTSHelper {
 		}
 
 		/// Notes the IBANs of the account data, and puts a noted one back into an account that lost it. An IBAN that the
-		/// bank sends stays.
+		/// bank sends stays. Only an IBAN and an account number that the account data has once count, because a bank can list
+		/// two accounts with one number, and hbci4java copies an IBAN to every entry with the number.
 		void keepIBANs() {
 			Properties upd = getUPD();
 			if (upd == null) return;
+			List<String> accounts = new ArrayList<>(), sent = new ArrayList<>();
+			List<List<String>> keys = new ArrayList<>();
 			for (int i = 0; upd.getProperty(HBCIUtilsInternal.withCounter("KInfo", i) + ".KTV.number") != null; i++) {
 				String info = HBCIUtilsInternal.withCounter("KInfo", i), account = info + ".KTV.";
 				List<String> key = new ArrayList<>();
 				for (String part : new String[] {"KIK.country", "KIK.blz", "number", "subnumber"}) key.add(upd.getProperty(account + part, ""));
-				String iban = present(upd.getProperty(account + "iban")) ? upd.getProperty(account + "iban") : upd.getProperty(info + ".iban");
-				if (present(iban)) ibans.put(key, iban);
-				else if (ibans.containsKey(key)) upd.setProperty(account + "iban", ibans.get(key));
+				accounts.add(account);
+				keys.add(key);
+				sent.add(present(upd.getProperty(account + "iban")) ? upd.getProperty(account + "iban") : upd.getProperty(info + ".iban", ""));
+			}
+			for (int i = 0; i < keys.size(); i++) {
+				String iban = sent.get(i), noted = ibans.get(keys.get(i));
+				if (Collections.frequency(keys, keys.get(i)) > 1) continue;
+				if (present(iban)) {
+					if (Collections.frequency(sent, iban) == 1) ibans.put(keys.get(i), iban);
+				} else if (noted != null && !sent.contains(noted)) {
+					upd.setProperty(accounts.get(i) + "iban", noted);
+				}
 			}
 		}
 
@@ -1638,32 +1651,89 @@ public class FinTSHelper {
 		return false;
 	}
 
-	/// Whether `iban` is a valid IBAN that can belong to the account `k` of the bank. A German one holds the bank code and
-	/// the account number. The app never computes an IBAN from them, because some banks have rules of their own.
+	/// Whether `iban` is a valid IBAN of the country of the account `k` that can belong to it. A German one holds the bank
+	/// code and the account number. The app never computes an IBAN from them, because some banks have rules of their own.
 	static boolean fits(String iban, Konto k) {
-		if (iban == null || !iban.matches("[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}") || !HBCIUtils.checkIBANCRC(iban)) return false;
-		return !iban.startsWith("DE") || iban.substring(4).equals(k.blz + "0".repeat(Math.max(0, 10 - String.valueOf(k.number).length())) + k.number);
+		if (iban == null || !iban.matches("[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}") || !HBCIUtils.checkIBANCRC(iban) || !iban.startsWith(String.valueOf(k.country))) return false;
+		return !iban.startsWith("DE") || iban.substring(4).equals(k.blz + tenDigits(k));
 	}
 
-	/// The account of an ID of FinTSAccount.remoteID: the IBAN, or the number and the subnumber
-	/// as "number/subnumber", or the number alone. When the bank no longer sends the IBAN of the ID, it is the only account
-	/// without an IBAN that a German one fits.
-	static Konto find(Konto[] accounts, String id) {
-		String wanted = id.replace(" ", "");
+	/// The account number as a German IBAN holds it, or the longer number of a card.
+	private static String tenDigits(Konto k) {
+		String number = String.valueOf(k.number);
+		return "0".repeat(Math.max(0, 10 - number.length())) + number;
+	}
+
+	/// An IBAN without spaces and in capitals, as the bank sends it.
+	private static String electronic(String iban) {
+		return iban == null ? null : iban.replaceAll("\\s", "").toUpperCase(java.util.Locale.ROOT);
+	}
+
+	/// How the ID of a request (FinTSAccount.remoteID) names an account of the bank: by the IBAN that the bank sends, by
+	/// the number and the subnumber as "number/subnumber" or the number alone, or by an IBAN that the bank no longer sends.
+	enum Name { IBAN, NUMBER, LOST_IBAN }
+
+	/// The accounts that `id` names in the way `name`. A lost IBAN names the only account without an IBAN that it fits.
+	static List<Konto> named(Konto[] accounts, String id, Name name) {
+		String wanted = id.replace(" ", ""), iban = electronic(id);
 		int slash = wanted.indexOf('/');
 		String number = slash < 0 ? wanted : wanted.substring(0, slash), subnumber = slash < 0 ? null : wanted.substring(slash + 1);
-		for (Konto k : accounts) {
-			if (wanted.equalsIgnoreCase(k.iban)) return k;
-			if (number.equals(text(k.number)) && java.util.Objects.equals(subnumber, text(k.subnumber))) return k;
-		}
-		String iban = wanted.toUpperCase(java.util.Locale.ROOT);
-		List<Konto> fitting = java.util.Arrays.stream(accounts).filter(k -> !present(k.iban) && iban.startsWith("DE") && fits(iban, k)).toList();
-		return fitting.size() == 1 ? fitting.get(0) : null;
+		List<Konto> named = java.util.Arrays.stream(accounts).filter(k -> switch (name) {
+			case IBAN -> wanted.equalsIgnoreCase(k.iban);
+			case NUMBER -> number.equals(text(k.number)) && java.util.Objects.equals(subnumber, text(k.subnumber));
+			case LOST_IBAN -> !present(k.iban) && iban.startsWith("DE") && fits(iban, k);
+		}).toList();
+		return name == Name.LOST_IBAN && named.size() > 1 ? List.of() : named;
 	}
 
-	/// Gives an account without an IBAN the one that the app knows, or the one of its ID, when it fits.
-	static void useKnownIBAN(Konto k, String... known) {
-		for (String iban : known) if (!present(k.iban) && fits(iban, k)) k.iban = iban;
+	/// The account of each request, or null. It reads the accounts as the bank listed them, before any of them gets an
+	/// IBAN of the app, and first gives every request the account that it names most directly, so the order of the requests
+	/// and of the accounts changes nothing. No two requests get one account, because the app would store its transactions in
+	/// both.
+	static Konto[] resolve(Konto[] accounts, List<?> requested) {
+		Konto[] found = new Konto[requested.size()];
+		for (Name name : Name.values()) {
+			for (int i = 0; i < found.length; i++) {
+				if (found[i] != null) continue;
+				Map<?, ?> request = (Map<?, ?>) requested.get(i);
+				List<Konto> free = named(accounts, string(request, "id"), name).stream()
+					.filter(k -> java.util.Arrays.stream(found).noneMatch(f -> f == k)).toList();
+				found[i] = only(free, electronic(string(request, "iban")));
+			}
+		}
+		return found;
+	}
+
+	/// The one of several accounts with the same name: the one with the IBAN that the app knows, or else one without an
+	/// IBAN, which the bank then knows by the number alone. Null when their IBANs differ and none is known.
+	private static Konto only(List<Konto> named, String known) {
+		List<Konto> same = named.stream().filter(k -> known != null && known.equalsIgnoreCase(k.iban)).toList();
+		if (same.isEmpty()) same = named.stream().filter(k -> !present(k.iban)).toList();
+		if (same.isEmpty()) same = named;
+		return same.stream().map(k -> text(k.iban)).distinct().count() == 1 ? same.get(0) : null;
+	}
+
+	/// Takes the IBAN of an account that its request names by the number when another entry has the same IBAN. hbci4java
+	/// copies the IBAN and the BIC of one entry to every entry with its number, also to a subaccount or an account in another
+	/// currency, so the IBAN can belong to the other one. The order of a securities account names it by the number anyway.
+	static void dropCopiedIBANs(Konto[] accounts, Konto[] resolved, List<?> requested) {
+		List<Konto> copied = new ArrayList<>();
+		for (int i = 0; i < resolved.length; i++) {
+			Konto k = resolved[i];
+			if (k == null || !present(k.iban) || securities(k) || k.iban.equalsIgnoreCase(electronic(string((Map<?, ?>) requested.get(i), "id")))) continue;
+			if (java.util.Arrays.stream(accounts).anyMatch(o -> o != k && k.iban.equalsIgnoreCase(o.iban))) copied.add(k);
+		}
+		for (Konto k : copied) k.iban = null;
+	}
+
+	/// Gives an account without an IBAN the one that the app knows, or the one of its ID, when it fits this account and no
+	/// other one. Two entries with one account number, also as subaccounts, leave open which one the IBAN names.
+	static void useKnownIBAN(Konto[] accounts, Konto k, String... known) {
+		for (String value : known) {
+			String iban = electronic(value);
+			if (!present(k.iban) && fits(iban, k) && java.util.Arrays.stream(accounts).noneMatch(
+				o -> o != k && (iban.equalsIgnoreCase(o.iban) || java.util.Objects.equals(o.blz, k.blz) && tenDigits(o).equals(tenDigits(k))))) k.iban = iban;
+		}
 	}
 
 	/// FinTS account types 30 to 39 are securities accounts and 60 to 69 funds accounts, as in
@@ -1731,12 +1801,16 @@ public class FinTSHelper {
 	}
 
 	/// The jobs of one account: the balance and the transactions, the card statement, or the holdings of a
-	/// securities account in the currency of the account. `unbuilt` holds the error of each order that hbci4java could not
+	/// securities account. `unbuilt` holds the error of each order that hbci4java could not
 	/// build, which has no job here.
-	record Jobs(String id, String from, String currency, HBCIJob balance, HBCIJob statements, HBCIJob card, HBCIJob holdings,
+	record Jobs(String id, Konto account, String from, HBCIJob balance, HBCIJob statements, HBCIJob card, HBCIJob holdings,
 		List<Map<String, Object>> unbuilt) {
 		boolean isEmpty() {
 			return balance == null && statements == null && card == null && holdings == null;
+		}
+
+		String currency() {
+			return text(account.curr);
 		}
 	}
 
@@ -1751,13 +1825,15 @@ public class FinTSHelper {
 	/// the mask of `Out`.
 	static String cause(Konto k, Throwable t) {
 		String text = t.getClass().getSimpleName() + ": " + t.getMessage();
-		for (String value : new String[] {k.number, k.subnumber}) if (present(value)) text = text.replace(value, "•••");
+		for (String value : new String[] {k.number, k.subnumber}) {
+			if (present(value)) text = text.replaceAll("(?<![\\p{L}\\p{N}])" + java.util.regex.Pattern.quote(value) + "(?![\\p{L}\\p{N}])", "•••");
+		}
 		return "FinTSHelper: an order was not built: " + text;
 	}
 
 	/// The error of an order of the account `k` that hbci4java could not build, before anything went to the bank. Every
 	/// cause goes to the diagnostics, because the outer text names only the order. The app words both kinds
-	/// (`HelperError.shownText` in Sources/FinTS).
+	/// (`SyncFailure` in Sources/Domain/Sync).
 	static Map<String, Object> unbuilt(Konto k, RuntimeException e) {
 		boolean noIBAN = false;
 		for (Throwable t : causes(e)) {
@@ -1791,21 +1867,25 @@ public class FinTSHelper {
 			}
 			callback.jobs.put(job, index);
 		}
-		return new Jobs(id, from, text(k.curr), balance, statements, card, holdings, unbuilt);
+		return new Jobs(id, k, from, balance, statements, card, holdings, unbuilt);
 	}
 
 	static void refresh(Orders handle, HBCIPassport passport, Konto[] accounts, List<?> requested, Callback callback) {
 		applyTanRules(passport.getHost(), passport.getBPD());
 		List<Jobs> all = new ArrayList<>();
-		for (Object o : requested) {
-			Map<?, ?> request = (Map<?, ?>) o;
+		Konto[] resolved = resolve(accounts, requested);
+		dropCopiedIBANs(accounts, resolved, requested);
+		for (int i = 0; i < resolved.length; i++) {
+			Map<?, ?> request = (Map<?, ?>) requested.get(i);
 			String id = string(request, "id"), from = from(request, callback.narrowed, LocalDate.now());
-			Konto k = find(accounts, id);
+			Konto k = resolved[i];
 			if (k == null) {
-				send(message("accountFailed", "account", id, "kind", "unsupported", "text", "The bank does not list this account for the login."));
+				boolean listed = java.util.Arrays.stream(Name.values()).anyMatch(name -> !named(accounts, id, name).isEmpty());
+				send(listed ? message("accountFailed", "account", id, "kind", "sameAccount", "text", "Two accounts of this access are the same account at the bank.")
+					: message("accountFailed", "account", id, "kind", "unsupported", "text", "The bank does not list this account for the login."));
 				continue;
 			}
-			useKnownIBAN(k, string(request, "iban"), id);
+			useKnownIBAN(accounts, k, string(request, "iban"), id);
 			if (handle.jobs(k).isEmpty()) {
 				diagnostic(withoutJobs(k));
 				send(nothingAllowed(id, k));
@@ -1831,7 +1911,7 @@ public class FinTSHelper {
 		callback.withdrawApproval();
 		callback.checkSwitch();
 		requireLogin(status);
-		all = CommerzbankGroup.again(handle, passport, accounts, all, callback);
+		all = CommerzbankGroup.again(handle, passport, all, callback);
 		for (Jobs jobs : all) {
 			HBCIJob statements = jobs.statements(), card = jobs.card(), holdings = jobs.holdings();
 			if (card != null) {
@@ -1846,7 +1926,7 @@ public class FinTSHelper {
 			send(alone(jobs.id(), () -> {
 				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
 					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && ((HBCIJobImpl) statements).redo() != null);
-				if (!jobs.unbuilt().isEmpty()) result.put("errors", java.util.stream.Stream.concat(jobs.unbuilt().stream(), ((List<?>) result.get("errors")).stream()).toList());
+				if (!jobs.unbuilt().isEmpty()) result.put("errors", java.util.stream.Stream.concat(((List<?>) result.get("errors")).stream(), jobs.unbuilt().stream()).toList());
 				return result;
 			}));
 		}

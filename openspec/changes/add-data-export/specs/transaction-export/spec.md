@@ -381,14 +381,24 @@ The app SHALL write the complete export in a format that the project documents f
 - **THEN** the file has format version 3
 - **AND** the older version refuses the file as needing a newer version of the app, not as damaged
 
+### Requirement: Errors of orders that the app cannot build in the complete export
+
+The app SHALL write the error of an account whose order it could not build in the complete export as a reason, under format version 5.
+
+#### Scenario: Reader of version 4
+
+- **GIVEN** a version of the app that reads up to format version 4
+- **WHEN** it imports a file of version 5
+- **THEN** it refuses the file as needing a newer version of the app, not as damaged
+
 ### Requirement: Decimal places of a token in the complete export
 
-The app SHALL write an amount in BTC, ETH, USDC, or USDT in the complete export with the decimal places of its code, 8, 9, 6, and 6, under format version 4.
+The app SHALL write an amount in BTC, ETH, USDC, or USDT in the complete export with the decimal places of its code, 8, 9, 6, and 6, under format version 4 or higher.
 
 #### Scenario: Fraction of a bitcoin
 
 - **WHEN** a transaction has the amount 0,00012345 BTC and another one 0,004 USDC
-- **THEN** the file has format version 4 and holds the texts "0.00012345" and "0.004000"
+- **THEN** the file has format version 5 and holds the texts "0.00012345" and "0.004000"
 - **AND** the import of the file gives both amounts back exactly
 
 #### Scenario: Reader of version 3
@@ -439,7 +449,7 @@ The app SHALL refuse a file with a newer format version and name the version of 
 
 #### Scenario: Newer format
 
-- **WHEN** the file has format version 5 and the app reads up to version 4
+- **WHEN** the file has format version 6 and the app reads up to version 5
 - **THEN** the app says that a newer version of the app is needed and imports nothing
 
 #### Scenario: Truncated file

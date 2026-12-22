@@ -79,8 +79,7 @@ final class CommerzbankGroup {
 	/// dialog, which the bank answered, so the second dialog ignores it. A cancel and a change of the TAN method end or
 	/// restart the run, as in the first dialog. Another bank, and a dialog in which comdirect asked nothing again, keep
 	/// `all` as it is. A refresh sends no transfer, so no transfer takes this path.
-	static List<FinTSHelper.Jobs> again(FinTSHelper.Orders handle, HBCIPassport passport, Konto[] accounts, List<FinTSHelper.Jobs> all,
-		FinTSHelper.Callback callback) {
+	static List<FinTSHelper.Jobs> again(FinTSHelper.Orders handle, HBCIPassport passport, List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback) {
 		if (!comdirect(FinTSHelper.Callback.server)) return all;
 		Properties bpd = passport == null ? null : passport.getBPD();
 		List<FinTSHelper.Jobs> result = new ArrayList<>(all);
@@ -88,8 +87,7 @@ final class CommerzbankGroup {
 		boolean any = false;
 		for (int i = 0; i < all.size(); i++) {
 			FinTSHelper.Jobs jobs = all.get(i);
-			Konto k = FinTSHelper.find(accounts, jobs.id());
-			if (k == null) continue;
+			Konto k = jobs.account();
 			HBCIJob[] slots = {jobs.balance(), jobs.statements(), jobs.card(), jobs.holdings()};
 			for (int slot = 0; slot < slots.length; slot++) {
 				String name = name(handle, k, slot);
@@ -102,7 +100,7 @@ final class CommerzbankGroup {
 				sent[i] = true;
 				any = true;
 			}
-			if (sent[i]) result.set(i, new FinTSHelper.Jobs(jobs.id(), jobs.from(), jobs.currency(), slots[0], slots[1], slots[2], slots[3], jobs.unbuilt()));
+			if (sent[i]) result.set(i, new FinTSHelper.Jobs(jobs.id(), k, jobs.from(), slots[0], slots[1], slots[2], slots[3], jobs.unbuilt()));
 		}
 		if (!any) return all;
 		FinTSHelper.diagnostic("FinTSHelper: comdirect asked to send the request again");

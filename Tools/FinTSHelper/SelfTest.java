@@ -330,35 +330,11 @@ final class SelfTest {
 		withIBAN.number = "202051";
 		withIBAN.iban = "DE02120300000000202051";
 		Konto[] accounts = {withIBAN, sub, plain};
-		expect("account by number", FinTSHelper.find(accounts, "9") == plain, true);
-		expect("account by number and subnumber", FinTSHelper.find(accounts, "9/01") == sub, true);
-		expect("account by IBAN", FinTSHelper.find(accounts, "DE02 1203 0000 0000 2020 51") == withIBAN, true);
-		expect("unknown subnumber", FinTSHelper.find(accounts, "9/02"), null);
-
-		String testIBAN = "DE02120300000000202051";
-		expect("an account whose IBAN the bank no longer sends, by the IBAN", FinTSHelper.find(new Konto[] {plain, listed("12030000", "202051", null)}, testIBAN).number, "202051");
-		expect("two accounts with the number of an IBAN", FinTSHelper.find(new Konto[] {listed("12030000", "202051", "00"), listed("12030000", "202051", "01")}, testIBAN), null);
-		expect("a valid IBAN with the bank code and the number of the account", FinTSHelper.fits(testIBAN, listed("12030000", "202051", null)), true);
-		expect("the number of the account with leading zeros", FinTSHelper.fits(testIBAN, listed("12030000", "0000202051", null)), true);
-		expect("an IBAN of another bank", FinTSHelper.fits(testIBAN, listed("12030001", "202051", null)), false);
-		expect("an IBAN of another account", FinTSHelper.fits(testIBAN, listed("12030000", "202052", null)), false);
-		expect("an IBAN for a card number", FinTSHelper.fits(testIBAN, listed("12030000", "1234567890123456", null)), false);
-		expect("an account without a number or a bank code", FinTSHelper.fits(testIBAN, new Konto()), false);
-		expect("an IBAN with wrong check digits", FinTSHelper.fits("DE03120300000000202051", listed("12030000", "202051", null)), false);
-		Konto sent = listed("12030000", "202051", null);
-		FinTSHelper.useKnownIBAN(sent, null, "202051", testIBAN);
-		expect("an account takes the known IBAN that fits", sent.iban, testIBAN);
-		sent.iban = "DE00BANK";
-		FinTSHelper.useKnownIBAN(sent, testIBAN);
-		expect("an IBAN of the bank wins", sent.iban, "DE00BANK");
-
-		Konto shortNumber = listed("12030000", "4711", "02");
-		HBCI_Exception inner = new HBCI_Exception("element my.number has an invalid value: 4711");
-		expect("the diagnostic of an order that was not built names the cause without the account number", FinTSHelper.cause(shortNumber, inner),
-			"FinTSHelper: an order was not built: HBCI_Exception: element my.number has an invalid value: •••");
-		Map<?, ?> unbuilt = FinTSHelper.unbuilt(shortNumber, new HBCI_Exception("error while adding task Saldo8 to current dialog", inner));
-		expect("an order that was not built for another reason", unbuilt.get("kind") + ": " + unbuilt.get("text"),
-			"orderNotBuilt: Moneten could not build the request for this account from the data that the bank sent.");
+		expect("account by number", found(accounts, "9") == plain, true);
+		expect("account by number and subnumber", found(accounts, "9/01") == sub, true);
+		expect("account by IBAN", found(accounts, "DE02 1203 0000 0000 2020 51") == withIBAN, true);
+		expect("unknown subnumber", found(accounts, "9/02"), null);
+		accountsByIBAN();
 
 		TimeZone zone = TimeZone.getDefault();
 		for (String id : new String[] {"Pacific/Kiritimati", "Pacific/Pago_Pago", "Europe/Berlin"}) {
@@ -1514,15 +1490,135 @@ final class SelfTest {
 		return result;
 	}
 
-	/// An account of the FinTS type `type` that the bank parameters allow `orders` for.
-	static Konto listed(String bankCode, String number, String subnumber) {
+	/// The account that a refresh of `id` alone reads.
+	static Konto found(Konto[] accounts, String id) {
+		return FinTSHelper.resolve(accounts, List.of(Map.of("id", id)))[0];
+	}
+
+	/// The accounts of a refresh by their names, in the order of `ids`. An ID can hold the IBAN of the app after "=".
+	static String resolved(Map<String, Konto> accounts, String... ids) {
+		List<Map<String, Object>> requested = new ArrayList<>();
+		for (String id : ids) requested.add(FinTSHelper.message("account", "id", id.split("=")[0], "iban", id.contains("=") ? id.split("=")[1] : null));
+		List<String> names = new ArrayList<>();
+		for (Konto k : FinTSHelper.resolve(accounts.values().toArray(new Konto[0]), requested)) {
+			names.add(accounts.entrySet().stream().filter(e -> e.getValue() == k).map(Map.Entry::getKey).findFirst().orElse("none"));
+		}
+		return String.join(" ", names);
+	}
+
+	/// How a refresh finds its accounts, and which IBAN of the app it takes (issue #654).
+	static void accountsByIBAN() {
+		String iban = "DE02120300000000202051", austrian = "AT611904300234573201";
+		Konto giro = listed("202051", null, null);
+		expect("an account whose IBAN the bank no longer sends, by the IBAN", found(new Konto[] {listed("9", null, null), giro}, iban) == giro, true);
+		expect("two accounts with the number of an IBAN", found(new Konto[] {listed("202051", "00", null), listed("202051", "01", null)}, iban), null);
+
+		// No order of the requests or of the accounts may change the accounts, and no two requests may get one.
+		for (boolean reversed : new boolean[] {false, true}) {
+			String order = reversed ? ", listed in reverse" : "";
+			Map<String, Konto> currencies = inOrder(reversed, "euro", listed("202051", null, iban), "dollar", listed("202051", null, null));
+			expect("the IBAN and the number of two accounts with one number" + order, resolved(currencies, iban, "202051"), "euro dollar");
+			expect("the number and the IBAN of two accounts with one number" + order, resolved(currencies, "202051", iban), "dollar euro");
+			expect("the number alone names the account without an IBAN" + order, resolved(currencies, "202051"), "dollar");
+			expect("the number names the account with the IBAN that the app knows" + order, resolved(currencies, "202051=" + iban), "euro");
+			Map<String, Konto> subaccounts = inOrder(reversed, "A", listed("202051", "00", null), "B", listed("202051", "01", iban));
+			expect("a subaccount with the IBAN of another one" + order, resolved(subaccounts, "202051/00=" + iban, iban), "A B");
+			expect("a subaccount after the other one with the IBAN" + order, resolved(subaccounts, iban, "202051/00=" + iban), "B A");
+			Map<String, Konto> lost = inOrder(reversed, "A", listed("202051", "00", null), "other", listed("9", null, null));
+			expect("a lost IBAN names no account that another request names" + order, resolved(lost, iban, "202051/00"), "none A");
+			expect("a lost IBAN after the request that names its account" + order, resolved(lost, "202051/00", iban), "A none");
+			Map<String, Konto> copied = inOrder(reversed, "A", listed("202051", "00", iban), "B", listed("202051", "01", iban));
+			expect("two subaccounts with one IBAN, by their numbers" + order, resolved(copied, "202051/00", "202051/01"), "A B");
+		}
+		expect("a number of two accounts with different IBANs", resolved(inOrder(false, "A", listed("202051", null, iban), "B", listed("202051", null, "DE75512108001245126199")), "202051"), "none");
+
+		expect("a valid IBAN with the bank code and the number of the account", FinTSHelper.fits(iban, giro), true);
+		expect("the number of the account with leading zeros", FinTSHelper.fits(iban, listed("0000202051", null, null)), true);
+		Konto otherBank = listed("202051", null, null);
+		otherBank.blz = "12030001";
+		expect("an IBAN of another bank", FinTSHelper.fits(iban, otherBank), false);
+		expect("an IBAN of another account", FinTSHelper.fits(iban, listed("202052", null, null)), false);
+		expect("an IBAN for a card number", FinTSHelper.fits(iban, listed("1234567890123456", null, null)), false);
+		expect("an account without a number or a bank code", FinTSHelper.fits(iban, new Konto()), false);
+		expect("an IBAN with wrong check digits", FinTSHelper.fits("DE03120300000000202051", giro), false);
+		expect("a valid IBAN of another country for a German account", FinTSHelper.fits(austrian, giro), false);
+		Konto abroad = listed("234573201", null, null);
+		abroad.country = "AT";
+		expect("a valid IBAN of the country of the account", FinTSHelper.fits(austrian, abroad), true);
+		expect("a German IBAN for an account abroad", FinTSHelper.fits(iban, abroad), false);
+
+		expect("an account takes the known IBAN that fits", known(giro, new Konto[] {giro}, null, "202051", iban), iban);
+		expect("an account takes the IBAN of its ID with spaces and small letters", known(listed("202051", null, null), new Konto[0], null, "de02 1203 0000 0000 2020 51"), iban);
+		expect("an IBAN of the bank wins", known(listed("202051", null, "DE00BANK"), new Konto[0], iban), "DE00BANK");
+		expect("an IBAN that the bank sent for another entry", known(listed("202051", null, null), new Konto[] {listed("9", null, iban)}, iban), null);
+		expect("an IBAN that fits another entry with the same number", known(listed("202051", null, null), new Konto[] {listed("202051", null, null)}, iban), null);
+		expect("an IBAN that fits a subaccount too", known(listed("202051", "00", null), new Konto[] {listed("0000202051", "01", null)}, iban), null);
+		expect("an IBAN beside an account with another number", known(listed("202051", null, null), new Konto[] {listed("202052", null, null)}, iban), iban);
+
+		expect("keeps the IBAN of the only entry with a number", kept(new String[][] {{"202051", "", iban}}, new String[][] {{"202051", "", ""}}), "[" + iban + "]");
+		expect("keeps no IBAN for two entries with one KTV", kept(new String[][] {{"202051", "", iban}, {"202051", "", ""}}, new String[][] {{"202051", "", ""}, {"202051", "", ""}}), "[null, null]");
+		expect("keeps no IBAN for an entry whose KTV comes twice later", kept(new String[][] {{"202051", "", iban}}, new String[][] {{"202051", "", ""}, {"202051", "", ""}}), "[null, null]");
+		expect("keeps the IBAN of a subaccount for this subaccount, listed in another order", kept(new String[][] {{"202051", "00", ""}, {"202051", "01", iban}},
+			new String[][] {{"202051", "01", ""}, {"202051", "00", ""}}), "[" + iban + ", null]");
+		expect("keeps no IBAN that two subaccounts have", kept(new String[][] {{"202051", "00", iban}, {"202051", "01", iban}}, new String[][] {{"202051", "00", ""}, {"202051", "01", ""}}), "[null, null]");
+		expect("puts no IBAN back that the bank now sends for another entry", kept(new String[][] {{"202051", "00", iban}}, new String[][] {{"202051", "00", ""}, {"202051", "01", iban}}),
+			"[null, " + iban + "]");
+
+		Konto shortNumber = listed("4711", "00", null);
+		HBCI_Exception inner = new HBCI_Exception("element my.number has an invalid value: 4711/00, after 10000 ms with code 3000");
+		expect("the diagnostic of an order that was not built names the cause without the account number, and masks whole numbers only", FinTSHelper.cause(shortNumber, inner),
+			"FinTSHelper: an order was not built: HBCI_Exception: element my.number has an invalid value: •••/•••, after 10000 ms with code 3000");
+		Map<?, ?> unbuilt = FinTSHelper.unbuilt(shortNumber, new HBCI_Exception("error while adding task Saldo8 to current dialog", inner));
+		expect("an order that was not built for another reason", unbuilt.get("kind") + ": " + unbuilt.get("text"),
+			"orderNotBuilt: Moneten could not build the request for this account from the data that the bank sent.");
+	}
+
+	/// The IBANs of the account data `later`, after a passport noted those of `first`. An entry is its number, its
+	/// subnumber, and its IBAN.
+	private static List<String> kept(String[][] first, String[][] later) {
+		FinTSHelper.Passport passport = passport();
+		for (String[][] entries : new String[][][] {first, later}) {
+			Properties upd = new Properties();
+			for (int i = 0; i < entries.length; i++) {
+				String account = "KInfo" + (i == 0 ? "" : "_" + (i + 1)) + ".KTV.";
+				upd.setProperty(account + "KIK.country", "DE");
+				upd.setProperty(account + "KIK.blz", "12030000");
+				upd.setProperty(account + "number", entries[i][0]);
+				if (!entries[i][1].isEmpty()) upd.setProperty(account + "subnumber", entries[i][1]);
+				if (!entries[i][2].isEmpty()) upd.setProperty(account + "iban", entries[i][2]);
+			}
+			passport.setUPD(upd);
+			passport.keepIBANs();
+		}
+		return java.util.Arrays.stream(passport.getAccounts()).map(k -> k.iban).toList();
+	}
+
+	private static String known(Konto k, Konto[] others, String... ibans) {
+		Konto[] accounts = java.util.stream.Stream.concat(java.util.Arrays.stream(others), java.util.stream.Stream.of(k)).toArray(Konto[]::new);
+		FinTSHelper.useKnownIBAN(accounts, k, ibans);
+		return k.iban;
+	}
+
+	private static Map<String, Konto> inOrder(boolean reversed, String a, Konto first, String b, Konto second) {
+		Map<String, Konto> accounts = new java.util.LinkedHashMap<>();
+		if (reversed) accounts.put(b, second);
+		accounts.put(a, first);
+		accounts.put(b, second);
+		return accounts;
+	}
+
+	/// A German account of the account data with these values.
+	static Konto listed(String number, String subnumber, String iban) {
 		Konto k = new Konto();
-		k.blz = bankCode;
+		k.country = "DE";
+		k.blz = "12030000";
 		k.number = number;
 		k.subnumber = subnumber;
+		k.iban = iban;
 		return k;
 	}
 
+	/// An account of the FinTS type `type` that the bank parameters allow `orders` for.
 	static Konto allowing(String type, String... orders) {
 		Konto k = new Konto();
 		k.acctype = type;

@@ -144,11 +144,11 @@ The app SHALL fetch the balance of each account with its date and currency in it
 
 ### Requirement: Prefer CAMT over MT940
 
-The app SHALL fetch transactions in the CAMT format when the bank offers it for the account, and in the MT940 format otherwise. Both formats lead to the same fields in the transaction list.
+The app SHALL fetch transactions in the CAMT format when the bank offers it for the account, and in the MT940 format otherwise. An account without an IBAN is the exception ("MT940 for an account without an IBAN"). Both formats lead to the same fields in the transaction list.
 
 #### Scenario: Bank offers both
 
-- **GIVEN** the bank offers CAMT and MT940 for "Giro"
+- **GIVEN** the bank offers CAMT and MT940 for "Giro" and sends its international account data, the IBAN DE02120300000000202051 and the BIC BYLADEM1001
 - **WHEN** the app fetches the transactions of "Giro"
 - **THEN** it requests CAMT
 
@@ -158,9 +158,19 @@ The app SHALL fetch transactions in the CAMT format when the bank offers it for 
 - **WHEN** the app fetches the transactions of "Savings"
 - **THEN** it requests MT940 and shows booking date, value date, amount, counterparty, and purpose
 
-### Requirement: IBAN of an account that the bank does not send
+### Requirement: Keep an IBAN that the bank sent
 
-The app SHALL refresh an account for which the bank sends no IBAN with the IBAN that the bank sent earlier, and otherwise with the IBAN that the app holds for the account. It uses the IBAN that it holds only when the IBAN fits: its check digits are right, and a German IBAN contains the bank code and the account number that the bank lists for the account. An IBAN that the bank sends always wins, and the app never computes an IBAN from the bank code and the account number.
+The app SHALL keep the IBAN that the bank sent for an account when the bank leaves it out of a later answer. An IBAN that the bank sends later replaces it.
+
+#### Scenario: The bank sends the IBAN once
+
+- **GIVEN** the bank sent the IBAN DE02120300000000202051 without a BIC in the first refresh of "Giro" and never again
+- **WHEN** the user refreshes "Giro" two more times
+- **THEN** each refresh fetches the balance and the transactions of "Giro"
+
+### Requirement: IBAN of the app for an account that the bank sends without one
+
+The app SHALL refresh an account for which the bank never sent an IBAN with the IBAN that the app holds for the account, when that IBAN fits. An IBAN fits when its check digits are right, its country is the country of the account at the bank, and a German IBAN contains the bank code and the account number that the bank lists.
 
 #### Scenario: The app knows the IBAN
 
@@ -169,44 +179,110 @@ The app SHALL refresh an account for which the bank sends no IBAN with the IBAN 
 - **WHEN** the user refreshes "Giro" three times
 - **THEN** each refresh fetches the balance and the transactions of "Giro"
 
-#### Scenario: The bank sends the IBAN once
-
-- **GIVEN** the bank sent the IBAN DE02120300000000202051 without a BIC in the first refresh of "Giro" and never again
-- **WHEN** the user refreshes "Giro" two more times
-- **THEN** each refresh fetches the balance and the transactions of "Giro"
-
-#### Scenario: The IBAN belongs to another account
+#### Scenario: The IBAN has another account number
 
 - **GIVEN** the bank lists the account 4711223344 without an IBAN, and the app holds the IBAN DE02120300000000202051 for it
 - **WHEN** the user refreshes the account
 - **THEN** the app does not send that IBAN to the bank
 
+### Requirement: No computed IBAN
+
+The app SHALL never compute an IBAN from the bank code and the account number.
+
+#### Scenario: Nobody knows the IBAN
+
+- **GIVEN** the bank lists the account 202051 with the bank code 12030000 and without an IBAN, and the app holds no IBAN for it
+- **WHEN** the user refreshes the account
+- **THEN** the app sends no IBAN to the bank
+
+### Requirement: The IBAN of one account never names another
+
+The app SHALL send an IBAN to the bank only for the one account that it belongs to. When the bank lists the account number of an IBAN more than once, also with other subnumbers, only the bank can say which account the IBAN names.
+
+#### Scenario: Two accounts with one account number
+
+- **GIVEN** the bank lists the account 202051 twice, in EUR with the IBAN DE02120300000000202051 and in USD without an IBAN
+- **WHEN** the user refreshes both accounts, in any order
+- **THEN** the orders for the account in USD do not contain the IBAN
+
+#### Scenario: The app holds the IBAN of another subaccount
+
+- **GIVEN** the bank lists 202051/00 without an IBAN and 202051/01 with the IBAN DE02120300000000202051, and the app holds that IBAN for both accounts
+- **WHEN** the user refreshes both accounts, in any order
+- **THEN** the orders for 202051/00 do not contain the IBAN
+
+### Requirement: One account of the bank for each account of a refresh
+
+The app SHALL read each account of the bank for at most one account of the app in a refresh.
+
+#### Scenario: One account added twice
+
+- **GIVEN** the app holds the account 202051 of the bank twice, once by its IBAN and once by its number
+- **WHEN** the user refreshes both
+- **THEN** the account with the IBAN shows its new balance and transactions
+- **AND** the error of the other one is "Two accounts of this access are the same account at the bank."
+
 ### Requirement: Orders with the account number for an account without an IBAN
 
-The app SHALL fetch the balance and the transactions of an account without a known IBAN with the versions of the orders that name the account by its account number, when the bank offers such versions. It then prefers MT940 over CAMT, because CAMT needs the IBAN.
+The app SHALL fetch the balance and the transactions of an account without a known IBAN with the versions of the orders that name the account by its account number, when the bank offers such versions.
 
-#### Scenario: Older versions offered
+#### Scenario: Older version of the balance offered
 
-- **GIVEN** the bank offers the balance in the versions 6 and 8, CAMT, and MT940 in the version 5 for "Savings", and neither the bank nor the app knows its IBAN
+- **GIVEN** the bank offers the balance in the versions 6 and 8, and neither the bank nor the app knows the IBAN of "Savings"
 - **WHEN** the user refreshes "Savings"
-- **THEN** the app requests the balance in the version 6 and the transactions in MT940
+- **THEN** the app requests the balance in the version 6
 
-### Requirement: Order that the app cannot build
+### Requirement: MT940 for an account without an IBAN
 
-The app SHALL leave the other orders and the other accounts of the login as they are when it cannot build an order for an account, and it SHALL say in the error of the account what is missing. The log names the cause without the account number or the IBAN.
+The app SHALL prefer MT940 over CAMT for an account without a known IBAN when the bank offers MT940 in a version that names the account by its account number, because CAMT needs the IBAN.
+
+#### Scenario: Bank offers both without an IBAN
+
+- **GIVEN** the bank offers CAMT, and MT940 in the version 5, and neither the bank nor the app knows the IBAN of "Savings"
+- **WHEN** the user refreshes "Savings"
+- **THEN** the app requests the transactions in MT940
+
+### Requirement: An order that the app cannot build fails alone
+
+The app SHALL run the other orders and refresh the other accounts of the login when it cannot build an order for an account.
 
 #### Scenario: One account without an IBAN
 
 - **GIVEN** the bank offers the balance and the transactions only with the IBAN, sends the IBAN of "Giro", and sends none for "Savings", whose IBAN the app does not know
 - **WHEN** the user refreshes both accounts
-- **THEN** "Giro" shows its new balance and transactions
-- **AND** the error of "Savings" is "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request."
+- **THEN** "Giro" shows its new balance and transactions, and "Savings" shows an error
 
 #### Scenario: Only the transactions need the IBAN
 
 - **GIVEN** the bank offers the balance with the account number and the transactions only in CAMT, and neither the bank nor the app knows the IBAN of "Savings"
 - **WHEN** the user refreshes "Savings"
 - **THEN** "Savings" shows its new balance and the error that the bank did not send the IBAN
+
+### Requirement: Error of an order that the app cannot build
+
+The app SHALL say in the error of the account what is missing for the order, in the language that the app has when it shows the error. When the bank also answered another order of the account with an error, the error of the bank comes first.
+
+#### Scenario: Missing IBAN
+
+- **GIVEN** the refresh of "Savings" failed because its IBAN is missing
+- **WHEN** the app shows the error in English
+- **THEN** the error is "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request."
+
+#### Scenario: Other language later
+
+- **GIVEN** the refresh of "Savings" failed because its IBAN is missing while the app was in English
+- **WHEN** the user switches the app to German and starts it again
+- **THEN** the error is "Die Bank hat die IBAN dieses Kontos nicht gesendet, und ihr FinTS-Server braucht die IBAN für diese Abfrage."
+
+### Requirement: Cause of an order that the app cannot build in the log
+
+The app SHALL write the cause of an order that it cannot build to the log without the account number and the IBAN.
+
+#### Scenario: Cause with an account number
+
+- **GIVEN** the cause is "element my.number has an invalid value: 4711" for the account 4711
+- **WHEN** the order cannot be built
+- **THEN** the log has the cause without 4711
 
 ### Requirement: A normal refresh asks for at most 90 days
 

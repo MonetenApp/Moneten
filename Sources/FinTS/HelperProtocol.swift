@@ -227,6 +227,7 @@ struct Ask: Decodable {
 /// "websiteLogin" for the answer of ING that it accepts the login only after a login on its website.
 /// "noJobs" marks an account that allows no job that the helper knows, so that `DKB` can name a card in its error.
 /// "noIBAN" and "orderNotBuilt" mark an order that the helper could not build, so the bank never got it.
+/// "sameAccount" marks an account of the bank that another account of the refresh names already.
 ///
 /// The codes are those of the FinTS return codes of the Deutsche Kreditwirtschaft
 /// (FinTS_Rueckmeldungscodes_2019-07-22): 9942 and 9340 a wrong PIN, 9930 a blocked PIN, 9933 a blocked
@@ -249,9 +250,8 @@ struct HelperError: Decodable, Equatable {
 	/// The text for the user: the text of the bank as it is, and the one of an order that was not built in the language of
 	/// the app.
 	var shownText: String {
-		switch kind {
-		case "noIBAN": String(localized: "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request.")
-		case "orderNotBuilt": String(localized: "Moneten could not build the request for this account from the data that the bank sent.")
+		switch failure {
+		case .ibanNotSent, .orderNotBuilt: failure.message
 		default: text
 		}
 	}
@@ -293,7 +293,9 @@ struct HelperError: Decodable, Equatable {
 		case ("network", _), ("certificate", _): .network(text)
 		case ("unsupported", _): .unsupported(text)
 		case ("noJobs", _): .unsupported(text)
-		case ("noIBAN", _), ("orderNotBuilt", _): .unsupported(shownText)
+		case ("noIBAN", _): .ibanNotSent
+		case ("orderNotBuilt", _): .orderNotBuilt
+		case ("sameAccount", _): HelperFailure.clash
 		case ("invalidChallenge", _): .invalidChallenge
 		case ("noTANMethod", _): .noTANMethod(message)
 		case ("approvalDeclined", _): .approvalDeclined(message)
