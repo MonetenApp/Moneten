@@ -11,12 +11,15 @@
 set -e
 cd "$(dirname "$0")/.."
 . scripts/hbci4java-jars.sh
+# No self-test may reach a bank (issue #668). The helper refuses to connect without --connect, and this
+# sends every https connection to a closed port of this Mac if that ever fails.
+NO_BANK="-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9"
 OUT=.build/fints-helper/classes
 rm -rf "$OUT"
 mkdir -p "$OUT"
 "$JDK/bin/javac" --release 17 -nowarn -cp "$CP" -d "$OUT" Tools/FinTSHelper/*.java
 # stderr carries the diagnostics of the helper, which the checks cause on purpose.
-"$JDK/bin/java" -Djava.awt.headless=true -cp "$OUT:$CP" FinTSHelper --self-test Tests/FinTSTests/helper-lines.jsonl 2>/dev/null
+"$JDK/bin/java" $NO_BANK -Djava.awt.headless=true -cp "$OUT:$CP" FinTSHelper --self-test Tests/FinTSTests/helper-lines.jsonl 2>/dev/null
 [ "$1" = "--bundle" ] || exit 0
 [ -n "$2" ] || { echo "usage: scripts/build-fints-helper.sh [--bundle DIR]" >&2; exit 2; }
 
@@ -36,6 +39,6 @@ codesign --force --sign - "$2/java" 2>/dev/null
 cp $(echo "$CP" | tr : ' ') "$2/lib/"
 "$JDK/bin/jar" --create --file "$2/lib/FinTSHelper.jar" -C "$OUT" .
 # As the app starts it: a module that jlink left out fails here, not at the bank.
-env -i "$2/java" -Djava.awt.headless=true -XX:ErrorFile=/dev/null -XX:+DisableAttachMechanism -Xrs -cp "$2/lib/*" FinTSHelper \
+env -i "$2/java" $NO_BANK -Djava.awt.headless=true -XX:ErrorFile=/dev/null -XX:+DisableAttachMechanism -Xrs -cp "$2/lib/*" FinTSHelper \
 	--self-test Tests/FinTSTests/helper-lines.jsonl 2>/dev/null
 echo "Built the FinTS helper in $2 ($(du -sh "$2" | cut -f1))"

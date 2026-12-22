@@ -61,6 +61,7 @@ final class ProbeSelfTest {
 		places();
 		amounts();
 		recordingFile();
+		refusedConnections();
 		Replay.install();
 		recordedLogin();
 		lengthOfSecrets();
@@ -501,6 +502,26 @@ final class ProbeSelfTest {
 		boolean[] read = {false};
 		String text = printed(() -> read[0] = FinTSProbeJava.anonymous(anonymous(), MadeUpBank.PRODUCT, recorder));
 		return read[0] + ": " + text;
+	}
+
+	/// Before `Replay.install` neither dialog of the probe opens a connection (issue #668). Only `main` allows one.
+	static void refusedConnections() {
+		Map<String, Callable<?>> dialogs = Map.of("an anonymous dialog", () -> anonymousOutput(null, null), "a login", () -> {
+			FinTSProbeJava.login(login(), MadeUpBank.PRODUCT, MadeUpBank.PIN, question -> null, null);
+			return null;
+		});
+		dialogs.forEach((name, dialog) -> {
+			Object[] error = {null};
+			List<String> attempts = SelfTest.attempts(() -> {
+				try {
+					printed(dialog);
+				} catch (Throwable e) {
+					error[0] = FinTSHelper.failure(e).get("text");
+				}
+			});
+			expect("connections of " + name + " without the made-up bank", attempts, List.of());
+			expect("the error of " + name + " without the made-up bank", error[0], SelfTest.NOT_ALLOWED);
+		});
 	}
 
 	static void anonymousDialog() throws Exception {
