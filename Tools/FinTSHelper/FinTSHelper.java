@@ -426,7 +426,7 @@ public class FinTSHelper {
 	/// state, which hbci4java reads in its constructor, before the fields of a subclass exist.
 	static final class Passport extends HBCIPassportPinTan {
 		static PassportData loaded;
-		/// Whether this process may open a connection. Only three places set it: `main` with --connect, `main` of the probe,
+		/// Whether this process may open a connection. Only three places set it: `main` with --connect, `run` of the probe in a terminal,
 		/// and `Replay.install`, after which https no longer leaves the process. The self-tests use the addresses of real
 		/// banks, so a run that forgets the made-up bank must not reach them (issue #668).
 		static boolean mayConnect;

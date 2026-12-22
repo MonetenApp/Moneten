@@ -68,7 +68,7 @@ The product registration number arrived on 11 November 2026. The FinTSProbe of i
 
 ## Read the bank parameters without a login
 
-The probe asks a bank for its parameters in an anonymous dialog (issue #650). It needs no login and no PIN, only the product ID, which the first line takes from the login Keychain without showing it:
+The probe asks a bank for its parameters in an anonymous dialog (issue #650). It needs no login and no PIN, only the product ID, which the first line takes from the login Keychain without showing it. Start it yourself in a terminal, because the probe opens no connection without one (issue #668). You can send its output to a file with `> file`:
 
 ```sh
 export FINTS_PRODUCT_ID="$(security find-generic-password -s 'Moneten FinTS product ID' -w)"

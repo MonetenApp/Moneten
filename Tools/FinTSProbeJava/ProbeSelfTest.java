@@ -505,7 +505,7 @@ final class ProbeSelfTest {
 		return read[0] + ": " + text;
 	}
 
-	/// Before `Replay.install` neither dialog of the probe opens a connection (issue #668). Only `main` allows one.
+	/// Before `Replay.install` neither dialog of the probe opens a connection (issue #668). Only `run` allows one.
 	static void refusedConnections() {
 		Map<String, Callable<?>> dialogs = Map.of("an anonymous dialog", () -> anonymousOutput(null, null), "a login", () -> {
 			FinTSProbeJava.login(login(), MadeUpBank.PRODUCT, MadeUpBank.PIN, question -> null, null);
