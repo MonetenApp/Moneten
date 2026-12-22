@@ -450,6 +450,10 @@ public class FinTSProbeJava {
 	}
 
 	public static void main(String[] args) {
+		if (args.length > 0 && args[0].equals("--self-test")) {
+			ProbeSelfTest.run();
+			return;
+		}
 		try {
 			run(new Options(args));
 		} catch (IllegalArgumentException e) {
