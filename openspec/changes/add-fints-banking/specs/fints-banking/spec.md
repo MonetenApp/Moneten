@@ -211,6 +211,251 @@ The app SHALL send an IBAN to the bank only for the one account that it belongs 
 - **WHEN** the user refreshes both accounts, in any order
 - **THEN** the orders for 202051/00 do not contain the IBAN
 
+### Requirement: IBAN of the SEPA account data for the right subaccount
+
+The app SHALL give an IBAN that the bank sends only with its SEPA account data to the account with the same country, bank code, account number, and subnumber. The only entry for the only account with a number belongs to it, unless its subnumber is another number than the one of the account, where no subnumber is 0.
+
+#### Scenario: Two subaccounts
+
+- **GIVEN** the bank lists 202051/00 with a balance of 100,01 € and 202051/01 with a balance of 200,02 €, both without an IBAN
+- **AND** its SEPA account data has the IBAN DE02120300000000202051 for 202051/00 and DE72120300000020205101 for 202051/01
+- **WHEN** the user refreshes both accounts three times, in any order
+- **THEN** each refresh shows 100,01 € for 202051/00 and 200,02 € for 202051/01
+
+#### Scenario: One account with a subnumber on one side only
+
+- **GIVEN** the bank lists only 202051 without a subnumber, and its SEPA account data has the IBAN DE02120300000000202051 for 202051/00
+- **WHEN** the user refreshes the account
+- **THEN** the orders contain the IBAN
+
+#### Scenario: Giro and securities account with one number
+
+- **GIVEN** the bank lists the number 202051 for a giro account and for a securities account, and its SEPA account data has one IBAN for this number
+- **WHEN** the user refreshes both accounts
+- **THEN** only the orders for the giro account contain the IBAN
+
+### Requirement: IBAN without a subnumber
+
+The app SHALL give an IBAN that the SEPA account data has without a subnumber to the main account of the number, which has the subnumber 0 or none, unless the IBAN itself holds the subnumber of a subaccount.
+
+#### Scenario: Main account and subaccount
+
+- **GIVEN** the bank lists 202051/00 with a balance of 100,01 € and 202051/01, both without an IBAN, and its SEPA account data has only the IBAN DE02120300000000202051 for 202051 without a subnumber
+- **WHEN** the user adds 202051/00 and refreshes it three times
+- **THEN** the orders for 202051/00 contain the IBAN
+- **AND** each refresh shows 100,01 € for 202051/00
+
+#### Scenario: IBAN that holds a subnumber
+
+- **GIVEN** the bank lists 202051/00 and 202051/01 without an IBAN, and its SEPA account data has only the IBAN DE72120300000020205101 for 202051 without a subnumber
+- **WHEN** the app lists the accounts of the login
+- **THEN** 202051/01 has the IBAN and 202051/00 has none
+
+### Requirement: No IBAN when nothing tells its account
+
+The app SHALL leave out an IBAN of the SEPA account data that can belong to several subaccounts when the user adds the accounts.
+
+#### Scenario: No main account
+
+- **GIVEN** the bank lists 202051/01 and 202051/02 without an IBAN, and its SEPA account data has only the IBAN DE02120300000000202051 for 202051 without a subnumber
+- **WHEN** the user adds both accounts
+- **THEN** neither account has an IBAN
+
+#### Scenario: Only one account left
+
+- **GIVEN** the bank lists 202051/01 and 202051/02 without an IBAN
+- **AND** its SEPA account data has the IBAN DE02120300000000202051 for 202051 without a subnumber, and an entry without an IBAN for 202051/02
+- **WHEN** the user adds both accounts
+- **THEN** 202051/01 has the IBAN
+
+### Requirement: No data of another subaccount
+
+The app SHALL store nothing for an account when the balance that the bank sends names another subnumber than the one of the account, where 0, 00, and no subnumber are the same.
+
+#### Scenario: Balance of another subaccount
+
+- **GIVEN** the bank lists 202051/00 and 202051/01, and answers the order for the balance of 202051/00 with a balance that names 202051/01
+- **WHEN** the user refreshes both accounts
+- **THEN** 202051/01 shows its new balance
+- **AND** 202051/00 keeps its balance and its transactions and shows an error
+
+#### Scenario: Balance of a subaccount in the currency of the account
+
+- **GIVEN** the bank lists 202051/00 in USD and 202051/00 in EUR, and answers the order for the balance of the account in USD with 300,03 $ for 202051/01
+- **WHEN** the user refreshes the account in USD
+- **THEN** the account keeps its balance and its transactions and shows an error
+
+#### Scenario: Subnumber written differently
+
+- **GIVEN** the bank lists 202051/00, and answers the order for its balance with 100,01 € for 202051/0
+- **WHEN** the user refreshes the account
+- **THEN** the account shows 100,01 €
+
+#### Scenario: Only account with its number
+
+- **GIVEN** the bank lists only 202051 without a subnumber, and answers the order for its balance with 200,02 € for 202051/01
+- **WHEN** the user refreshes the account
+- **THEN** the account keeps its balance and its transactions and shows an error
+
+### Requirement: Accounts in two currencies with one number
+
+The app SHALL give the only IBAN that the SEPA account data has for a number and a subnumber to the euro account when the bank lists this number and subnumber in euro and in other currencies.
+
+#### Scenario: Euro and US dollar
+
+- **GIVEN** the bank lists 202051/00 in USD with a balance of 300,03 $ and in EUR with a balance of 100,01 €, and its SEPA account data has one IBAN for 202051/00
+- **WHEN** the user adds both accounts and refreshes them three times
+- **THEN** each refresh shows 100,01 € for the account in EUR and 300,03 $ for the account in USD
+- **AND** only the orders for the account in EUR contain the IBAN
+
+### Requirement: Accounts with one number and subnumber stay apart
+
+The app SHALL give one of the IBANs to the account that the bank lists first when the SEPA account data has several IBANs for a number and a subnumber that the bank lists in several currencies.
+
+#### Scenario: The last IBAN belongs to the first account
+
+- **GIVEN** the bank lists 202051/00 in EUR with a balance of 100,01 € and then 202051/00 in USD with a balance of 300,03 $, both without an IBAN
+- **AND** its SEPA account data has first DE64120300000000202099, which belongs to the account in USD, and then DE02120300000000202051, which belongs to the account in EUR, both for 202051/00
+- **WHEN** the user adds both accounts and refreshes them three times
+- **THEN** the account in EUR has the IBAN DE02120300000000202051, and the account in USD has none
+- **AND** each refresh shows 100,01 € for the account in EUR and 300,03 $ for the account in USD
+
+#### Scenario: The last IBAN belongs to the second account
+
+- **GIVEN** the bank lists 202051/00 in EUR with a balance of 100,01 € and then 202051/00 in USD with a balance of 300,03 $, both without an IBAN
+- **AND** its SEPA account data has first DE02120300000000202051, which belongs to the account in EUR, and then DE64120300000000202099, which belongs to the account in USD, both for 202051/00
+- **WHEN** the user adds both accounts and refreshes them three times
+- **THEN** the account in EUR has the IBAN DE64120300000000202099, gets no balance and no transactions, and shows an error
+- **AND** each refresh shows 300,03 $ for the account in USD, which has no IBAN
+
+#### Scenario: IBAN of an earlier version for the account in US dollars
+
+- **GIVEN** the bank lists 202051/00 in USD with a balance of 300,03 $ and then 202051/00 in EUR with a balance of 100,01 €, both without an IBAN
+- **AND** its SEPA account data has only DE64120300000000202099 for 202051/00, which belongs to the account in USD, and an earlier version added the account in USD with this IBAN
+- **WHEN** the user refreshes both accounts three times
+- **THEN** the orders for the account in USD contain DE64120300000000202099
+- **AND** each refresh shows 300,03 $ for the account in USD and 100,01 € for the account in EUR
+
+### Requirement: No data of the account in another currency
+
+The app SHALL store nothing for an account that shares its number and subnumber with an account in another currency when the bank answers with a balance or a transaction in another currency than the one of the account.
+
+#### Scenario: Balance of the euro account for the US dollar account
+
+- **GIVEN** the bank lists 202051/00 in EUR and in USD, and answers the order for the account in USD, which has no IBAN, with a balance in EUR
+- **WHEN** the user refreshes both accounts
+- **THEN** the account in EUR shows its new balance
+- **AND** the account in USD keeps its balance and its transactions and shows an error
+
+### Requirement: IBAN of the account data stays
+
+The app SHALL keep an IBAN that the bank sends with the account data when the SEPA account data has another one for the account.
+
+#### Scenario: Two different IBANs
+
+- **GIVEN** the account data has the IBAN DE02120300000000202051 for 202051/00, and the SEPA account data has DE72120300000020205101 for it
+- **WHEN** the user refreshes 202051/00
+- **THEN** the orders contain DE02120300000000202051
+
+### Requirement: Correct an IBAN that an earlier version gave to the wrong subaccount
+
+The app SHALL ask the bank once more for the account data and the SEPA account data when accounts of an access share a number and an earlier version stored an IBAN of the SEPA account data for one of them.
+
+#### Scenario: Wrong IBAN in the stored state
+
+- **GIVEN** an earlier version stored the IBAN of 202051/01 for 202051/00
+- **WHEN** the user refreshes both accounts three times
+- **THEN** each refresh shows the balance of 202051/00 for 202051/00 and the one of 202051/01 for 202051/01
+- **AND** only the first refresh asks for the SEPA account data, with one more login
+
+#### Scenario: Access without a shared number
+
+- **GIVEN** an earlier version stored an access whose accounts all have different numbers
+- **WHEN** the user refreshes the access
+- **THEN** the app does not ask for the SEPA account data again
+
+### Requirement: Ask once for SEPA account data that the bank refuses
+
+The app SHALL ask again for the SEPA account data that the bank refused for an access of an earlier version only when the user looks for new accounts or the bank has sent new bank parameters.
+
+#### Scenario: Three refreshes
+
+- **GIVEN** an earlier version added 202051/00 with an IBAN, the bank also lists 202051/01, and it refuses the request for the SEPA account data
+- **WHEN** the user refreshes the account three times
+- **THEN** only the first refresh asks for the SEPA account data, with one more login
+
+#### Scenario: After a look for new accounts
+
+- **GIVEN** the bank refused the SEPA account data in the first refresh
+- **WHEN** the user looks for new accounts and then refreshes the account twice
+- **THEN** the look for new accounts asks for the SEPA account data, and the two refreshes do not
+
+#### Scenario: New bank parameters
+
+- **GIVEN** the bank refused the SEPA account data while its bank parameters had the version 78
+- **WHEN** a refresh brings the version 79, and the user refreshes the access twice more
+- **THEN** only the first of these two refreshes asks for the SEPA account data
+
+### Requirement: No data of another subaccount for an account with a wrong IBAN
+
+The app SHALL show an error for an account that an earlier version added with an IBAN that the bank gives to another subaccount, also to one that the bank does not list for the login, until the user looks for new accounts of the access and the bank lists the other subaccount.
+
+#### Scenario: Account added with the wrong IBAN
+
+- **GIVEN** an earlier version added 202051/00 with the IBAN of 202051/01
+- **WHEN** the user refreshes the account
+- **THEN** the account gets no balance and no transactions
+- **AND** in English the error is "The bank does not confirm that this account has this IBAN. Choose “Look for New Accounts...” to see the accounts that the bank lists."
+
+#### Scenario: IBAN of a subaccount that the bank does not list
+
+- **GIVEN** the bank lists 202051/00 and 202051/01, an earlier version added 202051/00 with DE64120300000000202099, and the SEPA account data of the bank has this IBAN for 202051/02
+- **WHEN** the user refreshes the account three times
+- **THEN** the account gets no balance and no transactions, and each refresh shows the error
+- **AND** the same is true after a look for new accounts
+
+#### Scenario: Error in the language of the app
+
+- **GIVEN** the refresh of the account failed with this error while the app was in English
+- **WHEN** the user switches the app to German and starts it again
+- **THEN** the error is "Die Bank bestätigt nicht, dass dieses Konto diese IBAN hat. Wählen Sie „Nach neuen Konten suchen...“, um die Konten zu sehen, die die Bank auflistet."
+
+#### Scenario: After a look for new accounts
+
+- **GIVEN** the account with the IBAN of 202051/01 shows this error
+- **WHEN** the user looks for new accounts and refreshes the account
+- **THEN** the account shows the balance of 202051/01, which its IBAN names
+
+#### Scenario: The app also has the other subaccount
+
+- **GIVEN** the app holds an account with the IBAN of 202051/01, which an earlier version added as 202051/00, and also holds 202051/01 by its number
+- **WHEN** the user looks for new accounts and refreshes both accounts
+- **THEN** the account that the app holds as 202051/01 shows the balance of 202051/01
+- **AND** the error of the other one is "Two accounts of this access are the same account at the bank."
+
+### Requirement: Keep an IBAN of an earlier version that no other account has
+
+The app SHALL keep an IBAN for the account for which an earlier version listed it when the SEPA account data does not name another account for it.
+
+#### Scenario: Nothing tells whose IBAN it is
+
+- **GIVEN** an earlier version added 202051/01 with the IBAN DE02120300000000202051, the bank also lists 202051/02, and its SEPA account data has the IBAN without a subnumber
+- **WHEN** the user refreshes the account three times
+- **THEN** the orders contain the IBAN, and each refresh shows the balance of the account
+- **AND** the account gets no data when the balance names 202051/02
+
+#### Scenario: The bank refuses the SEPA account data
+
+- **GIVEN** an earlier version added 202051/00 with the IBAN DE02120300000000202051, and the bank refuses the request for the SEPA account data
+- **WHEN** the user refreshes the account
+- **THEN** the orders contain the IBAN
+
+#### Scenario: Securities account with the IBAN of a subaccount
+
+- **GIVEN** an earlier version added the securities account 202051 with the IBAN of 202051/01
+- **WHEN** the user refreshes the securities account
+- **THEN** the app orders the securities of the account 202051 by its number
+
 ### Requirement: One account of the bank for each account of a refresh
 
 The app SHALL read each account of the bank for at most one account of the app in a refresh.

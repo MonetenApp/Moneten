@@ -383,7 +383,7 @@ The app SHALL write the complete export in a format that the project documents f
 
 ### Requirement: Errors of orders that the app cannot build in the complete export
 
-The app SHALL write the error of an account whose order it could not build in the complete export as a reason, under format version 5.
+The app SHALL write the error of an account whose order it could not build, or whose IBAN the bank does not confirm, in the complete export as a reason, under format version 5.
 
 #### Scenario: Reader of version 4
 

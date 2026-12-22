@@ -62,6 +62,8 @@ public enum SyncFailure: Error, Sendable, Hashable {
 	case ibanNotSent
 	/// The app could not build an order for the account from the data of the bank, so the bank never got it.
 	case orderNotBuilt
+	/// An earlier build may have added the account with the IBAN of another subaccount, so it gets no data by this IBAN.
+	case ibanNotConfirmed
 	/// The login of an extension returned neither nothing, a message, nor a challenge.
 	case invalidLogin(extensionName: String)
 	/// ListAccounts of an extension returned something other than a list or a message.
@@ -148,7 +150,7 @@ public enum SyncFailure: Error, Sendable, Hashable {
 		case let .approvalDeclined(m), let .noTANMethod(m): m
 		case let .noTANMethodOfBank(m, _): m
 		case .needsUser, .loginRejected, .challengeExpired, .invalidChallenge, .notRegistered, .notFetched, .offline, .network, .unsupported, .notSaved: nil
-		case .nothingSent, .ibanNotSent, .orderNotBuilt, .invalidLogin, .noAccountList, .accountListedTwice, .hostNotAllowed: nil
+		case .nothingSent, .ibanNotSent, .orderNotBuilt, .ibanNotConfirmed, .invalidLogin, .noAccountList, .accountListedTwice, .hostNotAllowed: nil
 		}
 	}
 
@@ -208,6 +210,8 @@ public enum SyncFailure: Error, Sendable, Hashable {
 			String(localized: "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request.")
 		case .orderNotBuilt:
 			String(localized: "Moneten could not build the request for this account from the data that the bank sent.")
+		case .ibanNotConfirmed:
+			String(localized: "The bank does not confirm that this account has this IBAN. Choose “Look for New Accounts...” to see the accounts that the bank lists.")
 		case let .invalidLogin(name):
 			String(localized: "The login of \(name) returned a value that is not valid.")
 		case let .noAccountList(name):
@@ -245,7 +249,7 @@ extension SyncFailure: Codable {
 		case needsUser, pinRejected, loginRejected, accessBlocked, appBlocked, loginReplaced, websiteLoginNeeded, tanRejected
 		case approvalDeclined, challengeExpired, invalidChallenge, notRegistered, noTANMethod, noTANMethodOfBank, notFetched, bank
 		case offline, network, unsupported, notSaved
-		case nothingSent, ibanNotSent, orderNotBuilt, invalidLogin, noAccountList, accountListedTwice, hostNotAllowed
+		case nothingSent, ibanNotSent, orderNotBuilt, ibanNotConfirmed, invalidLogin, noAccountList, accountListedTwice, hostNotAllowed
 	}
 
 	private var reason: Reason {
@@ -273,6 +277,7 @@ extension SyncFailure: Codable {
 		case .nothingSent: .nothingSent
 		case .ibanNotSent: .ibanNotSent
 		case .orderNotBuilt: .orderNotBuilt
+		case .ibanNotConfirmed: .ibanNotConfirmed
 		case .invalidLogin: .invalidLogin
 		case .noAccountList: .noAccountList
 		case .accountListedTwice: .accountListedTwice
@@ -338,6 +343,7 @@ extension SyncFailure: Codable {
 		case .nothingSent: .nothingSent
 		case .ibanNotSent: .ibanNotSent
 		case .orderNotBuilt: .orderNotBuilt
+		case .ibanNotConfirmed: .ibanNotConfirmed
 		case .invalidLogin: .invalidLogin(extensionName: try extensionName())
 		case .noAccountList: .noAccountList(extensionName: try extensionName())
 		case .accountListedTwice: .accountListedTwice(extensionName: try extensionName(), accountNumber: try c.decode(String.self, forKey: .accountNumber),

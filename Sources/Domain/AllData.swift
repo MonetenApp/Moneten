@@ -8,7 +8,7 @@ public struct AllData: Sendable, Equatable {
 	/// would refuse such a file as damaged, so the higher version makes it ask for a newer app. 4 since the amounts in
 	/// BTC, ETH, USDC, and USDT have the decimal places of their codes (#581), which a reader of version 3 refuses as
 	/// more places than the currency has. 5 since the error of a refresh can have the reasons `ibanNotSent` and
-	/// `orderNotBuilt` (#654), which a reader of version 4 does not know.
+	/// `orderNotBuilt` (#654) and `ibanNotConfirmed` (#656), which a reader of version 4 does not know.
 	public static let formatVersion = 5
 
 	public var exportedAt: Date
