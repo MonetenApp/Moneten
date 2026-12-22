@@ -2,9 +2,23 @@
 // scripts/fints-probe-java.sh --build-only runs them, also in CI. Every bank message here is made up from the
 // FinTS specification and no recording of a bank.
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.stream.Stream;
+
+import javax.net.ssl.SSLHandshakeException;
 
 final class ProbeSelfTest {
 	static final List<String> failures = new ArrayList<>();
@@ -15,7 +29,8 @@ final class ProbeSelfTest {
 		if (!String.valueOf(expected).equals(String.valueOf(actual))) failures.add(name + "\n  expected " + expected + "\n  got      " + actual);
 	}
 
-	static void run() {
+	/// `dialogs` is the folder with the recordings and the lines that the helper reads from each.
+	static void run(Path dialogs) throws Exception {
 		// hbci4java logs to System.out; the report of the checks goes to stdout alone.
 		PrintStream report = System.out;
 		System.setOut(System.err);
@@ -24,6 +39,12 @@ final class ProbeSelfTest {
 		holdings();
 		camt();
 		envelope();
+		recordingFile();
+		Replay.install();
+		recordedLogin();
+		anonymousDialog();
+		options();
+		replays(dialogs);
 		for (String f : failures) report.println("FAILED " + f);
 		report.println("FinTSProbeJava self-test: " + (checks - failures.size()) + " of " + checks + " checks passed");
 		System.exit(failures.isEmpty() ? 0 : 1);
@@ -123,5 +144,251 @@ final class ProbeSelfTest {
 		expect("the content of the envelope HNVSD is read as segments, with its padding", masked("HNVSD:999:1+" + binary(inner + "\0\0\3") + "'"),
 			"HNVSD:999:1+" + binary(maskedInner + "\0\0\3") + "'");
 		expect("an envelope that does not read as segments goes completely", masked("HNVSD:999:1+@8@verwuerf'"), "HNVSD:999:1+@8@XXXXXXXX'");
+	}
+
+	/// What `run` prints to System.out.
+	static String printed(Callable<?> run) throws Exception {
+		PrintStream before = System.out;
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		System.setOut(new PrintStream(bytes, true, StandardCharsets.UTF_8));
+		try {
+			run.call();
+		} finally {
+			System.setOut(before);
+		}
+		return bytes.toString(StandardCharsets.UTF_8).strip();
+	}
+
+	static void recordingFile() throws Exception {
+		List<Recorder.Message> messages = List.of(new Recorder.Message(true, "HNHBK:1:3+1'A:2:1+@6@\\\r\n\0\u00e9'"), new Recorder.Message(false, "HIKAZ:5:5+@14@\r\n:20:X\r\n-\r\n'\0\3"),
+			new Recorder.Message(true, ""));
+		String file = Recorder.write(Recorder.NOTE, messages);
+		expect("a recording reads back as it was", Recorder.read(file), messages);
+		expect("a recording is plain ASCII", file.matches("[ -~\n]*"), true);
+
+		String base64 = java.util.Base64.getEncoder().encodeToString("x+ge?+heim".getBytes(StandardCharsets.ISO_8859_1));
+		expect("the check finds a value as it is, escaped, in Base64, and in UTF-8", List.of(Recorder.holds("a:Erika:b", "Erika"), Recorder.holds("a:ge?+heim:b", "ge+heim"),
+			Recorder.holds(base64, "heim"), Recorder.holds(base64, "ge?+heim"), Recorder.holds("M\u00c3\u00bcller", "M\u00fcller"), Recorder.holds("XXXX1111", "Erika")),
+			"[true, true, true, true, true, false]");
+
+		Path folder = Files.createTempDirectory("moneten-recorder-"), inside = folder.resolve("a/b"), checkout = folder.resolve("checkout");
+		try {
+			Recorder recorder = new Recorder();
+			expect("no file without a message", recorder.save(inside, "login") + " " + Files.exists(inside), "null false");
+			recorder.messages().add(new Recorder.Message(true, "HNHBK:1:3+000000012345+300+0+1'"));
+			recorder.forbid("12345");
+			Path first = recorder.save(inside, "login"), second = recorder.save(inside, "login");
+			expect("the size of a message is no PIN, and a second recording gets its own file", first.equals(second), false);
+			expect("only the user reads the file and the folder", PosixFilePermissions.toString(Files.getPosixFilePermissions(first)) + " "
+				+ PosixFilePermissions.toString(Files.getPosixFilePermissions(inside)), "rw------- rwx------");
+			recorder.messages().add(new Recorder.Message(false, "HIRMG:2:2+0010::12345'"));
+			expect("a value of the login stops the recording", SelfTest.thrown(() -> {
+				try {
+					recorder.save(inside.resolve("c"), "login");
+				} catch (IOException e) {
+					throw new java.io.UncheckedIOException(e);
+				}
+			}) instanceof IllegalStateException && !Files.exists(inside.resolve("c")), true);
+
+			Files.createDirectories(checkout.resolve("sub"));
+			// A worktree has a file ".git", and a clone a folder.
+			Files.createFile(checkout.resolve(".git"));
+			Files.createSymbolicLink(folder.resolve("link"), checkout.resolve("sub"));
+			for (String name : List.of("checkout", "checkout/sub", "checkout/new/folder", "link/new")) {
+				expect("no recording in a git checkout: " + name, printedError(() -> Recorder.folder(folder.resolve(name).toString())), "--record needs a folder outside every git checkout");
+			}
+			expect("a file is no folder", printedError(() -> Recorder.folder(first.toString())), "--record needs a folder and not a file");
+			expect("a folder outside a checkout", Recorder.folder(folder.resolve("new").toString()), folder.resolve("new"));
+		} finally {
+			try (Stream<Path> all = Files.walk(folder)) {
+				all.sorted(java.util.Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
+			}
+		}
+	}
+
+	static String printedError(Callable<?> run) throws Exception {
+		try {
+			return "accepted: " + run.call();
+		} catch (IllegalArgumentException e) {
+			return e.getMessage();
+		}
+	}
+
+	static FinTSProbeJava.Options login() {
+		return new FinTSProbeJava.Options(new String[] {"--bank-code", MadeUpBank.CODE, "--url", "https://bank.invalid/fints", "--user", MadeUpBank.USER, "--record", "unused", "--verbose"});
+	}
+
+	/// Runs the probe with a login against the made-up bank.
+	static List<Recorder.Message> recordLogin(List<String> raw, StringBuilder printed) throws Exception {
+		MadeUpBank bank = new MadeUpBank(MadeUpBank.Mode.ANSWERS);
+		Replay.bank = request -> {
+			String answer = bank.answer(request);
+			raw.add(request);
+			raw.add(answer);
+			return answer;
+		};
+		Recorder recorder = new Recorder();
+		printed.append(printed(() -> {
+			FinTSProbeJava.login(login(), MadeUpBank.PRODUCT, MadeUpBank.PIN, question -> MadeUpBank.TAN, recorder);
+			return null;
+		}));
+		return recorder.messages();
+	}
+
+	static String sizes(String message) {
+		String size = Anonymizer.parse(message).segments().get(0).get(1).get(0);
+		return Integer.parseInt(size) == message.length() ? "valid" : size + " for " + message.length();
+	}
+
+	static void recordedLogin() throws Exception {
+		List<String> raw = new ArrayList<>();
+		StringBuilder printed = new StringBuilder();
+		List<Recorder.Message> messages = recordLogin(raw, printed);
+		String output = printed.toString();
+		expect("the probe reads the made-up bank", output.contains("3 accounts") && output.contains("format: CAMT") && output.contains("format: MT940") && output.contains("holdings: 2 positions"), true);
+		expect("no personal value in the output, also not with --verbose", Stream.of(MadeUpBank.CODE, MadeUpBank.IBAN, MadeUpBank.USER, MadeUpBank.PIN, MadeUpBank.TAN, MadeUpBank.PRODUCT,
+			"202051", "4711223344", "7654321987", "Mustermann", "Bitte Auftrag", "M\u00fcller", "Lindenweg", "1234,56", "1234.56").filter(output::contains).toList(), "[]");
+		expect("every message of the dialog is in the recording", messages.size(), raw.size());
+		String all = String.join("\n", raw);
+		for (String value : MadeUpBank.VALUES) {
+			expect("the made-up dialog holds " + value, Recorder.holds(all, value), true);
+			for (int i = 0; i < messages.size(); i++) {
+				if (Recorder.holds(messages.get(i).text(), value)) failures.add("message " + (i + 1) + " of the recording still holds " + value);
+			}
+		}
+		for (int i = 0; i < messages.size(); i++) {
+			expect("the length of message " + (i + 1), messages.get(i).text().length() + " " + sizes(messages.get(i).text()), raw.get(i).length() + " valid");
+			// Reading the message to its end also proves the length of every binary value.
+			expect("the segments of message " + (i + 1), Replay.codes(messages.get(i).text()), Replay.codes(raw.get(i)));
+		}
+		List<String> before = Replay.lines(asMessages(raw)), after = Replay.lines(messages);
+		expect("the helper reads the same lines from the raw dialog and from the recording, apart from their values", shapes(after), shapes(before));
+		expect("the lines hold both parts of the MT940 transactions, the CAMT transactions, and the holdings",
+			after.stream().filter(l -> l.startsWith("{\"type\":\"result\"")).map(l -> count(l, "\"booked\":") + "/" + count(l, "\"pending\":true")).toList(), "[3/1, 2/0, 0/0]");
+		expect("the holdings", count(String.join("\n", after), "\"quantity\":"), 2);
+
+		List<Recorder.Message> other = new ArrayList<>(messages);
+		other.set(0, new Recorder.Message(true, "HNHBK:1:3+000000000031+300+0+1'"));
+		expect("a replay names a request that the recording does not have", Replay.lines(other).stream().anyMatch(l -> l.startsWith("message 1: the helper sent")), true);
+	}
+
+	static List<Recorder.Message> asMessages(List<String> raw) {
+		List<Recorder.Message> messages = new ArrayList<>();
+		for (String text : raw) messages.add(new Recorder.Message(messages.size() % 2 == 0, text));
+		return messages;
+	}
+
+	static int count(String text, String part) {
+		return text.split(java.util.regex.Pattern.quote(part), -1).length - 1;
+	}
+
+	/// The lines with the names of their values only.
+	static List<String> shapes(List<String> lines) {
+		return lines.stream().map(l -> l.replaceAll("(?<=[:\\[,])\"(?:[^\"\\\\]|\\\\.)*\"(?!:)", "_")).toList();
+	}
+
+	static FinTSProbeJava.Options anonymous() {
+		return new FinTSProbeJava.Options(new String[] {"--anonymous", "--bank-code", MadeUpBank.CODE, "--url", "https://bank.invalid/fints"});
+	}
+
+	static String anonymousOutput(Replay.Bank bank, Recorder recorder) throws Exception {
+		Replay.bank = bank;
+		boolean[] read = {false};
+		String text = printed(() -> read[0] = FinTSProbeJava.anonymous(anonymous(), MadeUpBank.PRODUCT, recorder));
+		return read[0] + ": " + text;
+	}
+
+	static void anonymousDialog() throws Exception {
+		List<String> raw = new ArrayList<>();
+		MadeUpBank bank = new MadeUpBank(MadeUpBank.Mode.ANSWERS);
+		Recorder recorder = new Recorder();
+		String output = anonymousOutput(request -> {
+			raw.add(request);
+			return bank.answer(request);
+		}, recorder);
+		expect("the anonymous mode prints the bank parameters", output, """
+			true: Bank: Musterbank eG
+			Bank parameters: version 78
+			Versions of the orders:
+			  balance (HKSAL): 5, 6
+			  transactions, MT940 (HKKAZ): 5
+			  transactions, CAMT (HKCAZ): 1
+			  card statement (DKKKU): not offered
+			  holdings (HKWPD): 5
+			  account statements (HKEKA): not offered
+			  account statements, PDF (HKEKP): not offered
+			  verification of payee (HKVPP): not offered
+			  TAN (HKTAN): 6
+			  TAN media (HKTAB): 4
+			TAN methods:
+			  921  smsTAN  (mobileTAN, HKTAN 6)""");
+		expect("the anonymous login has no signature, and the customer of the specification", raw.get(0).contains("HNSHK") + " " + raw.get(0).contains("+9999999999+0+0'"), "false true");
+		String recorded = String.join("\n", recorder.messages().stream().map(Recorder.Message::text).toList());
+		expect("no made-up value in an anonymous recording", MadeUpBank.VALUES.stream().filter(v -> Recorder.holds(recorded, v)).toList(), "[]");
+		Replay.Bank replay = Replay.recorded(recorder.messages(), new ArrayList<>());
+		expect("an anonymous recording gives the same versions", anonymousOutput(replay, null).replaceAll("Bank: X+", "Bank: Musterbank eG"), output);
+
+		expect("a refusal", anonymousOutput(new MadeUpBank(MadeUpBank.Mode.REFUSES)::answer, null),
+			"false: The bank refuses the anonymous dialog: 9800 dialog aborted; 9210 (text of the bank left out)");
+		expect("an unknown product ID", anonymousOutput(new MadeUpBank(MadeUpBank.Mode.UNKNOWN_PRODUCT)::answer, null),
+			"false: The bank does not know the product ID (9078). Check FINTS_PRODUCT_ID. A new registration can take days to reach each bank.");
+		expect("no server", anonymousOutput(failing(new ConnectException("Connection refused")), null), "false: Nothing answered at the address of the bank: Connection refused");
+		expect("a silent server", anonymousOutput(failing(new SocketTimeoutException("Read timed out")), null), "false: Nothing answered at the address of the bank: Read timed out");
+		expect("an HTTP error", anonymousOutput(failing(new IOException("Server returned HTTP response code: 500 for URL: https://bank.invalid/fints")), null),
+			"false: The server answered with the HTTP status 500 and not with FinTS. The address may be wrong, or the bank takes no anonymous dialog.");
+		expect("a wrong path", anonymousOutput(failing(new FileNotFoundException("https://bank.invalid/fints")), null), "false: The server has nothing at this address (HTTP status 404 or 410).");
+		expect("a certificate", anonymousOutput(failing(new SSLHandshakeException("PKIX path building failed")), null).startsWith("false: The certificate of the server is not valid"), true);
+		String unreadable = anonymousOutput(request -> "HNHBK:1:3+000000000113+300+0+1+0:1'HIUPD:2:6:3+202051::280:12030000++erika77+1+EUR+Erika Mustermann'HNHBS:3:1+1'", null);
+		expect("the text of an answer that hbci4java cannot read stays out of the output", 
+			unreadable.startsWith("false: The answer of the server does not read as FinTS") && !unreadable.contains("Erika") && !unreadable.contains("202051"), true);
+		expect("an answer that is no FinTS message", anonymousOutput(request -> "<html>Wartung</html>", null).startsWith("false: The answer of the server does not read as FinTS"), true);
+	}
+
+	static Replay.Bank failing(IOException e) {
+		return request -> {
+			throw e;
+		};
+	}
+
+	static String options(String... args) throws Exception {
+		return printedError(() -> {
+			FinTSProbeJava.Options o = new FinTSProbeJava.Options(args);
+			return o.bankCode + " " + o.url;
+		});
+	}
+
+	static void options() throws Exception {
+		expect("the anonymous mode takes the address from the bank directory, with the corrections of the project", options("--anonymous", "--bank-code", "30330800"),
+			"accepted: 30330800 https://banking.flatexdegiro.com/hbci");
+		expect("the anonymous mode finds the bank code of an address", options("--anonymous", "--url", "https://banking.flatexdegiro.com/hbci"),
+			"accepted: 10130800 https://banking.flatexdegiro.com/hbci");
+		expect("an address that the directory does not have", options("--anonymous", "--url", "https://bank.invalid/fints"), "the bank directory has no bank with this address: add --bank-code");
+		expect("a bank code without an address", options("--anonymous", "--bank-code", "99999999"), "the bank directory has no FinTS address for this bank code: add --url");
+		expect("an anonymous dialog without a bank", options("--anonymous"), "--anonymous needs --bank-code or --url");
+		expect("an anonymous dialog takes no login", options("--anonymous", "--bank-code", "30330800", "--user", "erika"), "--anonymous takes no login and sends no orders");
+		expect("a login needs its address", options("--bank-code", "30330800", "--user", "erika"), "--bank-code, --url, and --user are required");
+		expect("an address without encryption", options("--anonymous", "--bank-code", "30330800", "--url", "http://bank.invalid/"), "--url must be an https address with a host");
+	}
+
+	/// Replays every dialog of `folder` and compares the lines of the helper with the file "<name>.jsonl" next to it. A
+	/// difference writes the new lines there and fails, so that the change shows in git.
+	static void replays(Path folder) throws Exception {
+		Path madeUp = folder.resolve("made-up.txt");
+		if (!Files.exists(madeUp)) {
+			Files.writeString(madeUp, Recorder.write("""
+				# A made-up dialog and no recording of a bank: Tools/FinTSProbeJava/MadeUpBank.java, anonymized as a recording.
+				# Delete this file and run scripts/fints-probe-java.sh --build-only to write it again.
+				""", recordLogin(new ArrayList<>(), new StringBuilder())));
+		}
+		try (Stream<Path> files = Files.list(folder)) {
+			for (Path file : files.filter(f -> f.toString().endsWith(".txt")).sorted().toList()) {
+				Path expected = Path.of(file.toString().replaceAll("\\.txt$", ".jsonl"));
+				String lines = String.join("\n", Replay.lines(Recorder.read(Files.readString(file)))) + "\n";
+				checks++;
+				if (Files.exists(expected) && Files.readString(expected).equals(lines)) continue;
+				Files.writeString(expected, lines);
+				failures.add("the helper reads other lines from " + file + ", see git diff " + expected);
+			}
+		}
 	}
 }

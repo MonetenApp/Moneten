@@ -1,0 +1,180 @@
+// A bank that does not exist, for the self-test of the probe. It answers FinTS messages in memory, made up from the
+// specification FinTS 3.0. It is no recording: every name, account, and amount is made up, the bank code and the IBAN
+// are the test IBAN DE02120300000000202051 of the project, and no answer comes from a real bank.
+//
+// The login has a current account with CAMT, one with MT940 in two parts, and a securities account. The first login
+// asks for a TAN, and the later ones do not.
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+final class MadeUpBank {
+	enum Mode { ANSWERS, REFUSES, UNKNOWN_PRODUCT }
+
+	static final String CODE = "12030000", IBAN = "DE02120300000000202051", USER = "erika'm77", PIN = "ge+heim?42", TAN = "836254", PRODUCT = "MADEUP0PRODUCT4711";
+
+	/// Every personal value of the dialogs, as text. None of them may be in a recording.
+	static final List<String> VALUES = List.of(CODE, IBAN, USER, PIN, TAN, PRODUCT, "Musterbank eG", "SYS:4711815", "DLG90817263", "REF5544332", "202051", "4711223344", "7654321987",
+		"BYLADEM1001", "Erika Mustermann", "Mustermann", "Erikas Handy", "0171*****89", "Privatkonto", "Girokonto Plus", "Bitte Auftrag 5544332 freigeben", "Guten Tag Erika",
+		"1234,56", "1234.56", "46,12", "46.12", "815,99", "77.77", "2230,1", "255,1", "20261103", "261103", "2026-11-03", "101559", "10:15:59",
+		"M\u00fcller & S\u00f6hne", "M\u00fcller", "Bäckerei", "Miete Lindenweg", "RE-2026-1001", "RE-2026-1002", "MNDT-4711", "SEITE2-4711", "DE0001234567", "123456", "Musterwerke AG", "XETR");
+
+	private final Mode mode;
+	/// The user typed the TAN of the first login.
+	private boolean approved;
+
+	MadeUpBank(Mode mode) {
+		this.mode = mode;
+	}
+
+	/// The segments of an answer. FinTS puts the return codes HIRMG and HIRMS first, and numbers the segments from 2 on.
+	private static final class Answer {
+		private record Segment(String code, String tail) { }
+
+		private final List<Segment> segments = new ArrayList<>();
+
+		/// Adds the segment `code` in `version`, which answers the segment `to` of the request, or the whole message when `to` is empty.
+		void add(String code, int version, String to, String fields) {
+			segments.add(new Segment(code, ":" + version + (to.isEmpty() ? "" : ":" + to) + "+" + fields + "'"));
+		}
+
+		int count() {
+			return segments.size();
+		}
+
+		String text() {
+			segments.sort(Comparator.comparing(s -> s.code().equals("HIRMG") ? 0 : s.code().equals("HIRMS") ? 1 : 2));
+			StringBuilder text = new StringBuilder();
+			for (int i = 0; i < segments.size(); i++) text.append(segments.get(i).code()).append(':').append(i + 2).append(segments.get(i).tail());
+			return text.toString();
+		}
+	}
+
+	static String escaped(String value) {
+		return value.replaceAll("[?+:'@]", "?$0");
+	}
+
+	static String binary(String text) {
+		return "@" + text.length() + "@" + text;
+	}
+
+	/// The answer to one message, both without the Base64 of the transport.
+	String answer(String request) {
+		Anonymizer.Message outer = Anonymizer.parse(request);
+		List<List<List<String>>> asked = outer.flat();
+		boolean encrypted = asked.size() != outer.segments().size();
+		boolean anonymous = !encrypted, ends = asked.stream().anyMatch(s -> Anonymizer.Message.code(s).equals("HKEND"));
+		String number = asked.get(0).get(4).get(0);
+		Answer a = new Answer();
+		if (mode != Mode.ANSWERS && !ends) {
+			a.add("HIRMG", 2, "", "9800::Dialog abgebrochen");
+			boolean product = mode == Mode.UNKNOWN_PRODUCT;
+			a.add("HIRMS", 2, product ? "3" : "2", product ? "9078::Produkt " + PRODUCT + " nicht registriert" : "9210::Anonymer Dialog nicht unterst\u00fctzt");
+			return message(a, number, encrypted);
+		}
+		a.add("HIRMG", 2, "", ends ? "0100::Dialog beendet" : "0010::Nachricht entgegengenommen, Guten Tag Erika");
+		for (List<List<String>> segment : asked) answer(a, segment, asked, anonymous);
+		return message(a, number, encrypted);
+	}
+
+	private void answer(Answer a, List<List<String>> segment, List<List<List<String>>> asked, boolean anonymous) {
+		String to = segment.get(0).get(1);
+		switch (Anonymizer.Message.code(segment)) {
+			case "HKVVB" -> {
+				a.add("HIRMS", 2, to, "0020::Auftrag ausgef\u00fchrt" + (anonymous ? "" : "+3920::Zugelassene Verfahren f\u00fcr Erika Mustermann:921"));
+				if (segment.get(1).get(0).equals("0")) parameters(a, to);
+				if (approved && segment.get(2).get(0).equals("0")) accounts(a, to);
+			}
+			case "HKSYN" -> a.add("HISYN", 4, to, "SYS?:4711815");
+			case "HKTAN" -> tan(a, segment, to);
+			case "HKTAB" -> a.add("HITAB", 4, to, "0+M:1::::::::::Erikas Handy:0171*****89");
+			case "HKSPA" -> a.add("HISPA", 1, to, "J:" + IBAN + ":BYLADEM1001:202051::280:" + CODE);
+			case "HKSAL" -> {
+				String account = segment.get(1).get(0);
+				a.add("HISAL", 6, to, account + "::280:" + CODE + "+Girokonto Plus+EUR+" + (account.equals("202051") ? "C:1234,56" : "D:46,12") + ":EUR:20261103:101559++500,:EUR");
+			}
+			case "HKCAZ" -> a.add("HICAZ", 1, to, IBAN + ":BYLADEM1001:202051::280:" + CODE + "+" + CAMT_FORMAT + "+" + binary(camt(entry("46.12", "DBIT", "BOOK", "RE-2026-1001")
+				+ entry("1234.56", "CRDT", "BOOK", "RE-2026-1002"))) + "+" + binary(camt(entry("77.77", "DBIT", "PDNG", "RE-2026-1001"))));
+			case "HKKAZ" -> {
+				boolean second = segment.size() > 6;
+				if (!second) a.add("HIRMS", 2, to, "3040::Es liegen weitere Informationen vor:SEITE2-4711");
+				a.add("HIKAZ", 5, to, binary(second ? mt940("RC815,99NTRFNONREF", "166?00GUTSCHRIFT?20SVWZ+Miete Lindenweg?32M\u00fcller & S\u00f6hne")
+					: mt940("DR46,12NMSCKREF+4711", "105?00LASTSCHRIFT?10931?20EREF+RE-2026-1001?21MREF+MNDT-4711?22SVWZ+B\u00e4ckerei Einkauf?30BYLADEM1001?31" + IBAN + "?32Erika Mustermann")));
+			}
+			case "HKWPD" -> a.add("HIWPD", 5, to, binary(HOLDINGS));
+			default -> { }
+		}
+	}
+
+	/// The login with HKTAN: a TAN for the first one, and none for the later ones.
+	private void tan(Answer a, List<List<String>> segment, String to) {
+		boolean typed = segment.get(1).get(0).equals("2");
+		approved |= typed;
+		a.add("HIRMS", 2, to, typed ? "0020::TAN g\u00fcltig" : approved ? "3076::Starke Kundenauthentifizierung nicht notwendig" : "0030::Auftrag empfangen, bitte TAN eingeben");
+		a.add("HITAN", 6, to, typed ? "2++REF5544332" : approved ? "4++noref+nochallenge" : "4++REF5544332+Bitte Auftrag 5544332 freigeben+++Erikas Handy");
+		// The accounts, which the bank held back until the TAN.
+		if (typed) accounts(a, to);
+	}
+
+	static final String CAMT_FORMAT = "urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08";
+
+	private static void parameters(Answer a, String to) {
+		a.add("HIBPA", 3, to, "78+280:" + CODE + "+Musterbank eG+3+1+300+9999");
+		a.add("HISHV", 3, to, "J+PIN:1:2");
+		a.add("HISALS", 5, to, "1+1");
+		a.add("HISALS", 6, to, "1+1+1");
+		a.add("HIKAZS", 5, to, "1+1+360:J:N");
+		a.add("HICAZS", 1, to, "1+1+1+360:N:N:" + CAMT_FORMAT);
+		a.add("HIWPDS", 5, to, "1+1+J:N:N");
+		a.add("HISPAS", 1, to, "1+1+1+J:N:N:sepade?:xsd?:pain.001.001.03.xsd");
+		a.add("HITABS", 4, to, "1+1+1");
+		a.add("HITANS", 6, to, "1+1+1+J:N:0:921:2:mobileTAN:mobileTAN:1.0:smsTAN:6:1:TAN-Nummer:3:J:1:N:0:0:N:N:00:2:N:1");
+		a.add("HIPINS", 1, to, "1+1+1+5:20:6:Benutzername:Kundennummer:HKSAL:N:HKKAZ:N:HKCAZ:N:HKWPD:N:HKSPA:N:HKTAB:N");
+	}
+
+	private static void accounts(Answer a, String to) {
+		String user = escaped(USER);
+		a.add("HIUPA", 4, to, user + "+0+0+Erika Mustermann");
+		a.add("HIUPD", 6, to, "202051::280:" + CODE + "+" + IBAN + "+" + user + "+1+EUR+Erika Mustermann++Privatkonto++HKSAL:1+HKCAZ:1+HKSPA:1");
+		a.add("HIUPD", 6, to, "4711223344::280:" + CODE + "++" + user + "+1+EUR+Erika Mustermann++Privatkonto++HKSAL:1+HKKAZ:1");
+		a.add("HIUPD", 6, to, "7654321987::280:" + CODE + "++" + user + "+30+EUR+Erika Mustermann++Privatkonto++HKWPD:1");
+	}
+
+	/// Wraps the segments into a message, in the envelope HNVSD when the request came in one.
+	private static String message(Answer a, String number, boolean encrypted) {
+		String inner = a.text(), end = "HNHBS:" + (a.count() + 2) + ":1+" + number + "'";
+		String body = !encrypted ? inner : "HNVSK:998:3+PIN:1+998+1+2::SYS?:4711815+1:20261103:101559+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:" + CODE + ":" + escaped(USER) + ":V:0:0+0'"
+			+ "HNVSD:999:1+" + binary(inner) + "'";
+		String head = "HNHBK:1:3+%012d+300+DLG90817263+" + number + "+DLG90817263:" + number + "'";
+		return head.formatted(head.formatted(0).length() + body.length() + end.length()) + body + end;
+	}
+
+	private static String mt940(String entry, String purpose) {
+		return String.join("\r\n", "", ":20:STARTUMS", ":21:NONREF", ":25:" + CODE + "/4711223344EUR", ":28C:00012/001", ":60F:C261103EUR1234,56", ":61:2611031103" + entry,
+			":86:" + purpose, ":62F:C261103EUR815,99", "-");
+	}
+
+	private static String camt(String entries) {
+		return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.052.001.08\"><BkToCstmrAcctRpt><GrpHdr><MsgId>REF5544332</MsgId>"
+			+ "<CreDtTm>2026-11-03T10:15:59+01:00</CreDtTm></GrpHdr><Rpt><Id>REF5544332</Id><CreDtTm>2026-11-03T10:15:59+01:00</CreDtTm><Acct><Id><IBAN>" + IBAN + "</IBAN></Id><Ccy>EUR</Ccy></Acct>"
+			+ "<Bal><Tp><CdOrPrtry><Cd>PRCD</Cd></CdOrPrtry></Tp><Amt Ccy=\"EUR\">1234.56</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-11-03</Dt></Dt></Bal>" + entries + "</Rpt></BkToCstmrAcctRpt></Document>";
+	}
+
+	private static String entry(String amount, String mark, String status, String reference) {
+		String name = "M\u00c3\u00bcller &amp; S\u00c3\u00b6hne", party = mark.equals("DBIT") ? "Cdtr" : "Dbtr";
+		return "<Ntry><Amt Ccy=\"EUR\">" + amount + "</Amt><CdtDbtInd>" + mark + "</CdtDbtInd><Sts><Cd>" + status + "</Cd></Sts><BookgDt><Dt>2026-11-03</Dt></BookgDt><ValDt><Dt>2026-11-03</Dt></ValDt>"
+			+ "<AcctSvcrRef>REF5544332</AcctSvcrRef><BkTxCd><Domn><Cd>PMNT</Cd><Fmly><Cd>RCDT</Cd><SubFmlyCd>ESCT</SubFmlyCd></Fmly></Domn></BkTxCd><NtryDtls><TxDtls><Refs><EndToEndId>" + reference
+			+ "</EndToEndId><MndtId>MNDT-4711</MndtId></Refs><Amt Ccy=\"EUR\">" + amount + "</Amt><CdtDbtInd>" + mark + "</CdtDbtInd><RltdPties><" + party + "><Pty><Nm>" + name + "</Nm></Pty></" + party + "><"
+			+ party + "Acct><Id><IBAN>" + IBAN + "</IBAN></Id></" + party + "Acct></RltdPties><RmtInf><Ustrd>Miete Lindenweg</Ustrd></RmtInf></TxDtls></NtryDtls><AddtlNtryInf>Gutschrift</AddtlNtryInf></Ntry>";
+	}
+
+	private static String position(String isin, String name, String units, String price, String value) {
+		return String.join("\r\n", ":16R:FIN", ":35B:ISIN " + isin, "/DE/123456", name, ":90B::MRKT//ACTU/EUR" + price, ":94B::PRIC//LMAR/XETR", ":98C::PRIC//20261103101559", ":93B::AGGR//UNIT/" + units,
+			":16R:SUBBAL", ":93C::TAVI//UNIT/AVAI/" + units, ":16S:SUBBAL", ":19A::HOLD//EUR" + value, ":70E::HOLD//1STK+AKTIE+++20261103", "255,1+EUR", ":16S:FIN", "");
+	}
+
+	private static final String HOLDINGS = String.join("\r\n", "", ":16R:GENL", ":28E:1/ONLY", ":20C::SEME//REF5544332", ":23G:NEWM", ":98C::PREP//20261103101559", ":98A::STAT//20261103",
+		":22F::STTY//CUST", ":97A::SAFE//" + CODE + "/7654321987", ":17B::ACTI//Y", ":16S:GENL", "") + position("DE0001234567", "Musterwerke AG", "37,", "60,27", "2230,1")
+		+ position("DE0001234567", "Mustermann Fonds", "4,125", "46,12", "815,99") + String.join("\r\n", ":16R:ADDINFO", ":19A::HOLP//EUR1234,56", ":16S:ADDINFO", "-");
+}

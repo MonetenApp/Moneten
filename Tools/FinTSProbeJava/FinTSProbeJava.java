@@ -11,6 +11,20 @@
 // --trace-sca prints the debug lines of hbci4java about TAN methods, HKTAN, and strong customer
 // authentication, and the codes of the bank, under the rules below.
 //
+// --anonymous reads the bank parameters without a login. It asks for no PIN and needs only a bank code of the bank
+// directory, or an address:
+//
+//   FINTS_PRODUCT_ID=<registered product ID> scripts/fints-probe-java.sh --anonymous --bank-code 12345678
+//     [--url https://bank.example/fints] [--record DIR]
+//
+// It prints the name of the bank, the version of its parameters, the versions of the orders that Moneten uses, and the
+// TAN methods, and it ends with status 1 when the bank gives no parameters.
+//
+// --record DIR writes the dialog, with a login or without one, as test data into a new file in DIR, which must lie
+// outside every git checkout. Anonymizer.java replaces every value that is not known to be safe, and Recorder.java keeps
+// no raw message. With a login the probe then sends the orders of a refresh of the app. Read the complete file before you
+// share it: docs/research/bank-access.md.
+//
 // --tan-for-orders marks balance and transactions (HKSAL, HKKAZ, HKCAZ) as "TAN required" in the
 // bank parameters before the orders go out, so hbci4java adds HKTAN to them. Consorsbank marks them
 // "N" in the synchronization but answers them with 9075 when they come without HKTAN. Holdings
@@ -25,26 +39,34 @@
 // The output then has no amounts and no full account numbers. Names can only come from a text that
 // hbci4java writes itself, so read the output once before you share it.
 //
-// The passport file of hbci4java lives in a new temporary folder with access for the user only, is
-// encrypted with a random passphrase, and is deleted at the end, also when the probe is stopped with
-// Ctrl-C or SIGTERM. SIGKILL leaves it behind in the temporary folder of the system.
+// The probe uses the passport of the app (FinTSHelper.Passport), which stays in memory, so the probe writes no file
+// without --record.
 
 import java.io.Console;
-import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Base64;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.kapott.hbci.GV.HBCIJob;
@@ -54,21 +76,27 @@ import org.kapott.hbci.GV_Result.GVRSaldoReq;
 import org.kapott.hbci.GV_Result.GVRWPDepotList;
 import org.kapott.hbci.GV_Result.HBCIJobResult;
 import org.kapott.hbci.callback.AbstractHBCICallback;
+import org.kapott.hbci.dialog.DialogContext;
+import org.kapott.hbci.dialog.HBCIDialogEnd;
+import org.kapott.hbci.dialog.HBCIDialogInit;
+import org.kapott.hbci.exceptions.ProcessException;
 import org.kapott.hbci.manager.BankInfo;
 import org.kapott.hbci.manager.HBCIHandler;
+import org.kapott.hbci.manager.HBCIInstitute;
+import org.kapott.hbci.manager.HBCIKernelImpl;
 import org.kapott.hbci.manager.HBCIUtils;
 import org.kapott.hbci.manager.HBCIVersion;
-import org.kapott.hbci.passport.AbstractHBCIPassport;
 import org.kapott.hbci.passport.HBCIPassport;
 import org.kapott.hbci.status.HBCIExecStatus;
+import org.kapott.hbci.status.HBCIMsgStatus;
 import org.kapott.hbci.status.HBCIRetVal;
 import org.kapott.hbci.structures.Konto;
 
 public class FinTSProbeJava {
 	static final class Options {
-		String bankCode = "", url = "", user = "", customer, tanMethod;
+		String bankCode = "", url = "", user = "", customer, tanMethod, record;
 		int days = 90;
-		boolean showValues, verbose, traceSCA, tanForOrders;
+		boolean showValues, verbose, traceSCA, tanForOrders, anonymous;
 
 		Options(String[] args) {
 			for (int i = 0; i < args.length; i++) {
@@ -87,23 +115,60 @@ public class FinTSProbeJava {
 					case "--verbose" -> verbose = true;
 					case "--trace-sca" -> traceSCA = true;
 					case "--tan-for-orders" -> tanForOrders = true;
+					case "--anonymous" -> anonymous = true;
+					case "--record" -> record = value(args, ++i, a);
 					default -> throw new IllegalArgumentException("unknown argument " + a);
 				}
 			}
-			if (bankCode.isEmpty() || url.isEmpty() || user.isEmpty()) {
+			if (anonymous) {
+				if (!user.isEmpty() || customer != null || tanMethod != null || tanForOrders) throw new IllegalArgumentException("--anonymous takes no login and sends no orders");
+				completeFromDirectory();
+			} else if (bankCode.isEmpty() || url.isEmpty() || user.isEmpty()) {
 				throw new IllegalArgumentException("--bank-code, --url, and --user are required");
 			}
+			if (record != null && tanForOrders) throw new IllegalArgumentException("--record sends the orders of the app, so it takes no --tan-for-orders");
+			if (!url.regionMatches(true, 0, "https://", 0, 8) || URI.create(url).getHost() == null) throw new IllegalArgumentException("--url must be an https address with a host");
+		}
+
+		/// Takes the address of a bank code, or the bank code of an address, from the bank directory: the one of hbci4java
+		/// with the corrections of the project.
+		private void completeFromDirectory() {
+			if (bankCode.isEmpty() && url.isEmpty()) throw new IllegalArgumentException("--anonymous needs --bank-code or --url");
+			if (!bankCode.isEmpty() && !url.isEmpty()) return;
+			Map<String, BankInfo> directory = directory();
+			if (url.isEmpty()) {
+				BankInfo bank = directory.get(bankCode);
+				if (bank == null || !present(bank.getPinTanAddress())) throw new IllegalArgumentException("the bank directory has no FinTS address for this bank code: add --url");
+				url = bank.getPinTanAddress();
+				return;
+			}
+			bankCode = directory.entrySet().stream().filter(e -> url.equalsIgnoreCase(e.getValue().getPinTanAddress())).map(Map.Entry::getKey).findFirst()
+				.orElseThrow(() -> new IllegalArgumentException("the bank directory has no bank with this address: add --bank-code"));
+		}
+
+		private static Map<String, BankInfo> directory() {
+			Properties list = new Properties();
+			try (Reader jar = new InputStreamReader(HBCIUtils.class.getClassLoader().getResourceAsStream("blz.properties"), StandardCharsets.UTF_8);
+				Reader corrections = Files.newBufferedReader(Path.of("BankData/corrections.properties"))) {
+				list.load(jar);
+				list.load(corrections);
+			} catch (IOException e) {
+				throw new IllegalStateException("the bank directory does not read: run scripts/fints-probe-java.sh, or give --bank-code and --url", e);
+			}
+			Map<String, BankInfo> directory = new TreeMap<>();
+			for (String code : list.stringPropertyNames()) directory.put(code, BankInfo.parse(list.getProperty(code)));
+			return directory;
 		}
 
 		/// hbci4java takes the host with the path and the query, and the port on its own.
 		String hostAndPath() {
-			java.net.URI uri = java.net.URI.create(url);
+			URI uri = URI.create(url);
 			String path = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
 			return uri.getHost() + path + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
 		}
 
 		int port() {
-			int port = java.net.URI.create(url).getPort();
+			int port = URI.create(url).getPort();
 			return port > 0 ? port : 443;
 		}
 
@@ -113,24 +178,26 @@ public class FinTSProbeJava {
 		}
 	}
 
-	/// Answers the questions of hbci4java in the terminal. It never prints the PIN or a message
-	/// segment, because a PIN/TAN message carries the PIN in its signature.
+	/// Answers the questions of hbci4java, through `prompt` when the user has to. It never prints the PIN or a
+	/// message segment, because a PIN/TAN message carries the PIN in its signature.
 	static final class Callback extends AbstractHBCICallback {
 		final Options options;
 		final String pin;
-		final String passphrase;
-		final Console console;
+		/// Shows a question in the terminal and returns the typed line, or null.
+		final UnaryOperator<String> prompt;
+		/// The recorder of --record, or null.
+		final Recorder recorder;
+		/// The first answer of the bank, which carries the bank parameters of an anonymous dialog. It stays in memory.
+		String firstAnswer;
 
-		Callback(Options options, String pin, Console console) {
+		Callback(Options options, String pin, UnaryOperator<String> prompt, Recorder recorder) {
 			this.options = options;
 			this.pin = pin;
-			this.console = console;
-			byte[] random = new byte[32];
-			new SecureRandom().nextBytes(random);
-			this.passphrase = Base64.getEncoder().encodeToString(random);
+			this.prompt = prompt;
+			this.recorder = recorder;
 		}
 
-		static final java.util.regex.Pattern SCA_LINE = java.util.regex.Pattern.compile(
+		static final Pattern SCA_LINE = Pattern.compile(
 			"(?i)sca|hktan|hitan|3076|3920|3955|0030|9075|tan method|tanmethod|secmech|dialog init|template|decoupled|onestep|two-?step|process|Meldung der Bank");
 
 		@Override
@@ -141,7 +208,8 @@ public class FinTSProbeJava {
 				if (!segments && SCA_LINE.matcher(msg).find()) System.out.println("[trace] " + Out.bank(msg));
 				return;
 			}
-			if (level > (options.verbose ? 3 : 2)) return;
+			// `refusal` says why an anonymous dialog failed.
+			if (level > (options.verbose ? 3 : options.anonymous ? 0 : 2)) return;
 			System.out.println("[" + (level <= 1 ? "error" : level == 2 ? "warning" : "info") + "] "
 				+ (segments ? "(message content left out)" : Out.bank(msg)));
 		}
@@ -149,11 +217,10 @@ public class FinTSProbeJava {
 		@Override
 		public void callback(HBCIPassport passport, int reason, String msg, int datatype, StringBuffer retData) {
 			switch (reason) {
-				case NEED_PASSPHRASE_LOAD, NEED_PASSPHRASE_SAVE -> set(retData, passphrase);
 				case NEED_PT_PIN -> set(retData, pin);
 				case NEED_BLZ -> set(retData, options.bankCode);
-				case NEED_USERID -> set(retData, options.user);
-				case NEED_CUSTOMERID -> set(retData, options.customer != null ? options.customer : options.user);
+				case NEED_USERID -> set(retData, options.anonymous ? ANONYMOUS : options.user);
+				case NEED_CUSTOMERID -> set(retData, options.anonymous ? ANONYMOUS : options.customer != null ? options.customer : options.user);
 				case NEED_COUNTRY -> set(retData, "DE");
 				case NEED_HOST -> set(retData, options.hostAndPath());
 				case NEED_PORT -> set(retData, String.valueOf(options.port()));
@@ -172,9 +239,10 @@ public class FinTSProbeJava {
 				case NEED_PT_DECOUPLED_RETRY -> System.out.println("   still waiting (next check in " + retData + " s)");
 				case NEED_PT_TAN -> {
 					System.out.println("Bank: " + Out.callbackText(msg, "The bank asks for a TAN."));
-					String tan = console.readLine("TAN: ");
+					String tan = prompt.apply("TAN: ");
 					if (tan == null || tan.isEmpty()) throw new IllegalStateException("no TAN entered");
 					Out.secret(tan);
+					if (recorder != null) recorder.forbid(tan);
 					set(retData, tan);
 				}
 				case NEED_PT_PHOTOTAN, NEED_PT_QRTAN ->
@@ -188,6 +256,8 @@ public class FinTSProbeJava {
 
 		@Override
 		public void status(HBCIPassport passport, int statusTag, Object[] o) {
+			if (recorder != null) recorder.status(statusTag, o);
+			if (options.anonymous && firstAnswer == null && statusTag == STATUS_MSG_RAW_RECV_ENCRYPTED) firstAnswer = o[0].toString();
 		}
 
 		String chooseTanMethod(String offered) {
@@ -201,7 +271,7 @@ public class FinTSProbeJava {
 			}
 			if (options.tanMethod != null) return options.tanMethod;
 			if (ids.size() == 1) return ids.get(0);
-			String choice = console.readLine("TAN method: ");
+			String choice = prompt.apply("TAN method: ");
 			if (choice == null || choice.isEmpty()) throw new IllegalStateException("no TAN method chosen");
 			return choice.trim();
 		}
@@ -270,6 +340,16 @@ public class FinTSProbeJava {
 		return flags.isEmpty() ? "none listed" : String.join(", ", flags);
 	}
 
+	/// The orders of the probe for an account: every one that the bank allows, with CAMT in place of MT940.
+	static List<String> jobs(List<String> allowed) {
+		List<String> jobs = new ArrayList<>();
+		if (allowed.contains("HKSAL")) jobs.add("SaldoReq");
+		if (allowed.contains("HKCAZ")) jobs.add("KUmsAllCamt");
+		else if (allowed.contains("HKKAZ")) jobs.add("KUmsAll");
+		if (allowed.contains("HKWPD")) jobs.add("WPDepotList");
+		return jobs;
+	}
+
 	static void printProblem(HBCIJobResult result) {
 		List<String> messages = new ArrayList<>();
 		for (HBCIRetVal r : result.getJobStatus().getRetVals()) messages.add(Out.showValues ? Out.withoutSecrets(r.code + " " + r.text) : Out.code(r.code));
@@ -277,30 +357,53 @@ public class FinTSProbeJava {
 		System.out.println("      bank: " + (messages.isEmpty() ? "no message" : String.join("; ", messages)));
 	}
 
-	static void run(Options options) throws Exception {
+	/// The user and customer ID of an anonymous dialog in FinTS.
+	static final String ANONYMOUS = "9999999999";
+
+	/// Runs one dialog, and returns whether an anonymous one brought the bank parameters.
+	static boolean run(Options options) throws Exception {
 		String product = System.getenv("FINTS_PRODUCT_ID");
 		if (product == null || product.isEmpty()) {
 			throw new IllegalArgumentException("set FINTS_PRODUCT_ID to the product ID from the FinTS registration");
 		}
-		Console console = System.console();
-		if (console == null) throw new IllegalStateException("run the probe in a terminal");
-		char[] pinChars = console.readPassword("PIN: ");
-		if (pinChars == null || pinChars.length == 0) throw new IllegalStateException("no PIN entered");
-		String pin = new String(pinChars);
-		Out.secret(pin);
 		Out.showValues = options.showValues;
-
-		java.net.URI uri = java.net.URI.create(options.url);
-		if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getHost().isEmpty()) {
-			throw new IllegalArgumentException("--url must be an https address with a host");
+		// Before the dialog, so that no login is spent on a recording that cannot be written.
+		Path records = options.record == null ? null : Recorder.folder(options.record);
+		Recorder recorder = records == null ? null : new Recorder();
+		String pin = "";
+		UnaryOperator<String> prompt = question -> null;
+		if (!options.anonymous) {
+			Console console = System.console();
+			if (console == null) throw new IllegalStateException("run the probe in a terminal");
+			char[] pinChars = console.readPassword("PIN: ");
+			if (pinChars == null || pinChars.length == 0) throw new IllegalStateException("no PIN entered");
+			pin = new String(pinChars);
+			Out.secret(pin);
+			prompt = question -> console.readLine("%s", question);
 		}
+		try {
+			if (options.anonymous) return anonymous(options, product, recorder);
+			login(options, product, pin, prompt, recorder);
+			return true;
+		} finally {
+			// Also after a failed dialog, whose answers are the ones to look at.
+			if (recorder != null) record(recorder, records, options, product, pin);
+		}
+	}
 
-		Path folder = Files.createTempDirectory("moneten-fints-");
-		// Deletes the folder also when the probe is stopped with Ctrl-C or SIGTERM, for example
-		// while it waits for an approval. The finally block below does the same on a normal end.
-		Thread cleanup = new Thread(() -> deleteFolder(folder));
-		Runtime.getRuntime().addShutdownHook(cleanup);
-		File passportFile = folder.resolve("passport.dat").toFile();
+	static void record(Recorder recorder, Path folder, Options options, String product, String pin) {
+		for (String value : Arrays.asList(product, pin, options.user, options.customer, options.bankCode)) recorder.forbid(value);
+		try {
+			Path file = recorder.save(folder, options.anonymous ? "anonymous" : "login");
+			System.out.println(file == null ? "Nothing to record: no message left the probe."
+				: "Recorded " + recorder.messages().size() + " messages in " + file + "\nRead the complete file before you share it.");
+		} catch (IOException | IllegalStateException e) {
+			System.out.println("FinTSProbeJava: no recording: " + e.getMessage());
+		}
+	}
+
+	static Properties settings(Options options, String product) {
+		Out.secret(product);
 		Properties props = new Properties();
 		// Our registration. Without it hbci4java would send its own test number.
 		props.setProperty("client.product.name", product);
@@ -308,27 +411,123 @@ public class FinTSProbeJava {
 		props.setProperty("client.passport.default", "PinTan");
 		props.setProperty("client.passport.PinTan.init", "1");
 		props.setProperty("log.loglevel.default", options.traceSCA ? "4" : options.verbose ? "3" : "2");
-		HBCIUtils.init(props, new Callback(options, pin, console));
+		return props;
+	}
 
-		HBCIPassport passport = null;
+	/// The segments of the bank parameters that announce the versions of an order.
+	static final Map<String, String> ORDERS = new LinkedHashMap<>();
+	static {
+		ORDERS.put("HISALS", "balance (HKSAL)");
+		ORDERS.put("HIKAZS", "transactions, MT940 (HKKAZ)");
+		ORDERS.put("HICAZS", "transactions, CAMT (HKCAZ)");
+		ORDERS.put("DIKKUS", "card statement (DKKKU)");
+		ORDERS.put("HIWPDS", "holdings (HKWPD)");
+		ORDERS.put("HIEKAS", "account statements (HKEKA)");
+		ORDERS.put("HIEKPS", "account statements, PDF (HKEKP)");
+		ORDERS.put("HIVPPS", "verification of payee (HKVPP)");
+		ORDERS.put("HITANS", "TAN (HKTAN)");
+		ORDERS.put("HITABS", "TAN media (HKTAB)");
+	}
+
+	/// Reads the bank parameters in an anonymous dialog and prints them. HBCIHandler does the same before each first
+	/// login, but it keeps a refusal to itself, so the steps of HBCIInstitute.fetchBPD are here.
+	static boolean anonymous(Options options, String product, Recorder recorder) {
+		Callback callback = new Callback(options, "", question -> null, recorder);
+		HBCIUtils.init(settings(options, product), callback);
+		try {
+			FinTSHelper.Passport passport = new FinTSHelper.Passport();
+			HBCIKernelImpl kernel = new HBCIKernelImpl(null, HBCIVersion.HBCI_300.getId());
+			// Its constructor gives the kernel and the passport the parent that they need without an HBCIHandler.
+			new HBCIInstitute(kernel, passport, true);
+			DialogContext dialog = DialogContext.create(kernel, passport);
+			dialog.setAnonymous(true);
+			HBCIMsgStatus status = new HBCIDialogInit().execute(dialog);
+			if (!status.isOK()) throw new ProcessException("the anonymous dialog failed", status);
+			Properties parameters = new Properties();
+			for (String key : status.getData().stringPropertyNames()) {
+				if (key.startsWith("BPD.")) parameters.setProperty(key.substring(4), status.getData().getProperty(key));
+			}
+			new HBCIDialogEnd(HBCIDialogEnd.Flag.ACCEPT_ERROR).execute(dialog);
+			if (parameters.isEmpty()) {
+				System.out.println("The bank took the anonymous dialog but sent no bank parameters.");
+				return false;
+			}
+			passport.setBPD(parameters);
+			printParameters(passport, Anonymizer.parse(callback.firstAnswer).flat());
+			return true;
+		} catch (RuntimeException e) {
+			System.out.println(refusal(e));
+			return false;
+		} finally {
+			HBCIUtils.done();
+		}
+	}
+
+	static void printParameters(FinTSHelper.Passport passport, List<List<List<String>>> answer) {
+		System.out.println("Bank: " + Out.masked(passport.getInstName()));
+		System.out.println("Bank parameters: version " + passport.getBPDVersion());
+		System.out.println("Versions of the orders:");
+		ORDERS.forEach((code, name) -> {
+			// From the answer itself, because hbci4java leaves out a version that it does not know.
+			TreeSet<Integer> versions = answer.stream().filter(s -> Anonymizer.Message.code(s).equals(code)).map(s -> Integer.valueOf(Anonymizer.Message.version(s)))
+				.collect(Collectors.toCollection(TreeSet::new));
+			System.out.println("  " + name + ": " + (versions.isEmpty() ? "not offered" : versions.stream().map(String::valueOf).collect(Collectors.joining(", "))));
+		});
+		System.out.println("TAN methods:" + (passport.getTwostepMechanisms().isEmpty() ? " none listed" : ""));
+		new TreeMap<>(passport.getTwostepMechanisms()).forEach((id, method) -> System.out.println(Out.masked("  " + id + "  " + method.getProperty("name", "-")
+			+ "  (" + method.getProperty("zkamethod_name", method.getProperty("id", "-")) + ", HKTAN " + method.getProperty("segversion") + ")")));
+	}
+
+	static final Pattern HTTP_STATUS = Pattern.compile("HTTP response code: (\\d{3})");
+
+	/// Why the bank gave no parameters.
+	static String refusal(RuntimeException e) {
+		List<Throwable> causes = FinTSHelper.causes(e);
+		List<String> codes = causes.stream().filter(t -> t instanceof ProcessException p && p.getMsgStatus() != null).map(t -> ((ProcessException) t).getMsgStatus())
+			.flatMap(s -> FinTSHelper.errors(s.globStatus, s.segStatus).stream()).map(r -> r.code).distinct().toList();
+		if (codes.contains("9078")) return "The bank does not know the product ID (9078). Check FINTS_PRODUCT_ID. A new registration can take days to reach each bank.";
+		if (!codes.isEmpty()) return "The bank refuses the anonymous dialog: " + String.join("; ", codes.stream().map(Out::code).toList());
+		for (Throwable t : causes) {
+			Matcher status = HTTP_STATUS.matcher(String.valueOf(t.getMessage()));
+			if (status.find()) return "The server answered with the HTTP status " + status.group(1) + " and not with FinTS. The address may be wrong, or the bank takes no anonymous dialog.";
+			// HttpURLConnection reports 404 and 410 this way, with the address as its text.
+			if (t instanceof java.io.FileNotFoundException) return "The server has nothing at this address (HTTP status 404 or 410).";
+		}
+		String kind = String.valueOf(FinTSHelper.failure(e).get("kind")), text = Out.bank(String.valueOf(FinTSHelper.failure(e).get("text")));
+		return switch (kind) {
+			case "network" -> "Nothing answered at the address of the bank: " + text;
+			case "certificate" -> "The certificate of the server is not valid, so nothing was sent: " + text;
+			default -> "The answer of the server does not read as FinTS: " + Out.bank(causes.get(causes.size() - 1).getMessage());
+		};
+	}
+
+	/// The dialog with a login: accounts, balances, transactions, and holdings.
+	static void login(Options options, String product, String pin, UnaryOperator<String> prompt, Recorder recorder) throws Exception {
+		HBCIUtils.init(settings(options, product), new Callback(options, pin, prompt, recorder));
+
+		// The passport of the app, which stays in memory. With the one of hbci4java, which writes a file, the login sends other
+		// messages, so a replay through the helper would not match.
+		FinTSHelper.Passport passport = null;
 		HBCIHandler handle = null;
 		try {
 			System.out.println("1. Opening the dialog (TAN methods, synchronization, account information)");
-			passport = AbstractHBCIPassport.getInstance(passportFile);
-			passport.setCountry("DE");
-			passport.setHost(options.hostAndPath());
-			passport.setPort(options.port());
-			passport.setFilterType("Base64");
+			passport = new FinTSHelper.Passport();
 			handle = new HBCIHandler(HBCIVersion.HBCI_300.getId(), passport);
 			System.out.println("   bank: " + passport.getInstName() + ", BPD " + passport.getBPDVersion() + ", UPD " + passport.getUPDVersion());
 
 			Konto[] accounts = passport.getAccounts();
 			System.out.println("2. " + (accounts == null ? 0 : accounts.length) + " accounts");
 			if (accounts == null) return;
-			Date from = new Date(System.currentTimeMillis() - options.days * 24L * 3600 * 1000);
+			String from = LocalDate.now().minusDays(options.days).toString();
 			BankInfo bank = HBCIUtils.getBankInfo(options.bankCode);
 
-			record Jobs(Konto account, HBCIJob balance, HBCIJob statements, boolean camt, HBCIJob depot) { }
+			// The rules of the app for a bank whose parameters are wrong, so that a replay through the helper sends the same orders.
+			if (recorder != null) {
+				FinTSHelper.applyTanRules(passport.getHost(), passport.getBPD());
+				recorder.forbid(passport.getSysId());
+			}
+			FinTSHelper.Bank orders = new FinTSHelper.Bank(handle, passport);
+			record Jobs(Konto account, HBCIJob balance, HBCIJob statements, boolean camt, HBCIJob depot, HBCIJob card) { }
 			List<Jobs> all = new ArrayList<>();
 			for (Konto account : accounts) {
 				List<String> allowed = account.allowedGVs == null ? List.of() : new ArrayList<String>(account.allowedGVs);
@@ -341,25 +540,22 @@ public class FinTSProbeJava {
 					+ (account.bic != null ? "yes" : bicFromDirectory ? "missing, taken from the bank directory of hbci4java" : "missing"));
 				if (bicFromDirectory) account.bic = bank.getBic();
 
-				HBCIJob balance = null, statements = null, depot = null;
+				if (recorder != null) for (String value : Arrays.asList(account.iban, account.number, account.name, account.name2)) recorder.forbid(value);
+
+				HBCIJob balance = null, statements = null, depot = null, card = null;
 				boolean camt = allowed.contains("HKCAZ");
-				if (allowed.contains("HKSAL")) {
-					balance = handle.newJob("SaldoReq");
-					balance.setParam("my", account);
-					balance.addToQueue();
+				for (String name : recorder != null ? orders.jobs(account) : jobs(allowed)) {
+					HBCIJob job = orders.newJob(name);
+					FinTSHelper.prepare(job, name, account, from);
+					job.addToQueue();
+					switch (name) {
+						case "SaldoReq" -> balance = job;
+						case "WPDepotList" -> depot = job;
+						case "KreditkartenUmsatz" -> card = job;
+						default -> statements = job;
+					}
 				}
-				if (camt || allowed.contains("HKKAZ")) {
-					statements = handle.newJob(camt ? "KUmsAllCamt" : "KUmsAll");
-					statements.setParam("my", account);
-					statements.setParam("startdate", from);
-					statements.addToQueue();
-				}
-				if (allowed.contains("HKWPD")) {
-					depot = handle.newJob("WPDepotList");
-					depot.setParam("my", account);
-					depot.addToQueue();
-				}
-				all.add(new Jobs(account, balance, statements, camt, depot));
+				all.add(new Jobs(account, balance, statements, camt, depot, card));
 			}
 
 			System.out.println("   TAN required per bank parameters: " + needTan(passport, false));
@@ -414,48 +610,33 @@ public class FinTSProbeJava {
 						printProblem(result);
 					}
 				}
-				if (jobs.balance() == null && jobs.statements() == null && jobs.depot() == null) {
+				if (jobs.card() != null) {
+					HBCIJobResult result = jobs.card().getJobResult();
+					System.out.println("    card statement: " + (result.isOK() ? FinTSHelper.cardRowKeys(result.getResultData()).size() + " transactions" : "not available"));
+					if (!result.isOK()) printProblem(result);
+				}
+				if (jobs.balance() == null && jobs.statements() == null && jobs.depot() == null && jobs.card() == null) {
 					System.out.println("    no balance, transaction, or holdings order allowed for this account");
 				}
 			}
 		} finally {
-			// The folder goes also when closing the dialog or hbci4java fails.
 			try {
 				if (handle != null) handle.close();
-				else if (passport != null) passport.close();
 			} catch (RuntimeException e) {
 				System.out.println("FinTSProbeJava: closing the dialog failed: " + Out.bank(e.getMessage()));
 			} finally {
-				try {
-					HBCIUtils.done();
-				} finally {
-					deleteFolder(folder);
-					try {
-						Runtime.getRuntime().removeShutdownHook(cleanup);
-					} catch (IllegalStateException e) {
-						// The JVM is already shutting down, and the hook has run.
-					}
-				}
+				HBCIUtils.done();
 			}
 		}
 	}
 
-	/// Deletes the temporary folder with the passport file. It can run twice.
-	static void deleteFolder(Path folder) {
-		File[] files = folder.toFile().listFiles();
-		if (files != null) for (File f : files) {
-			if (!f.delete() && f.exists()) System.out.println("FinTSProbeJava: could not delete " + f + ". Delete it by hand.");
-		}
-		if (!folder.toFile().delete() && folder.toFile().exists()) System.out.println("FinTSProbeJava: could not delete " + folder + ". Delete it by hand.");
-	}
-
-	public static void main(String[] args) {
+	public static void main(String[] args) throws Exception {
 		if (args.length > 0 && args[0].equals("--self-test")) {
-			ProbeSelfTest.run();
+			ProbeSelfTest.run(Path.of(args[1]));
 			return;
 		}
 		try {
-			run(new Options(args));
+			if (!run(new Options(args))) System.exit(1);
 		} catch (IllegalArgumentException e) {
 			System.out.println("FinTSProbeJava: " + Out.bank(e.getMessage()) + "\nSee the comment at the top of Tools/FinTSProbeJava/FinTSProbeJava.java.");
 			System.exit(2);

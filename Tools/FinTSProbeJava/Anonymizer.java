@@ -111,7 +111,7 @@ final class Anonymizer {
 		'u', Pattern.compile("urn\\?:iso\\?:std\\?:iso\\?:20022\\?:tech\\?:xsd\\?:camt\\.\\d{3}\\.\\d{3}\\.\\d{2}"),
 		// A bank parameter: a number, J or N, a code of one letter, an order, a SEPA format, or the technical or the shown name of a TAN method.
 		'p', Pattern.compile("\\d{1,4}|[A-Z]|[HD][KI][A-Z]{3,4}"
-			+ "|(urn\\?:iso\\?:std\\?:iso\\?:20022\\?:tech\\?:xsd\\?:|urn\\?:swift\\?:xsd\\?:\\$?|urn\\?:sepade\\?:xsd\\?:|sepade(\\?:|\\.))?(pain|camt)\\.\\d{3}\\.\\d{3}\\.\\d{2}(\\.xsd)?"
+			+ "|(urn\\?:iso\\?:std\\?:iso\\?:20022\\?:tech\\?:xsd\\?:|urn\\?:swift\\?:xsd\\?:\\$?|urn\\?:sepade\\?:xsd\\?:|sepade(\\?:xsd)?(\\?:|\\.))?(pain|camt)\\.\\d{3}\\.\\d{3}\\.\\d{2}(\\.xsd)?"
 			+ "|HHD(UC|OPT)?\\d?(\\.\\d{1,2}){0,3}|\\d(\\.\\d{1,2}){1,3}|(MS|Q)1(\\.\\d){0,2}S?|DecoupledPush|Decoupled"
 			+ "|(?i:(chip|smart|sms|push|photo|mobile|app|qr|i|m|x|easy)?-?tan|chip|smart|sms|push|photo|mobile|app|qr|usb|bluetooth|plus|optisch|optic|manuell|manual|komfort|comfort"
 			+ "|SecureGo|BestSign|Verfahren|Nummer|Code|per|mit|und|(?<!\\d)\\d(\\.\\d)?(?!\\d)|[ /-])+"));
@@ -204,8 +204,8 @@ final class Anonymizer {
 		SWIFT.put("19A", Pattern.compile("\\A(:(?:HOLD|HOLP|ACRU|BOOK)//N?" + CURRENCY + ")"));
 		SWIFT.put("92B", Pattern.compile("\\A(:EXCH//" + CURRENCY + "/" + CURRENCY + "/)"));
 		SWIFT.put("12C", Pattern.compile("\\A(:CLAS//)"));
-		// The numbers of the lines, their separators, the currency of the security, and the one of the purchase price.
-		SWIFT.put("70E", Pattern.compile("\\A(:HOLD//1)(" + CURRENCY + ")?(?=\\+|\\r|\\z)|(?<=\\r\\n)(2)[\\d,]*(\\+)(" + CURRENCY + ")(?=\\+|\\r|\\z)|(?<=\\r\\n)([2-9])|(\\+)"));
+		// The numbers of the lines, their separators, the currency of the security or STK for units, and the one of the purchase price.
+		SWIFT.put("70E", Pattern.compile("\\A(:HOLD//1)(STK|" + CURRENCY + ")?(?=\\+|\\r|\\z)|(?<=\\r\\n)(2)[\\d,]*(\\+)(" + CURRENCY + ")(?=\\+|\\r|\\z)|(?<=\\r\\n)([2-9])|(\\+)"));
 	}
 	static final Pattern SWIFT_TAG = Pattern.compile("(?<=\\A|\\n)(-?:(\\d{2}[A-Z]?):)");
 	static final Pattern SWIFT_END = Pattern.compile("((?:\\r?\\n-?)+)\\z");
@@ -258,7 +258,7 @@ final class Anonymizer {
 			message = parse(text);
 			if (message.segments().isEmpty()) return "X".repeat(text.length());
 			for (List<List<String>> segment : message.segments()) out.append(segment(segment)).append('\'');
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | StackOverflowError e) {
 			return "X".repeat(text.length());
 		}
 		// The padding of an envelope: zeros and its length.
