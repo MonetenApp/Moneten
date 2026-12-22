@@ -642,6 +642,7 @@ public class FinTSProbeJava {
 			ProbeSelfTest.run(Path.of(args[1]));
 			return;
 		}
+		FinTSHelper.Passport.mayConnect = true;
 		try {
 			if (!run(new Options(args))) System.exit(1);
 		} catch (IllegalArgumentException e) {

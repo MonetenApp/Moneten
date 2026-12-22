@@ -76,12 +76,13 @@ public struct FinTSConnector: BankConnector {
 		/// attach to the JVM, which could load an agent or dump the memory, and the JVM leaves the
 		/// signals alone, so a SIGQUIT writes no thread dump into the lines of the protocol. The java
 		/// sits at the top of the folder, because its app sandbox lets it read only that folder (ADR 0018).
+		/// Without `--connect` the helper refuses every connection to a bank (issue #668).
 		static var bundled: Helper {
 			let folder = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appending(path: "FinTSHelper")
 			return Helper(executable: folder.appending(path: "java"),
 				arguments: ["-Djava.awt.headless=true", "-Djava.net.useSystemProxies=true", "-XX:ErrorFile=/dev/null",
 					"-XX:+DisableAttachMechanism", "-Xrs",
-					"-cp", folder.appending(path: "lib").path + "/*", "FinTSHelper"],
+					"-cp", folder.appending(path: "lib").path + "/*", "FinTSHelper", "--connect"],
 				seal: HelperSeal(bundle: Bundle.main.bundleURL, requirement: nil))
 		}
 	}
