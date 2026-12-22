@@ -279,6 +279,12 @@ The app SHALL store nothing for an account when the balance that the bank sends 
 - **THEN** 202051/01 shows its new balance
 - **AND** 202051/00 keeps its balance and its transactions and shows an error
 
+#### Scenario: Balance of another subaccount without its date
+
+- **GIVEN** the bank lists 202051/00 and 202051/01
+- **WHEN** a refresh of 202051/01 gets 3 transactions and a balance that names 202051/00 and has no date
+- **THEN** 202051/01 keeps its balance and its transactions and shows an error
+
 #### Scenario: Balance of a subaccount in the currency of the account
 
 - **GIVEN** the bank lists 202051/00 in USD and 202051/00 in EUR, and answers the order for the balance of the account in USD with 300,03 $ for 202051/01

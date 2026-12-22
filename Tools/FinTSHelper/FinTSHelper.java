@@ -2022,10 +2022,13 @@ public class FinTSHelper {
 		return !securities(a) && !securities(b) && sameNumber(a, b) && subnumber(a).equals(subnumber(b)) && !currency(a.curr).equals(currency(b.curr));
 	}
 
+	/// The subnumber that the answer to an order for the balance names, in the result of the order.
+	static final String SUBNUMBER = "content.KTV.subnumber";
+
 	/// Fails an account when the bank answers for another account with its number: when `balance`, the answer to the order for
 	/// the balance, names another subaccount, or when an amount is in another currency than the one of the account.
 	static Map<String, Object> checkAccount(Map<String, Object> result, HBCIJob balance, Konto k, Konto[] accounts) {
-		String named = balance == null ? null : balance.getJobResult().getResultData().getProperty("content.KTV.subnumber");
+		String named = balance == null ? null : balance.getJobResult().getResultData().getProperty(SUBNUMBER);
 		if (otherSubaccount(named, k)) throw new Failure("sameAccount", null, "The bank sent the data of another subaccount.");
 		if (java.util.Arrays.stream(accounts).noneMatch(o -> differInCurrency(o, k))) return result;
 		List<Object> amounts = new ArrayList<>();

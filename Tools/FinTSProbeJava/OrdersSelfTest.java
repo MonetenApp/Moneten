@@ -385,6 +385,7 @@ final class OrdersSelfTest {
 		endOfTheBank();
 		returnCodes();
 		canceledBetweenDialogs();
+		otherSubaccount();
 		fullHistoryInSecondDialog();
 		unreadableAfterTAN();
 		unsendable();
@@ -444,6 +445,36 @@ final class OrdersSelfTest {
 		} finally {
 			FinTSHelper.Inbox.canceled = false;
 		}
+	}
+
+	/// A balance that names another subaccount (issue #656) fails its account also when it comes in the second dialog or does
+	/// not read, so nothing of the other subaccount lands on it.
+	static void otherSubaccount() throws Exception {
+		String first = ProbeSelfTest.FIRST, second = ProbeSelfTest.SECOND, right = second + " 200.02 3 rows of 200.02 EUR";
+		Consumer<MadeUpBank> other = b -> {
+			b.answering = Map.of(first, "00", second, "00", "202051/00", "00", "202051/01", "00");
+			b.balances = Map.of(first, "C:100,01", second, "C:100,01", "202051/00", "C:100,01", "202051/01", "C:100,01");
+		};
+		expect("the balance of a subaccount in the second dialog", broken(subaccounts(), b -> b.misnumbers = "HKSAL", first, second),
+			first + " no balance 3 rows of 100.01 EUR unreadable, " + right + " | logins 2 approvals 0");
+		expect("a balance of another subaccount in the second dialog", broken(subaccounts(), other.andThen(b -> b.misnumbers = "HKSAL"), first, second),
+			first + " no balance 3 rows of 100.01 EUR unreadable, " + second + " fails: sameAccount | logins 2 approvals 0");
+		for (List<Integer> versions : List.of(List.of(6), List.of(8))) {
+			String name = " (HISAL " + versions.get(0) + ")";
+			Consumer<MadeUpBank> undated = b -> b.sends = (code, fields) -> code.equals("HISAL") && b.messages.stream().filter("HKSAL"::equals).count() == 2
+				? fields.replace(":20261103:101559", "") : fields;
+			MadeUpBank own = subaccounts(), wrong = subaccounts();
+			own.balanceVersions = wrong.balanceVersions = versions;
+			expect("a balance without its date that names its subaccount" + name, broken(own, undated, first, second),
+				first + " 100.01 3 rows of 100.01 EUR, " + second + " no balance 3 rows of 200.02 EUR unreadable | logins 1 approvals 0");
+			expect("a balance without its date that names another subaccount" + name, broken(wrong, other.andThen(undated), first, second),
+				first + " 100.01 3 rows of 100.01 EUR, " + second + " fails: sameAccount | logins 1 approvals 0");
+		}
+	}
+
+	/// The subaccounts 00 and 01 of one number, each with its IBAN and its own amounts.
+	private static MadeUpBank subaccounts() {
+		return ProbeSelfTest.listing(ProbeSelfTest.entries("00", "01"), MadeUpBank.sepa("00", ProbeSelfTest.FIRST), MadeUpBank.sepa("01", ProbeSelfTest.SECOND));
 	}
 
 	/// Orders for the full history that never went out in the first dialog. In the second one their TAN may still be for

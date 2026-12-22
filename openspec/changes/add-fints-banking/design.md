@@ -109,6 +109,8 @@ A result that does not read fails only its part of the account, with the kind `u
 
 The diagnostic of the helper names the order, the classes of the errors, the place in the code, and the shape of the answer, such as `HISAL 6+0::0:0+x+x+x:0:x++0:x`: "0" for a number, "x" for a text, and nothing for an empty field. It never quotes the texts of the errors, because they can hold values of the bank.
 
+The helper keeps the subnumber that a balance without its date names, so `checkAccount` fails the account when it is the one of another subaccount, in the first and in the second dialog.
+
 One case stays open. hbci4java reads an amount in CAMT that is no number as 0 and reports no error, so the row is stored with 0,00.
 
 ### An approval that takes too long

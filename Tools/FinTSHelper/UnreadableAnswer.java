@@ -75,6 +75,8 @@ final class UnreadableAnswer {
 		mark(order.getJobResult(), "unreadable", null, TEXT);
 		FinTSHelper.diagnostic(diagnostic(order, causes, raw));
 		if (status.getData().containsKey(PARSED)) return;
+		String subnumber = subnumber(raw);
+		if (subnumber != null && order.getJobResult() instanceof HBCIJobResultImpl r) r.storeResult(FinTSHelper.SUBNUMBER, subnumber);
 		HBCIStatus message = new HBCIStatus(), segments = new HBCIStatus();
 		for (HBCIRetVal r : returned(raw)) (r.segref == null ? message : segments).addRetVal(r);
 		if (message.hasErrors() || SecondDialog.refused(message, segments)) for (Exception e : errors) message.addException(e);
@@ -174,6 +176,18 @@ final class UnreadableAnswer {
 			}
 		}
 		return all;
+	}
+
+	/// The subnumber of the account that a balance (HISAL) names, or null, so that `FinTSHelper.checkAccount` also fails an
+	/// account whose balance does not read and names another subaccount. From version 7 on, the IBAN and the BIC come first.
+	private static String subnumber(String raw) {
+		for (List<List<String>> segment : segments(raw)) {
+			List<String> head = segment.get(0);
+			if (!head.get(0).equals("HISAL") || head.size() < 3 || segment.size() < 2) continue;
+			int place = head.get(2).matches("[1-6]") ? 1 : 3;
+			if (segment.get(1).size() > place) return segment.get(1).get(place);
+		}
+		return null;
 	}
 
 	/// The diagnostic of an answer that does not read: the order, the classes of the errors, the place in the code where the
