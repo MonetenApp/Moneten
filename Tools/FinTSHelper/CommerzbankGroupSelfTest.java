@@ -122,7 +122,7 @@ final class CommerzbankGroupSelfTest {
 			return List.of("SaldoReq", "KUmsAll");
 		}
 
-		public HBCIJob newJob(String name) {
+		public HBCIJob newJob(String name, Konto k) {
 			int dialog = dialogs;
 			Konto[] account = new Konto[1];
 			return (HBCIJob) java.lang.reflect.Proxy.newProxyInstance(CommerzbankGroupSelfTest.class.getClassLoader(), new Class<?>[] {HBCIJob.class},

@@ -335,6 +335,31 @@ final class SelfTest {
 		expect("account by IBAN", FinTSHelper.find(accounts, "DE02 1203 0000 0000 2020 51") == withIBAN, true);
 		expect("unknown subnumber", FinTSHelper.find(accounts, "9/02"), null);
 
+		String testIBAN = "DE02120300000000202051";
+		expect("an account whose IBAN the bank no longer sends, by the IBAN", FinTSHelper.find(new Konto[] {plain, listed("12030000", "202051", null)}, testIBAN).number, "202051");
+		expect("two accounts with the number of an IBAN", FinTSHelper.find(new Konto[] {listed("12030000", "202051", "00"), listed("12030000", "202051", "01")}, testIBAN), null);
+		expect("a valid IBAN with the bank code and the number of the account", FinTSHelper.fits(testIBAN, listed("12030000", "202051", null)), true);
+		expect("the number of the account with leading zeros", FinTSHelper.fits(testIBAN, listed("12030000", "0000202051", null)), true);
+		expect("an IBAN of another bank", FinTSHelper.fits(testIBAN, listed("12030001", "202051", null)), false);
+		expect("an IBAN of another account", FinTSHelper.fits(testIBAN, listed("12030000", "202052", null)), false);
+		expect("an IBAN for a card number", FinTSHelper.fits(testIBAN, listed("12030000", "1234567890123456", null)), false);
+		expect("an account without a number or a bank code", FinTSHelper.fits(testIBAN, new Konto()), false);
+		expect("an IBAN with wrong check digits", FinTSHelper.fits("DE03120300000000202051", listed("12030000", "202051", null)), false);
+		Konto sent = listed("12030000", "202051", null);
+		FinTSHelper.useKnownIBAN(sent, null, "202051", testIBAN);
+		expect("an account takes the known IBAN that fits", sent.iban, testIBAN);
+		sent.iban = "DE00BANK";
+		FinTSHelper.useKnownIBAN(sent, testIBAN);
+		expect("an IBAN of the bank wins", sent.iban, "DE00BANK");
+
+		Konto shortNumber = listed("12030000", "4711", "02");
+		HBCI_Exception inner = new HBCI_Exception("element my.number has an invalid value: 4711");
+		expect("the diagnostic of an order that was not built names the cause without the account number", FinTSHelper.cause(shortNumber, inner),
+			"FinTSHelper: an order was not built: HBCI_Exception: element my.number has an invalid value: •••");
+		Map<?, ?> unbuilt = FinTSHelper.unbuilt(shortNumber, new HBCI_Exception("error while adding task Saldo8 to current dialog", inner));
+		expect("an order that was not built for another reason", unbuilt.get("kind") + ": " + unbuilt.get("text"),
+			"orderNotBuilt: Moneten could not build the request for this account from the data that the bank sent.");
+
 		TimeZone zone = TimeZone.getDefault();
 		for (String id : new String[] {"Pacific/Kiritimati", "Pacific/Pago_Pago", "Europe/Berlin"}) {
 			TimeZone.setDefault(TimeZone.getTimeZone(id));
@@ -817,7 +842,10 @@ final class SelfTest {
 		expect("jobs of a securities account with the balance only", FinTSHelper.jobs(null, allowing("30", "HKSAL")), "[SaldoReq]");
 		expect("jobs of a securities account with neither", FinTSHelper.jobs(null, allowing("30", "HKUEB")), "[]");
 		expect("jobs of a giro account that lists HKWPD", FinTSHelper.jobs(null, allowing("1", "HKWPD", "HKSAL", "HKKAZ")), "[SaldoReq, KUmsAll]");
-		expect("jobs of a giro account with CAMT", FinTSHelper.jobs(null, allowing("1", "HKSAL", "HKCAZ", "HKKAZ")), "[SaldoReq, KUmsAllCamt]");
+		Konto withCamt = allowing("1", "HKSAL", "HKCAZ", "HKKAZ");
+		withCamt.iban = "DE02120300000000202051";
+		withCamt.bic = "BYLADEM1001";
+		expect("jobs of a giro account with CAMT", FinTSHelper.jobs(null, withCamt), "[SaldoReq, KUmsAllCamt]");
 		expect("jobs of a depot without a type", FinTSHelper.jobs(null, allowing(null, "HKWPD", "HKWDU")), "[WPDepotList]");
 		expect("jobs of an account without a type that has the balance", FinTSHelper.jobs(null, allowing(null, "HKWPD", "HKSAL")), "[SaldoReq]");
 		String unreadable = FinTSHelper.Json.write(FinTSHelper.nothingAllowed("7654324", allowing("30", "HKUEB")));
@@ -1487,6 +1515,14 @@ final class SelfTest {
 	}
 
 	/// An account of the FinTS type `type` that the bank parameters allow `orders` for.
+	static Konto listed(String bankCode, String number, String subnumber) {
+		Konto k = new Konto();
+		k.blz = bankCode;
+		k.number = number;
+		k.subnumber = subnumber;
+		return k;
+	}
+
 	static Konto allowing(String type, String... orders) {
 		Konto k = new Konto();
 		k.acctype = type;
@@ -1809,7 +1845,7 @@ final class SelfTest {
 			return List.of("SaldoReq", "KUmsAll");
 		}
 
-		public org.kapott.hbci.GV.HBCIJob newJob(String name) {
+		public org.kapott.hbci.GV.HBCIJob newJob(String name, Konto k) {
 			return job(startdates);
 		}
 

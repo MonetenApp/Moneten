@@ -94,7 +94,7 @@ final class CommerzbankGroup {
 			for (int slot = 0; slot < slots.length; slot++) {
 				String name = name(handle, k, slot);
 				if (slots[slot] == null || name == null || resend(slots[slot].getJobResult()) == null || !tanFree(bpd, name, jobs.from())) continue;
-				HBCIJob job = handle.newJob(name);
+				HBCIJob job = handle.newJob(name, k);
 				FinTSHelper.prepare(job, name, k, jobs.from());
 				job.addToQueue();
 				callback.jobs.put(job, i);
@@ -102,7 +102,7 @@ final class CommerzbankGroup {
 				sent[i] = true;
 				any = true;
 			}
-			if (sent[i]) result.set(i, new FinTSHelper.Jobs(jobs.id(), jobs.from(), jobs.currency(), slots[0], slots[1], slots[2], slots[3]));
+			if (sent[i]) result.set(i, new FinTSHelper.Jobs(jobs.id(), jobs.from(), jobs.currency(), slots[0], slots[1], slots[2], slots[3], jobs.unbuilt()));
 		}
 		if (!any) return all;
 		FinTSHelper.diagnostic("FinTSHelper: comdirect asked to send the request again");
