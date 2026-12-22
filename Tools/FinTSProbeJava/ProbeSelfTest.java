@@ -16,9 +16,12 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 import javax.net.ssl.SSLHandshakeException;
+
+import org.kapott.hbci.callback.HBCICallback;
 
 final class ProbeSelfTest {
 	static final List<String> failures = new ArrayList<>();
@@ -34,21 +37,33 @@ final class ProbeSelfTest {
 		// hbci4java logs to System.out; the report of the checks goes to stdout alone.
 		PrintStream report = System.out;
 		System.setOut(System.err);
+		try {
+			checks(dialogs);
+		} catch (Throwable e) {
+			failures.add("the self-test stopped: " + e);
+			e.printStackTrace(report);
+		}
+		for (String f : failures) report.println("FAILED " + f);
+		report.println("FinTSProbeJava self-test: " + (checks - failures.size()) + " of " + checks + " checks passed");
+		System.exit(failures.isEmpty() ? 0 : 1);
+	}
+
+	static void checks(Path dialogs) throws Exception {
 		segments();
 		statements();
 		holdings();
 		camt();
 		envelope();
+		places();
+		amounts();
 		recordingFile();
 		Replay.install();
 		recordedLogin();
 		lengthOfSecrets();
+		sizeOfAmounts();
 		anonymousDialog();
 		options();
 		replays(dialogs);
-		for (String f : failures) report.println("FAILED " + f);
-		report.println("FinTSProbeJava self-test: " + (checks - failures.size()) + " of " + checks + " checks passed");
-		System.exit(failures.isEmpty() ? 0 : 1);
 	}
 
 	/// `text` after the anonymizer, which must keep its length.
@@ -86,26 +101,26 @@ final class ProbeSelfTest {
 		expect("bank parameters: the versions stay, and the name goes", masked("HIBPA:5:3:3+78+280:12030000+Musterbank eG+1+1:2+300:220+400'"),
 			"HIBPA:5:3:3+78+280:11111111+XXXXXXXXXXXXX+1+1:2+300:220+400'");
 		expect("parameters of the orders stay, and an unknown value goes",
-			masked("HIKAZS:20:7:3+1+1+1+360:J:N'HICAZS:21:1:3+1+1+1+450:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08'HIXYZS:22:1:3+1+1+1+Erika:12345'"),
-			"HIKAZS:20:7:3+1+1+1+360:J:N'HICAZS:21:1:3+1+1+1+450:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08'HIXYZS:22:1:3+1+1+1+XXXXX:11111'");
+			resized("HIKAZS:20:7:3+1+1+1+360:J:N'HICAZS:21:1:3+1+1+1+450:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08'HIXYZS:22:1:3+1+1+1+Erika:12345'"),
+			"HIKAZS:20:7:3+1+1+1+360:J:N'HICAZS:21:1:3+1+1+1+450:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08'HIXYZS:22:1:3+1+1+1+XXXXXXXX:1'");
 		expect("TAN methods keep their technical names and the names of known words",
 			masked("HITANS:30:6:4+1+1+1+J:N:0:921:2:HHD1.3.2:Decoupled:1.0:pushTAN 2.0:6:1:TAN-Nummer:3:J:2:N:0:0:N:N:00:0:N:1:922:2:MB:::Erikas Verfahren'"),
 			"HITANS:30:6:4+1+1+1+J:N:0:921:2:HHD1.3.2:Decoupled:1.0:pushTAN 2.0:6:1:TAN-Nummer:3:J:2:N:0:0:N:N:00:0:N:1:922:2:XX:::XXXXXXXXXXXXXXXX'");
 		expect("the account of a login: the type, the currency, and the orders stay, and each account gets its own number",
-			masked("HIUPD:7:6:3+202051::280:12030000+DE02120300000000202051+erika77+1+EUR+Erika Mustermann++Girokonto+T:1000,:EUR+HKSAL:1+HKCAZ:1:T:500,:EUR+Privat'"
+			resized("HIUPD:7:6:3+202051::280:12030000+DE02120300000000202051+erika77+1+EUR+Erika Mustermann++Girokonto+T:1000,:EUR+HKSAL:1+HKCAZ:1:T:500,:EUR+Privat'"
 				+ "HIUPD:8:6:3+202052::280:12030000++erika77+30+EUR+Mustermann'"),
-			"HIUPD:7:6:3+111101::280:11111111+XXXXXXXXXXXXXXXXXXXX02+XXXXXXX+1+EUR+XXXXXXXXXXXXXXXX++XXXXXXXXX+T:1111,:EUR+HKSAL:1+HKCAZ:1:T:111,:EUR+XXXXXX'"
+			"HIUPD:7:6:3+111101::280:11111111+XXXXXXXXXXXXXXXXXXXX02+XXXXXXX+1+EUR+XXXXXXXXXXXXXXXX++XXXXXXXXX+T:1,00:EUR+HKSAL:1+HKCAZ:1:T:1,00:EUR+XXXXXX'"
 				+ "HIUPD:8:6:3+111103::280:11111111++XXXXXXX+30+EUR+XXXXXXXXXX'");
-		expect("a balance: the mark, the currency, and the shape stay, and the amount and the day go",
-			masked("HISAL:5:5:3+202051::280:12030000+Girokonto Plus+EUR+D:1234,56:EUR:20261103:101500++500,:EUR'"),
-			"HISAL:5:5:3+111101::280:11111111+XXXXXXXXXXXXXX+EUR+D:1111,11:EUR:20111111:111111++111,:EUR'");
-		expect("a challenge goes, and the marks of an exempt login stay", masked("HITAN:5:6:4+4++noref+nochallenge'HITAN:5:6:4+4++3711-08-1509+Bitte Konto 202051 freigeben+@4@1234++Erikas Handy'"),
-			"HITAN:5:6:4+4++noref+nochallenge'HITAN:5:6:4+4++XXXXXXXXXXXX+XXXXXXXXXXXXXXXXXXXXXXXXXXXX+@4@XXXX++XXXXXXXXXXXX'");
-		expect("a segment that the tool does not know keeps only its head", masked("HIABC:9:1:3+J+1+EUR+280'ERIKA:1:1+J'"), "HIABC:9:1:3+X+1+XXX+111'XXXXX:1:1+X'");
+		expect("a balance: the mark and the currency stay, and the amount and the day go",
+			resized("HISAL:5:5:3+202051::280:12030000+Girokonto Plus+EUR+D:1234,56:EUR:20261103:101500++500,:EUR'"),
+			"HISAL:5:5:3+111101::280:11111111+XXXXXXXXXXXXXX+EUR+D:1,00:EUR:20111111:111111++1,00:EUR'");
+		expect("a challenge goes, and the marks of an exempt login stay", resized("HITAN:5:6:4+4++noref+nochallenge'HITAN:5:6:4+4++3711-08-1509+Bitte Konto 202051 freigeben+@4@1234++Erikas Handy'"),
+			"HITAN:5:6:4+4++noref+nochallenge'HITAN:5:6:4+4++XXXXXXXXXXXX+XXXXXXXXXXXXXXXXXXXXXXXXXXXX+@8@XXXXXXXX++XXXXXXXXXXXX'");
+		expect("a segment that the tool does not know keeps only its head", resized("HIABC:9:1:3+J+1+EUR+280'ERIKA:1:1+J'"), "HIABC:9:1:3+XXXXXXXX+1+XXXXXXXX+1'XXXXXXXX:1:1+XXXXXXXX'");
 		expect("a text that is no FinTS message goes completely", resized("<html>Erika</html>") + " " + resized("HIRMG:2:2+0010::a+@99@abc'"),
 			"XXXXXXXX XXXXXXXX");
-		expect("a delimiter in a name or a binary value ends no field", masked("HIUPA:6:4:3+erika?'77+0+0+Erika ?+ Max'HISYN:7:4:3+a?:b+@3@+:''"),
-			"HIUPA:6:4:3+XXXXXXXXX+0+0+XXXXXXXXXXXX'HISYN:7:4:3+XXXX+@3@XXX'");
+		expect("a delimiter in a name or a binary value ends no field", resized("HIUPA:6:4:3+erika?'77+0+0+Erika ?+ Max'HISYN:7:4:3+a?:b+@3@+:''"),
+			"HIUPA:6:4:3+XXXXXXXXX+0+0+XXXXXXXXXXXX'HISYN:7:4:3+XXXX+@8@XXXXXXXX'");
 	}
 
 	static void statements() {
@@ -113,14 +128,14 @@ final class ProbeSelfTest {
 			":61:2611021102DR46,12NMSCKREF+4711//BANKREF77", "/OCMT/USD50,00//CHGS/EUR1,50/",
 			":86:106?00KARTENZAHLUNG?10931?20EREF+RE-2026?21SVWZ+Miete Muster?22mann?30BYLADEM1001?31DE021203", "00000000202051?32Erika Mustermann?34997",
 			":61:2611021102RC5,NTRFNONREF", ":86:999Erika Mustermann", ":62F:C261102EUR958,88", "-", "");
-		String expected = String.join("\r\n", "", ":20:XXXXXXXX", ":21:NONREF", ":25:11111111/1111111111EUR", ":28C:11111/111", ":60F:C111111EUR1111,11",
-			":61:1111111111DR11,11NMSCXXXXXXXXX//XXXXXXXXX", "/OCMT/USD11,11//CHGS/EUR1,11/",
+		String expected = String.join("\r\n", "", ":20:XXXXXXXX", ":21:NONREF", ":25:11111111/1111111111EUR", ":28C:11111/111", ":60F:C111111EUR1,00",
+			":61:1111111111DR1,00NMSCXXXXXXXXX//XXXXXXXXX", "/OCMT/USD1,00//CHGS/EUR1,00/",
 			":86:106?00XXXXXXXXXXXXX?10111?20EREF+XXXXXXX?21SVWZ+XXXXXXXXXXXX?22XXXX?30XXXXXXXXXXX?31XXXXXXXX", "11111111111111?32XXXXXXXXXXXXXXXX?34111",
-			":61:1111111111RC1,NTRFNONREF", ":86:999XXXXXXXXXXXXXXXX", ":62F:C111111EUR111,11", "-", "");
-		expect("MT940 keeps its fields, marks, currencies, and booking keys", masked("HIKAZ:5:5:3+" + binary(mt940) + "'"), "HIKAZ:5:5:3+" + binary(expected) + "'");
+			":61:1111111111RC1,00NTRFNONREF", ":86:999XXXXXXXXXXXXXXXX", ":62F:C111111EUR1,00", "-", "");
+		expect("MT940 keeps its fields, marks, currencies, and booking keys", resized("HIKAZ:5:5:3+" + binary(mt940) + "'"), "HIKAZ:5:5:3+" + binary(expected) + "'");
 		String mt942 = String.join("\r\n", "", ":20:S", ":25:12030000/202051", ":28C:1/1", ":34F:EURD0,", ":13D:2611141200+0100", ":90D:1EUR10,00", ":99Z:Erika", "-", "");
-		expect("MT942, and an unknown field", masked("HIKAZ:5:5:3++" + binary(mt942) + "'"), "HIKAZ:5:5:3++" + binary(String.join("\r\n", "", ":20:X", ":25:11111111/111111",
-			":28C:1/1", ":34F:EURD1,", ":13D:1111111111+1111", ":90D:1EUR11,11", ":99Z:XXXXX", "-", "")) + "'");
+		expect("MT942, and an unknown field", resized("HIKAZ:5:5:3++" + binary(mt942) + "'"), "HIKAZ:5:5:3++" + binary(String.join("\r\n", "", ":20:X", ":25:11111111/111111",
+			":28C:1/1", ":34F:EURD1,00", ":13D:1111111111+1111", ":90D:1EUR1,00", ":11X:XXXXXXXX", "-", "")) + "'");
 	}
 
 	static void holdings() {
@@ -129,23 +144,23 @@ final class ProbeSelfTest {
 			":94B::PRIC//LMAR/XETR", ":93B::AGGR//UNIT/N40,125", ":19A::HOLD//EUR2230,10", ":92B::EXCH//EUR/USD/1,0834", ":70E::HOLD//1USD+AKTIE+BANK++20250102", "255,10+EUR", ":12C::CLAS//ESVUFR",
 			":16S:FIN", ":16R:ERIKA", "-", "");
 		String expected = String.join("\r\n", "", ":16R:GENL", ":28E:1/ONLY", ":20C::SEME//XXXXXXX", ":23G:NEWM", ":98C::PREP//20111111111111", ":98A::STAT//20111111", ":22F::STTY//CUST",
-			":97A::SAFE//11111111/1111111", ":17B::ACTI//Y", ":16S:GENL", ":16R:FIN", ":35B:ISIN XXXXXXXXXXXX", "/DE/111111", "XXXXXXXXXXXXXX", ":90B::MRKT//ACTU/USD11,11",
-			":94B::PRIC//LMAR/XXXX", ":93B::AGGR//UNIT/N11,111", ":19A::HOLD//EUR1111,11", ":92B::EXCH//EUR/USD/1,1111", ":70E::HOLD//1USD+XXXXX+XXXX++20111111", "211,11+EUR", ":12C::CLAS//XXXXXX",
+			":97A::SAFE//11111111/1111111", ":17B::ACTI//Y", ":16S:GENL", ":16R:FIN", ":35B:ISIN XXXXXXXXXXXX", "/DE/111111", "XXXXXXXXXXXXXX", ":90B::MRKT//ACTU/USD1,00",
+			":94B::PRIC//LMAR/XXXX", ":93B::AGGR//UNIT/N1,00", ":19A::HOLD//EUR1,00", ":92B::EXCH//EUR/USD/1,00", ":70E::HOLD//1USD+XXXXX+XXXX++20111111", "21,00+EUR", ":12C::CLAS//XXXXXX",
 			":16S:FIN", ":16R:XXXXX", "-", "");
-		expect("MT535 keeps its fields, qualifiers, and currencies", masked("HIWPD:5:6:3+" + binary(mt535) + "'"), "HIWPD:5:6:3+" + binary(expected) + "'");
+		expect("MT535 keeps its fields, qualifiers, and currencies", resized("HIWPD:5:6:3+" + binary(mt535) + "'"), "HIWPD:5:6:3+" + binary(expected) + "'");
 	}
 
 	static void camt() {
 		String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.052.001.08\" owner=\"Erika\"><!-- Erika -->"
 			+ "<BkToCstmrAcctRpt><Ntry><Amt Ccy=\"EUR\">46.12</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-09</Dt></BookgDt>"
 			+ "<ValDt><DtTm>2026-11-09T10:15:00+01:00</DtTm></ValDt><Nm>M\u00c3\u00bcller &amp; Erika</Nm><Cd>ERIK</Cd><Erika>x</Erika><Ustrd/></Ntry></BkToCstmrAcctRpt></Document>";
-		String expected = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.052.001.08\" XXXXX=\"XXXXX\"><!--XXXXXXX-->"
-			+ "<BkToCstmrAcctRpt><Ntry><Amt Ccy=\"EUR\">11.11</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2011-11-11</Dt></BookgDt>"
-			+ "<ValDt><DtTm>2011-11-11T11:11:11+11:11</DtTm></ValDt><Nm>XXXXXXXXXXXXXXXXXXX</Nm><Cd>XXXX</Cd><XXXXX>X</XXXXX><Ustrd/></Ntry></BkToCstmrAcctRpt></Document>";
+		String expected = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.052.001.08\" XXXXX=\"XXXXXXXX\"><!--XXXXXXXX-->"
+			+ "<BkToCstmrAcctRpt><Ntry><Amt Ccy=\"EUR\">1.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2011-11-11</Dt></BookgDt>"
+			+ "<ValDt><DtTm>2011-11-11T11:11:11+11:11</DtTm></ValDt><Nm>XXXXXXXXXXXXXXXXXXX</Nm><Cd>XXXX</Cd><XXXXX>XXXXXXXX</XXXXX><Ustrd/></Ntry></BkToCstmrAcctRpt></Document>";
 		String head = "HICAZ:5:1:3+DE02120300000000202051:BYLADEM1001:202051::280:12030000+urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08+";
 		String maskedHead = "HICAZ:5:1:3+XXXXXXXXXXXXXXXXXXXX01:XXXXXXXXXXX:111102::280:11111111+urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08+";
-		expect("CAMT keeps the elements of the schema, its codes, and currencies", masked(head + binary(xml) + ":" + binary("Erika") + "'"),
-			maskedHead + binary(expected) + ":" + binary("XXXXX") + "'");
+		expect("CAMT keeps the elements of the schema, its codes, and currencies", resized(head + binary(xml) + ":" + binary("Erika") + "'"),
+			maskedHead + binary(expected) + ":" + binary("XXXXXXXX") + "'");
 	}
 
 	static void envelope() {
@@ -154,6 +169,112 @@ final class ProbeSelfTest {
 		expect("the content of the envelope HNVSD is read as segments, with its padding", resized("HNVSD:999:1+" + binary(inner + "\0\0\3") + "'"),
 			"HNVSD:999:1+" + binary(maskedInner + "\0\0\3") + "'");
 		expect("an envelope that does not read as segments goes completely", resized("HNVSD:999:1+@11@verwuerfelt'"), "HNVSD:999:1+@8@XXXXXXXX'");
+	}
+
+	/// The message of a recording that Recorder.save wrote of one answer, or "refused" when it wrote nothing because of a
+	/// value in `forbidden`.
+	static String saved(String answer, String... forbidden) throws Exception {
+		Path folder = Files.createTempDirectory("moneten-recorder-");
+		try {
+			Recorder recorder = new Recorder();
+			recorder.status(HBCICallback.STATUS_MSG_RAW_RECV_ENCRYPTED, new Object[] {answer});
+			for (String value : forbidden) recorder.forbid(value);
+			return Recorder.read(Files.readString(recorder.save(folder, "login"))).get(0).text();
+		} catch (IllegalStateException e) {
+			return "refused";
+		} finally {
+			try (Stream<Path> all = Files.walk(folder)) {
+				all.sorted(java.util.Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
+			}
+		}
+	}
+
+	/// A value stays because of its place, and never because of its form alone.
+	static void places() throws Exception {
+		expect("a parameter segment that FinTS does not have keeps only its head", saved("HIXYZS:2:99+321+Smart+J:EUR+1234567'", "321", "Smart"), "HIXYZS:2:99+1+XXXXXXXX+XXXXXXXX:XXXXXXXX+1'");
+		expect("so does a known one in an unknown version", saved("HIKAZS:5:99:3+1+321+0+360:J:N'", "321"), "HIKAZS:5:99:3+1+1+1+1:XXXXXXXX:XXXXXXXX'");
+		expect("words stay only in the names of the TAN methods", saved("HIKAZS:5:7:3+1+1+0+360:J:N:mit Code+mit Code und Nummer 1-2-3-4+Smart+321'", "321", "Smart"),
+			"HIKAZS:5:7:3+1+1+0+360:J:N:XXXXXXXX+XXXXXXXX+XXXXXXXX+1'");
+		expect("a parameter stays only in the type and the size of its field", saved("HIKAZS:5:7:3+321+321+9+J:360:N'HISALS:6:8:3+Smart+M+EUR+HKSAL'", "Smart"),
+			"HIKAZS:5:7:3+321+111+9+X:111:N'HISALS:6:8:3+XXXXX+X+XXX+XXXXX'");
+		expect("the names of the login fields in HIPINS go", saved("HIPINS:7:1:3+1+1+0+5:38:6:1 2 3 4 5 6:mit Code:HKSAL:N:HKKAZ:J:Smart:J'", "1 2 3 4 5 6", "Smart"),
+			"HIPINS:7:1:3+1+1+0+5:38:6:XXXXXXXXXXX:XXXXXXXX:HKSAL:N:HKKAZ:J:XXXXX:J'");
+		expect("a name of a TAN method has one number at its end", saved("HITANS:8:6:3+1+1+0+J:N:0:921:2:pushTAN:pushTAN:1.0:1 2 3 4 5 6:6:1:TAN-Nummer 2:3:J:2:N:0:0:N:N:00:0:N:1'"),
+			"HITANS:8:6:3+1+1+0+J:N:0:921:2:pushTAN:pushTAN:1.0:XXXXXXXXXXX:6:1:TAN-Nummer 2:3:J:2:N:0:0:N:N:00:0:N:1'");
+		expect("a format stays only in the list of the formats", saved("HICAZS:9:1:3+1+1+0+450:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08:Smart+camt.052.001.08'"),
+			"HICAZS:9:1:3+1+1+0+450:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08:XXXXX+XXXXXXXX'");
+		expect("the parameters of an order that Moneten does not use stay by their types", saved("HICCSS:9:1:3+1+1+0'HIDSES:9:1:3+1+1+0+2:28:2:28'HILSWS:9:1:3+1+1+0+1234,56:Smart'"),
+			"HICCSS:9:1:3+1+1+0'HIDSES:9:1:3+1+1+0+2:28:2:28'HILSWS:9:1:3+1+1+0+1,00:XXXXX'");
+		expect("an answer in an unknown version keeps only its head", saved("HIUPD:7:9:3+202051::280+J+1+EUR'HISAL:5:99:3+1+EUR'"), "HIUPD:7:9:3+1::1+XXXXXXXX+1+XXXXXXXX'HISAL:5:99:3+1+XXXXXXXX'");
+		expect("a field behind the last one of the specification keeps no length", saved("HKTAN:2:7+4+HKSAL++++N+N+123456789'").equals(saved("HKTAN:2:7+4+HKSAL++++N+N+12345'")), true);
+		expect("the fields behind the marks of HKTAN", saved("HKTAN:2:7+4+HKSAL++++N+N+123456789+12+Erika:Max+Erikas Handy'"), "HKTAN:2:7+4+HKSAL++++N+N+1+1+XXXXXXXX:XXXXXXXX+XXXXXXXX'");
+		expect("a rest that is no segment keeps no length", saved("HIRMG:2:2+0010::a'Erika Mustermann"), "HIRMG:2:2+0010::X'XXXXXXXX");
+
+		expect("only the known qualifiers of :93C: stay", saved("HIWPD:5:6:3+" + binary("\r\n:16R:SUBBAL\r\n:93C::ERIK//UNIT/AVAI/5,\r\n:93C::TAVI//UNIT/AVAI/5,\r\n-") + "'"),
+			"HIWPD:5:6:3+" + binary("\r\n:16R:SUBBAL\r\n:93C:XXXXXXXXXXXXXXXXXXXXX\r\n:93C::TAVI//UNIT/AVAI/1,00\r\n-") + "'");
+		expect("a tag that no statement has is masked", saved("HIKAZ:5:5:3+" + binary("\r\n:20:S\r\n:47A:Erika\r\n-") + "'"), "HIKAZ:5:5:3+" + binary("\r\n:20:X\r\n:11X:XXXXXXXX\r\n-") + "'");
+		String free = "\r\n:86:999Erika?23?24SVWZ+Max\r\n?25EREF+4711\r\n:86:Erika?20SVWZ+Max\r\n-";
+		expect("a purpose without subfields goes completely, with its next lines", saved("HIKAZ:5:5:3+" + binary(free) + "'"),
+			"HIKAZ:5:5:3+" + binary("\r\n:86:999XXXXXXXXXXXXXXXXXXX\r\nXXXXXXXXXXXX\r\n:86:XXXXXXXXXXXXXXXX\r\n-") + "'");
+		expect("a value of two or three characters of the login stops the recording only on its own", saved("HIKAZS:5:7:3+321+1+0+360:J:N'", "321") + " " + saved("HIKAZS:5:7:3+1+1+0+360:J:N'", "36"),
+			"refused HIKAZS:5:7:3+1+1+0+360:J:N'");
+	}
+
+	/// The recording of `format` with a small and with a large amount in place of each %s must be the same, and hold `shape`.
+	static void amount(String name, String format, String shape, String small, String large) throws Exception {
+		String one = saved(format.replace("%s", small)), two = saved(format.replace("%s", large));
+		expect("no size of an amount: " + name, two, one);
+		if (!one.contains(shape)) expect("the shape of an amount: " + name, one, shape);
+	}
+
+	/// `lines` as the statement or the holdings in `segment`, whose length the anonymizer must correct.
+	static void amount(String name, String segment, String shape, List<String> small, List<String> large) throws Exception {
+		expect("no size of an amount: " + name, saved(segment + binary(String.join("\r\n", large)) + "'"), saved(segment + binary(String.join("\r\n", small)) + "'"));
+		expect("the shape of an amount: " + name, saved(segment + binary(String.join("\r\n", small)) + "'"), segment + binary(shape) + "'");
+	}
+
+	static void amounts() throws Exception {
+		String account = "202051::280:12030000", iban = "DE02120300000000202051:BYLADEM1001:202051::280:12030000";
+		for (String large : List.of("4512,00", "98765,4", "1000000,", "0,", "1234567")) {
+			amount("HISAL 5, " + large, "HISAL:5:5:3+" + account + "+Konto+EUR+D:%s:EUR:20261103:101500+C:%s:EUR:20261103+%s:EUR+%s:EUR+%s:EUR'", "+D:1,00:EUR:20111111:111111+C:1,00:EUR:20111111+1,00:EUR+1,00:EUR+1,00:EUR'", "5,5", large);
+			for (String version : List.of("6", "7", "8")) amount("HISAL " + version + ", " + large, "HISAL:5:" + version + ":3+" + (version.equals("6") ? account : iban)
+				+ "+Konto+EUR+D:%s:EUR:20261103++%s:EUR+%s:EUR+%s:EUR+%s:EUR'", "+EUR+D:1,00:EUR:20111111++1,00:EUR+1,00:EUR+1,00:EUR+1,00:EUR'", "5,5", large);
+			amount("HIUPD, " + large, "HIUPD:7:6:3+" + account + "+DE02120300000000202051+erika+1+EUR+Erika++Konto+T:%s:EUR+HKSAL:1+HKCAZ:1:T:%s:EUR'", "+T:1,00:EUR+HKSAL:1+HKCAZ:1:T:1,00:EUR'", "5,5", large);
+			amount("DIKKU, " + large, "DIKKU:5:2:3+4711+R1+D:%s:EUR:20261103+++4711:20261103:20261102:R1:%s:USD:D:%s:%s:EUR:D:Shop'", "+D:1,00:EUR:20111111+++XX01:20111111:20111111:XX:1,00:USD:D:1,00:1,00:EUR:D:XXXX'".replace("XX01", "1101"), "5,5", large);
+		}
+		amount("an unknown segment and an unknown field", "HIXYZ:5:5:3+%s:EUR'HISAL:5:99:3+%s'HKTAN:2:6+4+++++N+N+%s'", "+1,00:XXXXXXXX'HISAL:5:99:3+1,00'HKTAN:2:6+4+++++N+N+1,00'", "5,5", "98765,43");
+		amount("a text", "HITAN:5:6:4+4++4711+Bitte %s EUR freigeben'", "+XXXXXXXXXXXXXXXXXXXXXXXX'", "5,50", "1.234.567,89");
+
+		amount("MT940", "HIKAZ:5:5:3+", "\r\n:60F:C111111EUR1,00\r\n:61:1111111111DR1,00NMSCNONREF\r\n/OCMT/USD1,00//CHGS/EUR1,00/\r\n:86:106?20COAM+1,00?21OAMT+1,00?22SVWZ+XXXXXXXX\r\n:62F:D111111EUR1,00\r\n:64:C111111EUR1,00\r\n-",
+			mt940("5,5"), mt940("98765,43"));
+		amount("MT942", "HIKAZ:5:5:3++", "\r\n:34F:EURD1,00\r\n:90D:1EUR1,00\r\n:90C:1EUR1,00\r\n:61:1111111111EC1,00NTRFXXXX\r\n-",
+			List.of("", ":34F:EURD5,5", ":90D:1EUR5,5", ":90C:1EUR5,5", ":61:2611021102EC5,5NTRFKREF", "-"), List.of("", ":34F:EURD98765,43", ":90D:1EUR98765,43", ":90C:1EUR98765", ":61:2611021102EC98765,43NTRFKREF", "-"));
+		amount("a balance that does not read", "HIKAZ:5:5:3+", "\r\n:60F:XXXXXXXX\r\n:61:XXXXXXXX\r\n-", List.of("", ":60F:EUR 5,5", ":61:EUR 5,5", "-"), List.of("", ":60F:EUR 98765,43", ":61:EUR 98765,43", "-"));
+		amount("MT535", "HIWPD:5:6:3+", "\r\n:90B::MRKT//ACTU/USD1,00\r\n:90A::MRKT//PRCT/1,00\r\n:93B::AGGR//UNIT/N1,00\r\n:93C::TAVI//UNIT/AVAI/1,00\r\n:19A::HOLD//EUR1,00\r\n:92B::EXCH//EUR/USD/1,00\r\n:99A::DAAC//111"
+			+ "\r\n:70E::HOLD//1STK+XXXXX\r\n21,00+EUR\r\n31,00+EUR\r\n-", mt535("5,5", "7"), mt535("98765,43", "365"));
+
+		amount("fields that no rule reads", "HIWPD:5:6:3+", "XXXXXXXX\r\n:36B:XXXXXXXX\r\n:11X:XXXXXXXX\r\n-", List.of("Erika", ":36B::SETT//UNIT/5,", ":99Z:5,5 EUR", "-"), List.of("Erika Mustermann", ":36B::SETT//UNIT/98765,", ":99Z:98765,4 EUR", "-"));
+		amount("the data of a flicker code", "HITAN:5:6:4+4++noref+nochallenge+%s'", "+@8@XXXXXXXX'", "@4@5,50", "@9@987654,50");
+
+		for (String large : List.of("4512.00", "98765.4", "1000000", "-3.5", "0")) {
+			String xml = "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.052.001.08\"><Ntry><Amt Ccy=\"EUR\">%s</Amt><CdtDbtInd>CRDT</CdtDbtInd><BkTxCd><Domn><Fmly><SubFmlyCd>SALA</SubFmlyCd></Fmly></Domn></BkTxCd>"
+				+ "<Sum>%s</Sum><TtlChrgsAndTaxAmt Ccy=\"EUR\"> %s </TtlChrgsAndTaxAmt><XchgRate>%s</XchgRate><Amt><![CDATA[%s]]></Amt><Erika value=\"%s\">%s</Erika><!--%s--></Ntry></Document>";
+			String head = "HICAZ:5:1:3+" + iban + "++";
+			String one = saved(head + binary(xml.replace("%s", "5.5")) + "'");
+			expect("no size of an amount: CAMT, " + large, saved(head + binary(xml.replace("%s", large)) + "'"), one);
+			expect("the shape of an amount: CAMT", one, "HICAZ:5:1:3+XXXXXXXXXXXXXXXXXXXX01:XXXXXXXXXXX:111102::280:11111111++" + binary(xml.replace("<Erika value=\"%s\">%s</Erika><!--%s-->", "<XXXXX XXXXX=\"XXXXXXXX\">XXXXXXXX</XXXXX><!--XXXXXXXX-->")
+				.replace("%s", "1.00")) + "'");
+		}
+	}
+
+	static List<String> mt940(String amount) {
+		return List.of("", ":60F:C261101EUR" + amount, ":61:2611021102DR" + amount + "NMSCNONREF", "/OCMT/USD" + amount + "//CHGS/EUR" + amount + "/", ":86:106?20COAM+" + amount + "?21OAMT+" + amount + "?22SVWZ+Rechnung",
+			":62F:D261102EUR" + amount, ":64:C261102EUR" + amount, "-");
+	}
+
+	static List<String> mt535(String amount, String days) {
+		return List.of("", ":90B::MRKT//ACTU/USD" + amount, ":90A::MRKT//PRCT/" + amount, ":93B::AGGR//UNIT/N" + amount, ":93C::TAVI//UNIT/AVAI/" + amount, ":19A::HOLD//EUR" + amount, ":92B::EXCH//EUR/USD/" + amount,
+			":99A::DAAC//" + days, ":70E::HOLD//1STK+AKTIE", "2" + amount + "+EUR", "3" + amount + "+EUR", "-");
 	}
 
 	/// What `run` prints to System.out.
@@ -207,6 +328,27 @@ final class ProbeSelfTest {
 			for (String name : List.of("checkout", "checkout/sub", "checkout/new/folder", "link/new")) {
 				expect("no recording in a git checkout: " + name, printedError(() -> Recorder.folder(folder.resolve(name).toString())), "--record needs a folder outside every git checkout");
 			}
+			Path open = Recorder.folder(folder.resolve("before/pin").toString());
+			expect("the folder is there before the PIN, and only the user reads it", Files.isDirectory(open) ? PosixFilePermissions.toString(Files.getPosixFilePermissions(open)) : "missing", "rwx------");
+			Files.createSymbolicLink(folder.resolve("dangling"), folder.resolve("nowhere"));
+			expect("a link that leads nowhere is no folder", printedError(() -> Recorder.folder(folder.resolve("dangling").toString())), "--record needs a folder that you can write to");
+			Path locked = Files.createDirectory(folder.resolve("locked"), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("r-x------")));
+			expect("a folder that the user cannot write to", printedError(() -> Recorder.folder(locked.toString())) + ", " + printedError(() -> Recorder.folder(locked.resolve("new").toString())),
+				"--record needs a folder that you can write to, --record needs a folder that you can write to");
+			// The folder becomes part of a checkout between the start and the end of the run.
+			Path later = Recorder.folder(folder.resolve("later/sub").toString());
+			Files.createFile(folder.resolve("later/.git"));
+			recorder.messages().remove(1);
+			expect("no recording in a folder that became a git checkout during the run", printedError(() -> recorder.save(later, "login")) + " " + later.toFile().list().length,
+				"--record needs a folder outside every git checkout 0");
+			// The PIN prompt fails without a terminal, so the script starts no dialog.
+			Path caller = Files.createDirectory(folder.resolve("caller"));
+			ProcessBuilder script = new ProcessBuilder(Path.of("scripts/fints-probe-java.sh").toAbsolutePath().toString(), "--bank-code", MadeUpBank.CODE, "--url", "https://bank.invalid/fints", "--user", "erika",
+				"--record", "my recordings").directory(caller.toFile()).redirectErrorStream(true).redirectInput(new File("/dev/null"));
+			script.environment().put("FINTS_PRODUCT_ID", MadeUpBank.PRODUCT);
+			Process process = script.start();
+			String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+			expect("a relative folder belongs to the folder of the caller", process.waitFor() + " " + Files.isDirectory(caller.resolve("my recordings")) + " " + output.contains("Recorded"), "1 true false");
 			expect("a file is no folder", printedError(() -> Recorder.folder(first.toString())), "--record needs a folder and not a file");
 			expect("a folder outside a checkout", Recorder.folder(folder.resolve("new").toString()), folder.resolve("new"));
 		} finally {
@@ -234,7 +376,10 @@ final class ProbeSelfTest {
 	}
 
 	static List<Recorder.Message> recordLogin(List<String> raw, StringBuilder printed, String pin, String tan) throws Exception {
-		MadeUpBank bank = new MadeUpBank(MadeUpBank.Mode.ANSWERS);
+		return recordLogin(new MadeUpBank(MadeUpBank.Mode.ANSWERS), raw, printed, pin, tan);
+	}
+
+	static List<Recorder.Message> recordLogin(MadeUpBank bank, List<String> raw, StringBuilder printed, String pin, String tan) throws Exception {
 		Replay.bank = request -> {
 			String answer = bank.answer(request);
 			raw.add(request);
@@ -259,6 +404,26 @@ final class ProbeSelfTest {
 		expect("the two dialogs differ in their size", String.join("", shortRaw).length() < String.join("", longRaw).length() - 500, true);
 		expect("a longer PIN and TAN give the same recording", longLogin.equals(shortLogin), true);
 		expect("a longer PIN and TAN give the same output", clients(longOutput), clients(shortOutput));
+	}
+
+	/// Nothing of a recording tells how large a salary, a balance, or a position is.
+	static void sizeOfAmounts() throws Exception {
+		StringBuilder smallOutput = new StringBuilder(), largeOutput = new StringBuilder();
+		List<String> smallRaw = new ArrayList<>(), largeRaw = new ArrayList<>();
+		// Every amount, quantity, and price of the made-up bank, and the same with more digits.
+		UnaryOperator<String> larger = text -> text.replaceAll("(?<![\\d.:-])(1234|46|77|815|2230|255|500|60|37|4)([.,])(?=\\d{0,3}(?!\\d))", "98765$1$2")
+			// The first digit of a line in :70E: is its number.
+			.replace("\n98765255,", "\n29876555,");
+		String small = Recorder.write(Recorder.NOTE, recordLogin(new MadeUpBank(MadeUpBank.Mode.ANSWERS), smallRaw, smallOutput, MadeUpBank.PIN, MadeUpBank.TAN)),
+			large = Recorder.write(Recorder.NOTE, recordLogin(new MadeUpBank(MadeUpBank.Mode.ANSWERS, larger), largeRaw, largeOutput, MadeUpBank.PIN, MadeUpBank.TAN));
+		String all = String.join("", largeRaw);
+		expect("the second dialog holds the larger amounts", Stream.of("987651234,56", "987651234.56", "9876546,12", "98765815,99", "9876577.77", "987652230,1", "29876555,1", "98765500,", "9876560,27",
+			"9876537,", "987654,125").filter(a -> !all.contains(a)).toList(), "[]");
+		String[] smallLines = small.split("\n"), largeLines = large.split("\n");
+		List<String> different = new ArrayList<>();
+		for (int i = 0; i < Math.min(smallLines.length, largeLines.length); i++) if (!smallLines[i].equals(largeLines[i])) different.add(smallLines[i] + " and " + largeLines[i]);
+		expect("two logins that differ only in their amounts give the same recording", large.equals(small) + " " + different, "true []");
+		expect("two logins that differ only in their amounts give the same output", clients(largeOutput), clients(smallOutput));
 	}
 
 	/// The output without the number that hbci4java counts its clients with.
@@ -289,8 +454,6 @@ final class ProbeSelfTest {
 		}
 		for (int i = 0; i < messages.size(); i++) {
 			expect("the size of message " + (i + 1), sizes(messages.get(i).text()), "valid");
-			// Only a request holds a PIN and the reference of its signature.
-			if (!messages.get(i).request()) expect("the length of message " + (i + 1), messages.get(i).text().length(), raw.get(i).length());
 			// Reading the message to its end also proves the length of every binary value.
 			expect("the segments of message " + (i + 1), Replay.codes(messages.get(i).text()), Replay.codes(raw.get(i)));
 		}
@@ -380,6 +543,8 @@ final class ProbeSelfTest {
 		String unreadable = anonymousOutput(request -> "HNHBK:1:3+000000000113+300+0+1+0:1'HIUPD:2:6:3+202051::280:12030000++erika77+1+EUR+Erika Mustermann'HNHBS:3:1+1'", null);
 		expect("the text of an answer that hbci4java cannot read stays out of the output", 
 			unreadable.startsWith("false: The answer of the server does not read as FinTS") && !unreadable.contains("Erika") && !unreadable.contains("202051"), true);
+		expect("a parameter segment without a number as its version is left out",
+			FinTSProbeJava.versions(Anonymizer.parse("HISALS:4:5:3+1+1'HISALS:5+1+1'HISALS:6::3+1'HISALS:7:X:3+1'HISALS:8:99999999999:3+1'HISALS:9:7:3+1+1+0'").flat(), "HISALS"), "[5, 7]");
 		expect("an answer that is no FinTS message", anonymousOutput(request -> "<html>Wartung</html>", null).startsWith("false: The answer of the server does not read as FinTS"), true);
 	}
 

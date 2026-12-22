@@ -367,7 +367,6 @@ public class FinTSProbeJava {
 			throw new IllegalArgumentException("set FINTS_PRODUCT_ID to the product ID from the FinTS registration");
 		}
 		Out.showValues = options.showValues;
-		// Before the dialog, so that no login is spent on a recording that cannot be written.
 		Path records = options.record == null ? null : Recorder.folder(options.record);
 		Recorder recorder = records == null ? null : new Recorder();
 		String pin = "";
@@ -397,7 +396,7 @@ public class FinTSProbeJava {
 			Path file = recorder.save(folder, options.anonymous ? "anonymous" : "login");
 			System.out.println(file == null ? "Nothing to record: no message left the probe."
 				: "Recorded " + recorder.messages().size() + " messages in " + file + "\nRead the complete file before you share it.");
-		} catch (IOException | IllegalStateException e) {
+		} catch (IOException | IllegalStateException | IllegalArgumentException e) {
 			System.out.println("FinTSProbeJava: no recording: " + e.getMessage());
 		}
 	}
@@ -473,13 +472,18 @@ public class FinTSProbeJava {
 		System.out.println("Versions of the orders:");
 		ORDERS.forEach((code, name) -> {
 			// From the answer itself, because hbci4java leaves out a version that it does not know.
-			TreeSet<Integer> versions = answer.stream().filter(s -> Anonymizer.Message.code(s).equals(code)).map(s -> Integer.valueOf(Anonymizer.Message.version(s)))
-				.collect(Collectors.toCollection(TreeSet::new));
+			TreeSet<Integer> versions = versions(answer, code);
 			System.out.println("  " + name + ": " + (versions.isEmpty() ? "not offered" : versions.stream().map(String::valueOf).collect(Collectors.joining(", "))));
 		});
 		System.out.println("TAN methods:" + (passport.getTwostepMechanisms().isEmpty() ? " none listed" : ""));
 		new TreeMap<>(passport.getTwostepMechanisms()).forEach((id, method) -> System.out.println(Out.masked("  " + id + "  " + method.getProperty("name", "-")
 			+ "  (" + method.getProperty("zkamethod_name", method.getProperty("id", "-")) + ", HKTAN " + method.getProperty("segversion") + ")")));
+	}
+
+	/// The versions of the parameter segment `code` in the answer. A segment without a number as its version is left out.
+	static TreeSet<Integer> versions(List<List<List<String>>> answer, String code) {
+		return answer.stream().filter(s -> Anonymizer.Message.code(s).equals(code)).map(Anonymizer.Message::version).filter(v -> v.matches("\\d{1,4}")).map(Integer::valueOf)
+			.collect(Collectors.toCollection(TreeSet::new));
 	}
 
 	static final Pattern HTTP_STATUS = Pattern.compile("HTTP response code: (\\d{3})");

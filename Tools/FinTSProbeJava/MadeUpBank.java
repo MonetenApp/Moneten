@@ -8,6 +8,7 @@
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 final class MadeUpBank {
 	enum Mode { ANSWERS, REFUSES, UNKNOWN_PRODUCT }
@@ -24,8 +25,16 @@ final class MadeUpBank {
 	/// The user typed the TAN of the first login.
 	private boolean approved;
 
+	/// Changes the texts of the answers before their lengths are counted, for a login with other amounts.
+	private final UnaryOperator<String> edit;
+
 	MadeUpBank(Mode mode) {
+		this(mode, UnaryOperator.identity());
+	}
+
+	MadeUpBank(Mode mode, UnaryOperator<String> edit) {
 		this.mode = mode;
+		this.edit = edit;
 	}
 
 	/// The segments of an answer. FinTS puts the return codes HIRMG and HIRMS first, and numbers the segments from 2 on.
@@ -57,6 +66,10 @@ final class MadeUpBank {
 
 	static String binary(String text) {
 		return "@" + text.length() + "@" + text;
+	}
+
+	private String edited(String text) {
+		return binary(edit.apply(text));
 	}
 
 	/// The answer to one message, both without the Base64 of the transport.
@@ -92,17 +105,17 @@ final class MadeUpBank {
 			case "HKSPA" -> a.add("HISPA", 1, to, "J:" + IBAN + ":BYLADEM1001:202051::280:" + CODE);
 			case "HKSAL" -> {
 				String account = segment.get(1).get(0);
-				a.add("HISAL", 6, to, account + "::280:" + CODE + "+Girokonto Plus+EUR+" + (account.equals("202051") ? "C:1234,56" : "D:46,12") + ":EUR:20261103:101559++500,:EUR");
+				a.add("HISAL", 6, to, account + "::280:" + CODE + "+Girokonto Plus+EUR+" + edit.apply((account.equals("202051") ? "C:1234,56" : "D:46,12") + ":EUR:20261103:101559++500,:EUR"));
 			}
-			case "HKCAZ" -> a.add("HICAZ", 1, to, IBAN + ":BYLADEM1001:202051::280:" + CODE + "+" + CAMT_FORMAT + "+" + binary(camt(entry("46.12", "DBIT", "BOOK", "RE-2026-1001")
-				+ entry("1234.56", "CRDT", "BOOK", "RE-2026-1002"))) + "+" + binary(camt(entry("77.77", "DBIT", "PDNG", "RE-2026-1001"))));
+			case "HKCAZ" -> a.add("HICAZ", 1, to, IBAN + ":BYLADEM1001:202051::280:" + CODE + "+" + CAMT_FORMAT + "+" + edited(camt(entry("46.12", "DBIT", "BOOK", "RE-2026-1001")
+				+ entry("1234.56", "CRDT", "BOOK", "RE-2026-1002"))) + "+" + edited(camt(entry("77.77", "DBIT", "PDNG", "RE-2026-1001"))));
 			case "HKKAZ" -> {
 				boolean second = segment.size() > 6;
 				if (!second) a.add("HIRMS", 2, to, "3040::Es liegen weitere Informationen vor:SEITE2-4711");
-				a.add("HIKAZ", 5, to, binary(second ? mt940("RC815,99NTRFNONREF", "166?00GUTSCHRIFT?20SVWZ+Miete Lindenweg?32M\u00fcller & S\u00f6hne")
+				a.add("HIKAZ", 5, to, edited(second ? mt940("RC815,99NTRFNONREF", "166?00GUTSCHRIFT?20SVWZ+Miete Lindenweg?32M\u00fcller & S\u00f6hne")
 					: mt940("DR46,12NMSCKREF+4711", "105?00LASTSCHRIFT?10931?20EREF+RE-2026-1001?21MREF+MNDT-4711?22SVWZ+B\u00e4ckerei Einkauf?30BYLADEM1001?31" + IBAN + "?32Erika Mustermann")));
 			}
-			case "HKWPD" -> a.add("HIWPD", 5, to, binary(HOLDINGS));
+			case "HKWPD" -> a.add("HIWPD", 5, to, edited(HOLDINGS));
 			default -> { }
 		}
 	}

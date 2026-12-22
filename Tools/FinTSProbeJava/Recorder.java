@@ -20,6 +20,7 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.kapott.hbci.callback.HBCICallback;
 
@@ -53,9 +54,11 @@ final class Recorder {
 	}
 
 	/// Whether `text` holds `value` as it is, with the escapes of FinTS, or in Base64 at any of its three positions, in
-	/// ISO 8859-1 or in UTF-8. A value of fewer than four characters, or one that looks like a placeholder, tells nothing.
+	/// ISO 8859-1 or in UTF-8. A value of two or three characters counts only between other characters than letters and
+	/// digits, because it can be a part of anything. One character, or a value that looks like a placeholder, tells nothing.
 	static boolean holds(String text, String value) {
-		if (value.length() < 4 || value.matches("1+|X+")) return false;
+		if (value.length() < 2 || value.matches("1+|X+")) return false;
+		if (value.length() < 4) return Pattern.compile("(?<![A-Za-z0-9])" + Pattern.quote(value) + "(?![A-Za-z0-9])").matcher(text).find();
 		for (Charset charset : List.of(StandardCharsets.ISO_8859_1, StandardCharsets.UTF_8)) {
 			byte[] bytes = value.getBytes(charset);
 			String sent = new String(bytes, StandardCharsets.ISO_8859_1);
@@ -71,15 +74,34 @@ final class Recorder {
 		return false;
 	}
 
-	/// The folder of --record. It must not lie in a git checkout, so that no recording enters a repository by accident.
+	/// The folder of --record, which only the user can read when it is new. It must not lie in a git checkout, so that no
+	/// recording enters a repository by accident. It is made here, before the PIN, so that no login is spent on a recording
+	/// that cannot be written.
 	static Path folder(String name) throws IOException {
 		Path folder = Path.of(name).toAbsolutePath().normalize(), existing = folder;
 		while (!Files.exists(existing)) existing = existing.getParent();
-		for (Path p = existing.toRealPath(); p != null; p = p.getParent()) {
+		outsideCheckout(existing);
+		if (Files.exists(folder) && !Files.isDirectory(folder)) throw new IllegalArgumentException("--record needs a folder and not a file");
+		try {
+			create(folder);
+		} catch (IOException e) {
+			throw new IllegalArgumentException("--record needs a folder that you can write to");
+		}
+		if (!Files.isWritable(folder)) throw new IllegalArgumentException("--record needs a folder that you can write to");
+		return folder;
+	}
+
+	private static void create(Path folder) throws IOException {
+		Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+	}
+
+	/// The path of `folder` without links.
+	private static Path outsideCheckout(Path folder) throws IOException {
+		Path real = folder.toRealPath();
+		for (Path p = real; p != null; p = p.getParent()) {
 			if (Files.exists(p.resolve(".git"))) throw new IllegalArgumentException("--record needs a folder outside every git checkout");
 		}
-		if (Files.exists(folder) && !Files.isDirectory(folder)) throw new IllegalArgumentException("--record needs a folder and not a file");
-		return folder;
+		return real;
 	}
 
 	/// Writes the recording into `folder` as a file that only the user can read, and returns it. Null without a message. It
@@ -91,10 +113,12 @@ final class Recorder {
 		for (String value : forbidden) {
 			if (holds(all, value)) throw new IllegalStateException("the recording still held a value of the login, so nothing was written");
 		}
-		Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+		create(folder);
+		// Again, because a login takes minutes, and a link or a new checkout can change where the folder lies.
+		Path real = outsideCheckout(folder);
 		String name = "fints-" + mode + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
 		for (int i = 1; ; i++) {
-			Path file = folder.resolve(name + (i == 1 ? "" : "-" + i) + ".txt");
+			Path file = real.resolve(name + (i == 1 ? "" : "-" + i) + ".txt");
 			try {
 				Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
 			} catch (FileAlreadyExistsException e) {
