@@ -43,9 +43,12 @@ final class Out {
 		secrets.add(value);
 	}
 
+	/// The head of a segment, such as "HIUPD:7:6". hbci4java puts the rest of an answer that it cannot read into its log.
+	static final Pattern SEGMENT = Pattern.compile("[HD][NKI][A-Z]{3,4}:\\d{1,4}:\\d");
+
 	/// Message segments carry the PIN in the signature and the data of the accounts.
 	static boolean hasSegments(String text) {
-		return text != null && (text.contains("HNHBK") || text.contains("HNSHA") || text.contains("HNVSD") || text.contains("HNSHK"));
+		return text != null && (SEGMENT.matcher(text).find() || text.contains("HNHBK") || text.contains("HNSHA") || text.contains("HNVSD") || text.contains("HNSHK"));
 	}
 
 	/// Masks IBANs, runs of six or more digits, and amounts, and removes the secrets.
