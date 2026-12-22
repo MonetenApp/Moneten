@@ -1099,7 +1099,7 @@ The app SHALL fetch the transactions and the balance of a credit card from its c
 
 - **GIVEN** the login "erika77" has the giro account "Giro" and the credit card "Visa"
 - **WHEN** the card statement of "Visa" has a row without an amount
-- **THEN** "Visa" fails with "The bank sent a card transaction that does not read, so nothing of this card was stored." and keeps its transactions
+- **THEN** "Visa" fails with "Moneten could not read the answer of the bank." and keeps its transactions
 - **AND** "Giro" gets its balance and its transactions
 
 ### Requirement: Fetch a credit card through the common card orders
@@ -1405,6 +1405,30 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 - **WHEN** the bank answers the balance request of "Giro" with a balance without its date, the code 9930, and the text "Zugang gesperrt"
 - **THEN** "Giro" shows that the bank blocked the access with the text "Zugang gesperrt"
 
+#### Scenario: Transaction without a date
+
+- **GIVEN** the bank refuses the balance of "Savings" with the code 9210
+- **WHEN** one of the 4 transactions of "Savings" has neither a booking date nor a value date
+- **THEN** the app stores none of the 4 transactions
+- **AND** "Savings" shows "Moneten could not read the answer of the bank."
+
+### Requirement: Send nothing more after the bank ended the dialog
+
+The app SHALL send no further order of a refresh and not log in again after an answer that does not read and in which the bank blocks the access or ends the dialog.
+
+#### Scenario: Balance that does not read with the end of the dialog
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot" in one dialog
+- **WHEN** the bank answers the balance request of "Giro" with a balance without its date, the code 9800, and the text "Dialog abgebrochen"
+- **THEN** the bank gets no other order, and it sees one login
+- **AND** "Savings" shows "Moneten did not ask the bank for this account, because the connection ended before."
+
+#### Scenario: Block after a question mark
+
+- **GIVEN** a refresh of "Giro" and "Holiday" in one dialog
+- **WHEN** the bank answers the balance request of "Giro" with a balance without its date, the code 9050 with the text "Fehler?", and the code 9930 with the text "Zugang gesperrt"
+- **THEN** the bank gets no other order, and "Giro" shows that the bank blocked the access
+
 ### Requirement: Keep the part of an account that reads
 
 The app SHALL store the balance or the transactions of an account when it can read only one of the two.
@@ -1441,9 +1465,26 @@ The app SHALL send the orders of a refresh that never went out, because an answe
 - **THEN** the app starts no third dialog
 - **AND** "Depot" shows "Moneten did not ask the bank for this account, because the connection ended before."
 
+### Requirement: Cancel the TAN for older transactions in the second dialog
+
+The app SHALL fetch the last 90 days of an account when the user cancels the TAN or the confirmation for its older transactions in the second dialog, and keep every answer that the bank already gave in the refresh.
+
+#### Scenario: Canceled TAN for one account
+
+- **GIVEN** the first refresh of "Depot" and "Giro", in which "Depot" got its value of 14.200,00 € before the first dialog ended
+- **WHEN** the bank asks in the second dialog for a TAN for the older transactions of "Giro" and the user cancels
+- **THEN** the list of "Giro" contains the last 90 days
+- **AND** "Depot" shows its value of 14.200,00 €, and the app does not ask the bank for it again
+
+#### Scenario: The next login fails
+
+- **GIVEN** the second dialog brought the balance of 1.234,56 € for "Giro"
+- **WHEN** the user cancels the TAN for the older transactions of "Giro", and the bank refuses the next login with the code 9800
+- **THEN** "Giro" shows the balance of 1.234,56 € and the error of the bank
+
 ### Requirement: No second dialog after a refusal
 
-The app SHALL start no second dialog after the bank refused the PIN or blocked the access, after the user canceled, or without a network connection.
+The app SHALL start no second dialog after the bank refused the PIN, blocked the access, or ended the dialog with the code 9800, after the user canceled, or without a network connection.
 
 #### Scenario: Block in the first dialog
 
@@ -1457,6 +1498,26 @@ The app SHALL start no second dialog after the bank refused the PIN or blocked t
 - **WHEN** the user cancels the approval for the balance of "Giro"
 - **THEN** the app sends no request for "Depot" and does not log in again
 
+#### Scenario: Cancel after the last answer
+
+- **GIVEN** a refresh of "Card", whose balance answer has the number of another message, which ends the dialog
+- **WHEN** the user cancels the refresh before the second login
+- **THEN** the bank sees one login
+
+#### Scenario: comdirect ends the dialog
+
+- **WHEN** comdirect asks to send the transaction request of "Card" again in an answer with the code 9800
+- **THEN** the bank gets that request once and sees one login
+
+### Requirement: Say that the connection broke
+
+The app SHALL show the error of the network on the account whose request it sent when the connection broke.
+
+#### Scenario: Connection lost at the transactions
+
+- **WHEN** the balance of "Giro" arrives and the connection breaks at its transaction request
+- **THEN** "Giro" shows its new balance and that the app could not reach the bank
+
 ### Requirement: Say that an approval took too long
 
 The app SHALL say "The approval in the banking app took longer than the bank allows." when the user did not approve before the bank allows no further question for the approval.
@@ -1467,6 +1528,14 @@ The app SHALL say "The approval in the banking app took longer than the bank all
 - **WHEN** the bank asks for an approval of the balance of "Giro", and the user approves nothing
 - **THEN** the app shows that text for "Giro"
 - **AND** "Depot", which needs no approval, shows its new value
+
+#### Scenario: Two orders wait for an approval
+
+- **GIVEN** "Savings" has a pending transaction of -46,12 €, and its last refresh was on 09.11.2026
+- **WHEN** the bank asks for an approval of the transactions of "Giro" and of "Savings", and the time for the one of "Giro" ends
+- **THEN** both accounts show that text
+- **AND** "Savings" keeps the pending transaction of -46,12 €
+- **AND** the time of the last successful refresh of "Savings" stays on 09.11.2026
 
 #### Scenario: Bank without a limit
 

@@ -3,13 +3,14 @@
 // part of the transactions of every earlier one. The dialog itself is still good, so the helper notes the error at the
 // order, clears it, and the dialog goes on, without a second login and without a second approval.
 //
-// Two calls of hbci4java into the helper make this possible. `Passport.shouldRetryWithTan` gets the status of each answer
+// Three calls of hbci4java into the helper make this possible. `Passport.shouldRetryWithTan` gets the status of each answer
 // before the result of its order is read, which finds a message that does not parse (`message`). And hbci4java asks the
 // callback whether to ignore an error in the result of an order (HAVE_ERROR), which finds a CAMT document that ends early
-// (`result`).
+// (`result`). Before each message `Passport.onDialogEvent` sees the messages that are left (`skipTAN`, `waiting`).
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -55,24 +56,30 @@ final class UnreadableAnswer {
 
 	/// Looks at an answer to `order` before hbci4java reads the result. A message that does not parse loses its data and
 	/// keeps its return codes, so that a refusal in it shows the words of the bank. The error is cleared unless the bank
-	/// refused the access in the same message, because then nothing more may go out. An answer that parses and still has an
-	/// error, such as the number of another message, leaves the dialog in doubt, so it ends the dialog, and nothing of the
-	/// answer counts. `raw` is null without an answer of the bank. No network, a cancel, and an error of the helper itself are
-	/// none either.
-	static void message(HBCIJob order, HBCIMsgStatus status, String raw, DialogContext dialog) {
+	/// refused the access, ended the dialog, or reported an error of the whole message in the same answer, because then no
+	/// later order may go out in the dialog. An answer that parses and still has an error, such as the number of another
+	/// message, leaves the dialog in doubt, so it ends the dialog, and nothing of the answer counts. `raw` is null for a
+	/// message that never went out, which then failed in the app. No network, a cancel, and an error of the helper itself are
+	/// no answer either, and `SecondDialog` looks at them after the dialog.
+	static void message(HBCIJob order, HBCIMsgStatus status, String raw) {
 		Exception[] errors = status.getExceptions();
-		if (raw == null || errors.length == 0 || marked(order.getJobResult())) return;
-		List<Throwable> causes = FinTSHelper.causes(errors[0]);
+		if (errors.length == 0 || marked(order.getJobResult())) return;
+		List<Throwable> causes = new ArrayList<>();
+		for (Exception e : errors) causes.addAll(FinTSHelper.causes(e));
 		if (SecondDialog.ended(causes)) return;
+		if (raw == null) {
+			mark(order.getJobResult(), "orderNotBuilt", null, FinTSHelper.NOT_BUILT);
+			FinTSHelper.diagnostic("FinTSHelper: the message with " + code(order) + " did not go out: " + thrown(causes));
+			return;
+		}
 		mark(order.getJobResult(), "unreadable", null, TEXT);
 		FinTSHelper.diagnostic(diagnostic(order, causes, raw));
 		if (status.getData().containsKey(PARSED)) return;
 		HBCIStatus message = new HBCIStatus(), segments = new HBCIStatus();
 		for (HBCIRetVal r : returned(raw)) (r.segref == null ? message : segments).addRetVal(r);
-		if (SecondDialog.refused(message, segments)) for (Exception e : errors) message.addException(e);
+		if (message.hasErrors() || SecondDialog.refused(message, segments)) for (Exception e : errors) message.addException(e);
 		status.globStatus = message;
 		status.segStatus = segments;
-		skipTAN(order, dialog);
 	}
 
 	/// An order whose result hbci4java cannot read, with `stack`, the trace of the error. The order asks for no further
@@ -83,29 +90,87 @@ final class UnreadableAnswer {
 		FinTSHelper.diagnostic(diagnostic(order, stack));
 	}
 
-	/// The answer to the first message of an order with HKTAN holds the reference and the question for the TAN, so without
-	/// it the second message must not go out.
-	private static void skipTAN(HBCIJob order, DialogContext dialog) {
-		if (dialog == null || dialog.getDialog() == null) return;
+	/// Skips every HKTAN of an order whose answer does not read, before the next message goes out. The first answer to an
+	/// order with HKTAN holds the reference and the question for the TAN, so without it the second message must not go out.
+	/// And hbci4java repeats an order that asked for its next part (3040) with an HKTAN of its own, which would go out alone.
+	static void skipTAN(DialogContext dialog, Set<HBCIJob> orders) {
+		List<HBCIJob> failed = orders.stream().filter(o -> marked(o.getJobResult())).toList();
 		for (HBCIMessage m : dialog.getDialog().getMessageQueue().getMessages()) {
-			for (HBCIJobImpl<?> task : m.getTasks()) if (task instanceof GVTAN2Step tan && tan.belongToTask((HBCIJobImpl<?>) order)) tan.skip();
+			boolean repeats = m.getTasks().stream().anyMatch(failed::contains);
+			for (HBCIJobImpl<?> task : m.getTasks()) {
+				if (task instanceof GVTAN2Step tan && (repeats || failed.stream().anyMatch(o -> tan.belongToTask((HBCIJobImpl<?>) o)))) tan.skip();
+			}
 		}
 	}
 
-	/// The segments HIRMG and HIRMS of a message, without their heads: the segment of the request, and the return values. A
-	/// "?" escapes the character after it.
-	private static final Pattern RETURNS = Pattern.compile("(?:^|')HIRM[GS]:\\d+:\\d+(?::(\\d+))?\\+((?:\\?.|[^?'])*)(?=')", Pattern.DOTALL);
+	/// The orders whose TAN process has a message left in the queue of the dialog, so that the bank did not carry them out yet.
+	static List<HBCIJob> waiting(DialogContext dialog, Set<HBCIJob> orders) {
+		List<HBCIJob> waiting = new ArrayList<>();
+		for (HBCIMessage m : dialog.getDialog().getMessageQueue().getMessages()) {
+			for (HBCIJobImpl<?> task : m.getTasks()) {
+				if (task instanceof GVTAN2Step tan && !tan.skipped()) orders.stream().filter(o -> tan.belongToTask((HBCIJobImpl<?>) o)).forEach(waiting::add);
+			}
+		}
+		return waiting;
+	}
 
-	/// The return values of a message that does not parse. The one that asks for the next part (3040) is left out, because
-	/// the order is over.
+	/// Stands for a binary field in `segments`.
+	private static final String BINARY = "@";
+
+	/// The segments of a message that does not parse, with their fields and the parts of each field, by the syntax of FinTS:
+	/// "?" takes the special meaning from the character after it, and "@length@" starts a binary field, which can hold any
+	/// character. A length that does not end at the end of a field is wrong, so the text after it is read as any other, because a
+	/// block that is lost is worse than one that was never there.
+	private static List<List<List<String>>> segments(String raw) {
+		List<List<List<String>>> all = new ArrayList<>();
+		List<List<String>> segment = new ArrayList<>(List.of(new ArrayList<>()));
+		StringBuilder part = new StringBuilder();
+		for (int i = 0; i <= raw.length(); i++) {
+			char c = i < raw.length() ? raw.charAt(i) : '\'';
+			if (c == '?' && i + 1 < raw.length()) {
+				part.append(raw.charAt(++i));
+				continue;
+			}
+			int end = c == '@' && part.isEmpty() ? binaryEnd(raw, i) : -1;
+			if (end >= 0) {
+				part.append(BINARY);
+				i = end - 1;
+				continue;
+			}
+			if (c != ':' && c != '+' && c != '\'') {
+				part.append(c);
+				continue;
+			}
+			segment.get(segment.size() - 1).add(part.toString());
+			part.setLength(0);
+			if (c == '+') segment.add(new ArrayList<>());
+			if (c != '\'') continue;
+			all.add(segment);
+			segment = new ArrayList<>(List.of(new ArrayList<>()));
+		}
+		return all;
+	}
+
+	/// The end of the binary field that starts at `start`, or -1 when none does.
+	private static int binaryEnd(String raw, int start) {
+		Matcher m = LENGTH.matcher(raw).region(start, raw.length());
+		if (!m.lookingAt()) return -1;
+		int end = m.end() + Integer.parseInt(m.group(1));
+		return end == raw.length() || end < raw.length() && ":+'".indexOf(raw.charAt(end)) >= 0 ? end : -1;
+	}
+
+	private static final Pattern LENGTH = Pattern.compile("@([0-9]{1,8})@");
+
+	/// The return values of a message that does not parse, from its segments HIRMG and HIRMS. The one that asks for the next
+	/// part (3040) is left out, because the order is over.
 	static List<HBCIRetVal> returned(String raw) {
 		List<HBCIRetVal> all = new ArrayList<>();
-		Matcher m = RETURNS.matcher(raw);
-		while (m.find()) {
-			for (String value : m.group(2).split("(?<!\\?)\\+")) {
-				String[] parts = value.split("(?<!\\?):", -1);
-				if (parts.length < 3 || !parts[0].matches("[0-9]{4}") || parts[0].equals("3040")) continue;
-				all.add(new HBCIRetVal(m.group(1), null, null, parts[0], parts[2].replaceAll("\\?(.)", "$1"), null));
+		for (List<List<String>> segment : segments(raw)) {
+			List<String> head = segment.get(0);
+			if (!head.get(0).equals("HIRMG") && !head.get(0).equals("HIRMS")) continue;
+			for (List<String> value : segment.subList(1, segment.size())) {
+				if (value.size() < 3 || !value.get(0).matches("[0-9]{4}") || value.get(0).equals("3040")) continue;
+				all.add(new HBCIRetVal(head.size() > 3 ? head.get(3) : null, null, null, value.get(0), value.get(2), null));
 			}
 		}
 		return all;
@@ -115,8 +180,12 @@ final class UnreadableAnswer {
 	/// last one arose, and the shape of the answer. The texts of the errors can quote the answer, so they are left out.
 	static String diagnostic(HBCIJob order, List<Throwable> causes, String raw) {
 		StackTraceElement[] at = causes.get(causes.size() - 1).getStackTrace();
-		return "FinTSHelper: the answer to " + code(order) + " does not read: " + String.join(", ", new java.util.LinkedHashSet<>(causes.stream().map(t -> t.getClass().getSimpleName()).toList()))
+		return "FinTSHelper: the answer to " + code(order) + " does not read: " + thrown(causes)
 			+ (at.length == 0 ? "" : " at " + at[0]) + ", shape " + shape(raw);
+	}
+
+	private static String thrown(List<Throwable> causes) {
+		return String.join(", ", new java.util.LinkedHashSet<>(causes.stream().map(t -> t.getClass().getSimpleName()).toList()));
 	}
 
 	private static final Pattern THROWN = Pattern.compile("(?m)(?:^|^Caused by: |: )((?:[a-z][\\w]*\\.)+[A-Z][\\w$]*(?:Exception|Error))\\b(?=:|\\s*$)");
@@ -133,23 +202,26 @@ final class UnreadableAnswer {
 
 	/// The segments of an answer without the ones of the envelope and the return codes, with their versions and the shape of
 	/// their fields: every number is "0", every other text is "x", and an empty field stays empty. It shows a missing or an
-	/// extra field, which hbci4java does not name, and no value of the bank. A binary field ends the list, because its text can
-	/// hold any character.
+	/// extra field, which hbci4java does not name, and no value of the bank. A binary field ends the list, because its length
+	/// can be wrong.
 	static String shape(String raw) {
 		List<String> shapes = new ArrayList<>();
-		for (String segment : raw.split("(?<!\\?)'")) {
-			Matcher head = HEAD.matcher(segment);
-			if (!head.lookingAt() || head.group(1).startsWith("HN") || head.group(1).startsWith("HIRM")) continue;
-			int binary = segment.indexOf('@');
-			String fields = (binary < 0 ? segment : segment.substring(0, binary)).substring(head.end());
-			shapes.add(head.group(1) + " " + head.group(2) + fields.replaceAll("\\?.", "x").replaceAll("[^+:]*[^+:0-9,.][^+:]*", "x").replaceAll("[0-9,.]+", "0") + (binary < 0 ? "" : "@"));
+		for (List<List<String>> segment : segments(raw)) {
+			List<String> head = segment.get(0);
+			if (head.size() < 3 || !head.get(0).matches("(?!HN|HIRM)[A-Z]{5,6}") || !head.get(2).matches("[0-9]+")) continue;
+			String fields = segment.subList(1, segment.size()).stream().map(field -> "+" + String.join(":", field.stream().map(UnreadableAnswer::shapeOf).toList()))
+				.collect(java.util.stream.Collectors.joining());
+			int binary = fields.indexOf(BINARY);
+			shapes.add(head.get(0) + " " + head.get(2) + (binary < 0 ? fields : fields.substring(0, binary + 1)));
 			if (binary >= 0) break;
 		}
 		String all = String.join(" ", shapes);
 		return all.length() > 300 ? all.substring(0, 300) + "…" : all;
 	}
 
-	private static final Pattern HEAD = Pattern.compile("([A-Z]{5,6}):\\d+:(\\d+)(?::\\d+)?");
+	private static String shapeOf(String part) {
+		return part.isEmpty() || part.equals(BINARY) ? part : part.matches("[0-9,.]+") ? "0" : "x";
+	}
 
 	private static String code(HBCIJob order) {
 		return order instanceof HBCIJobImpl<?> job ? job.getHBCICode() : "an order";

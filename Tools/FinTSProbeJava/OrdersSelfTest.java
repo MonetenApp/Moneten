@@ -142,11 +142,11 @@ final class OrdersSelfTest {
 			b.needTAN = Set.of("HKCAZ");
 			b.gone = true;
 		});
-		expect("transactions whose repeat never reached the bank are missing, and not a part", refresh(gone, IBAN), "HKSAL:6, HKCAZ:1, HKCAZ:1, " + IBAN + " 1234.56 no rows null");
+		expect("transactions whose repeat never reached the bank are missing, and not a part", refresh(gone, IBAN), "HKSAL:6, HKCAZ:1, HKCAZ:1, " + IBAN + " 1234.56 no rows network");
 		MadeUpBank half = withCard("HKKKU");
 		half.gone = true;
 		half.refusals.put("HKKKU", List.of("", NEEDS_TAN));
-		expect("a card whose second part never came keeps what the app has", refresh(half, CARD), CARD + " no balance no rows null");
+		expect("a card whose second part never came keeps what the app has", refresh(half, CARD), CARD + " no balance no rows network");
 	}
 
 	/// comdirect gets an order twice at most, once by hbci4java or once by CommerzbankGroup.again.
@@ -296,10 +296,19 @@ final class OrdersSelfTest {
 	/// Refreshes `accounts` after a refresh in which nothing breaks, so that the bank already knows the login: the result of
 	/// each account, and how many logins and approvals the refresh needed. `breaks` changes the bank between the two.
 	static String broken(MadeUpBank bank, Consumer<MadeUpBank> breaks, String... accounts) throws Exception {
-		Object[] requested = Arrays.stream(accounts).map(a -> ProbeSelfTest.requested(a, null)).toArray();
+		return broken(bank, breaks, Arrays.stream(accounts).map(a -> ProbeSelfTest.requested(a, null)).toArray());
+	}
+
+	/// The same for the full history of each account.
+	static String brokenFull(MadeUpBank bank, Consumer<MadeUpBank> breaks, String... accounts) throws Exception {
+		return broken(bank, breaks, Arrays.stream(accounts).map(a -> (Object) FinTSHelper.message("account", "id", a)).toArray());
+	}
+
+	private static String broken(MadeUpBank bank, Consumer<MadeUpBank> breaks, Object[] requested) throws Exception {
 		ProbeSelfTest.refreshes(bank, 1, requested);
 		ProbeSelfTest.stored = ProbeSelfTest.lastState;
 		bank.orders.clear();
+		bank.messages.clear();
 		bank.logins = bank.approvalQuestions = 0;
 		breaks.accept(bank);
 		String result = ProbeSelfTest.refreshes(bank, 1, requested).get(0);
@@ -373,13 +382,124 @@ final class OrdersSelfTest {
 		unreadableAtComdirect();
 		secondDialog();
 		expiredApproval();
+		endOfTheBank();
+		returnCodes();
+		canceledBetweenDialogs();
+		fullHistoryInSecondDialog();
+		unreadableAfterTAN();
+		unsendable();
+	}
+
+	/// The bank ends the dialog (9800) in an answer, so nothing more goes out and no second login starts.
+	static void endOfTheBank() throws Exception {
+		MadeUpBank unreadable = usual();
+		expect("a balance that does not read in an answer that ends the dialog", broken(unreadable, undated(GIRO).andThen(b -> b.closes = "HKSAL"), GIRO, SAVINGS, HOLDINGS),
+			GIRO + " no balance no rows 9800 notAsked, " + SAVINGS + " no balance no rows notAsked notAsked, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 0");
+		expect("sends one order and the end of the dialog", unreadable.messages, "[HKIDN HKVVB HKTAN, HKSAL, HKEND]");
+		MadeUpBank comdirect = ProbeSelfTest.bankOf(b -> b.host = COMDIRECT);
+		expect("a request of comdirect to send again in an answer that ends the dialog", broken(comdirect, b -> {
+			b.refusals.put("HKCAZ", List.of(RESEND));
+			b.closes = "HKCAZ";
+		}, GIRO), GIRO + " 1234.56 no rows 9010 | logins 1 approvals 0");
+		expect("sends the transactions once", comdirect.messages, "[HKIDN HKVVB HKTAN, HKSAL, HKCAZ, HKEND]");
+		MadeUpBank other = usual();
+		expect("another error of the message in an answer that does not read ends the dialog, and the rest goes out in a second one",
+			broken(other, undated(GIRO).andThen(b -> {
+				BinaryOperator<String> sends = b.sends;
+				b.sends = (code, fields) -> sends.apply(code, fields) + (code.equals("HISAL") && fields.startsWith("202051") ? "'HIRMG:9:2+9050::Teilweise fehlerhaft" : "");
+			}), GIRO, SAVINGS), GIRO + " no balance 3 rows 9050, " + SAVINGS + WHOLE.get(SAVINGS) + " | logins 2 approvals 0");
+		expect("no order goes twice after it", sent(other), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKKAZ:5");
+	}
+
+	/// The return codes of an answer that does not parse, by the rules of FinTS for "?" and for binary data.
+	static void returnCodes() throws Exception {
+		MadeUpBank bank = usual();
+		expect("a block after an escaped question mark", broken(bank, undated(GIRO).andThen(b -> {
+			BinaryOperator<String> sends = b.sends;
+			b.sends = (code, fields) -> sends.apply(code, fields) + (code.equals("HISAL") ? "'HIRMS:9:2:3+9050::Fehler??+" + BLOCKED : "");
+		}), GIRO, SAVINGS), GIRO + " no balance no rows 9930 notAsked, " + SAVINGS + " no balance no rows notAsked notAsked | logins 1 approvals 0");
+		expect("sends nothing after it", sent(bank), "HKSAL:6");
+		for (String[] c : new String[][] {
+			{"HIRMS:9:2:3+9050::Fehler??+9930::Zugang gesperrt'", "[3 9050 Fehler?, 3 9930 Zugang gesperrt]"},
+			{"HIRMS:9:2:3+9050::Fehler?+9930?:?:Zugang'", "[3 9050 Fehler+9930::Zugang]"},
+			{"HIRMS:9:2:3+9050::Fehler???'+9930::Zugang gesperrt'", "[3 9050 Fehler?', 3 9930 Zugang gesperrt]"},
+			{"HIRMG:2:2+0010::Name ??'HIRMS:3:2:4+9930::Zugang gesperrt'", "[null 0010 Name ?, 4 9930 Zugang gesperrt]"},
+			{"HIKAZ:4:5:3+@28@'HIRMS:9:2:3+9930::Gesperrt''HIRMS:5:2:3+9010::Abgelehnt'", "[3 9010 Abgelehnt]"},
+			{"HIKAZ:4:5:3+@2900@ab'HIRMS:5:2:3+9930::Zugang gesperrt'", "[3 9930 Zugang gesperrt]"},
+			{"HIRMS:5:2:3+9930::Zugang gesperrt", "[3 9930 Zugang gesperrt]"},
+		}) expect("the return codes of " + c[0], UnreadableAnswer.returned(c[0]).stream().map(r -> r.segref + " " + r.code + " " + r.text).toList(), c[1]);
+	}
+
+	/// The user cancels the refresh after the last answer of the first dialog.
+	static void canceledBetweenDialogs() throws Exception {
+		MadeUpBank bank = usual();
+		try {
+			expect("no second login after a cancel between the dialogs", broken(bank, b -> {
+				b.misnumbers = "HKSAL";
+				b.sends = (code, fields) -> {
+					if (code.equals("HISAL")) FinTSHelper.Inbox.canceled = true;
+					return fields;
+				};
+			}, GIRO), GIRO + " no balance no rows unreadable notAsked | logins 1 approvals 0");
+		} finally {
+			FinTSHelper.Inbox.canceled = false;
+		}
+	}
+
+	/// Orders for the full history that never went out in the first dialog. In the second one their TAN may still be for
+	/// older transactions, and the user can cancel it for the last 90 days.
+	static void fullHistoryInSecondDialog() throws Exception {
+		Consumer<MadeUpBank> breaks = b -> {
+			b.misnumbers = "HKSAL";
+			b.asksTANForOrders = true;
+		};
+		MadeUpBank typed = ProbeSelfTest.bankOf(b -> b.saysTAN = Set.of("HKCAZ"));
+		expect("the full history in the second dialog", brokenFull(typed, breaks, HOLDINGS, SAVINGS, GIRO),
+			results(PLACES[2], Map.of(SAVINGS, " no balance 2 rows unreadable")) + " | logins 2 approvals 1");
+		expect("its TAN may be for older transactions", ProbeSelfTest.challenges, "[download older transactions]");
+		MadeUpBank skipped = ProbeSelfTest.bankOf(b -> b.saysTAN = Set.of("HKCAZ"));
+		ProbeSelfTest.skips = false;
+		expect("a cancel of that TAN fetches the last 90 days and keeps every other answer", brokenFull(skipped, breaks.andThen(b -> ProbeSelfTest.skips = true), HOLDINGS, SAVINGS, GIRO),
+			results(PLACES[2], Map.of(SAVINGS, " no balance 2 rows unreadable")) + " | logins 3 approvals 2");
+		expect("the second TAN is not for older transactions", ProbeSelfTest.challenges, "[download older transactions, download]");
+		expect("only the canceled order and the one that waits for its second part go again", sent(skipped),
+			"HKWPD:5, HKSAL:6, HKKAZ:5, HKSAL:6, HKCAZ:1 & HKTAN:6, HKKAZ:5, HKCAZ:1 & HKTAN:6, HKKAZ:5");
+		String from = java.time.LocalDate.now().minusDays(90).toString();
+		expect("their transactions start 90 days ago", ProbeSelfTest.lines.stream().filter(l -> l.contains("\"type\":\"result\""))
+			.map(l -> l.contains("\"from\":\"" + from + "\"")).toList(), "[false, true, true]");
+		MadeUpBank refused = ProbeSelfTest.bankOf(b -> b.saysTAN = Set.of("HKCAZ"));
+		expect("a refused login after that cancel keeps every answer", brokenFull(refused, breaks.andThen(b -> {
+			ProbeSelfTest.skips = true;
+			b.closesLogins = 3;
+		}), HOLDINGS, SAVINGS, GIRO), results(PLACES[2], Map.of(SAVINGS, " no balance no rows unreadable 9800", GIRO, " 1234.56 no rows 9800")) + " | logins 2 approvals 1");
+	}
+
+	/// An answer that comes after a TAN and does not read asks for its next part (3040), which the app does not get.
+	static void unreadableAfterTAN() throws Exception {
+		MadeUpBank bank = ProbeSelfTest.bankOf(b -> b.saysTAN = Set.of("HKCAZ"));
+		expect("a CAMT document that ends early after a TAN, in the first of several answers", broken(bank, text("</Document>", "").andThen(b -> {
+			b.moreCAMT = true;
+			b.asksTANForOrders = true;
+		}), GIRO, HOLDINGS), GIRO + " 1234.56 no rows unreadable, " + HOLDINGS + WHOLE.get(HOLDINGS) + " | logins 1 approvals 1");
+		expect("sends no HKTAN without an order", bank.messages, "[HKIDN HKVVB HKTAN, HKSAL, HKCAZ HKTAN, HKTAN, HKWPD, HKEND]");
+	}
+
+	/// A message that fails before it goes out has no answer, also not the one of the message before.
+	static void unsendable() throws Exception {
+		MadeUpBank bank = usual();
+		expect("transactions that hbci4java cannot send", broken(bank, b -> ProbeSelfTest.unsendable = "HKCAZ", GIRO, SAVINGS),
+			GIRO + " 1234.56 no rows orderNotBuilt, " + SAVINGS + WHOLE.get(SAVINGS) + " | logins 2 approvals 0");
+		expect("sends only the other orders", sent(bank), "HKSAL:6, HKSAL:6, HKKAZ:5, HKKAZ:5");
+		MadeUpBank rows = usual();
+		expect("a row without a date in an account without a balance", broken(rows, text("<BookgDt><Dt>2026-11-03</Dt></BookgDt><ValDt><Dt>2026-11-03</Dt></ValDt>", "")
+			.andThen(b -> b.refusesBalance = true), GIRO), GIRO + " fails: unreadable | logins 1 approvals 0");
 	}
 
 	/// The diagnostic says what does not read, and quotes nothing of the answer.
 	static void diagnostics() {
 		expect("the shape of an answer", UnreadableAnswer.shape("HNHBK:1:3+000000000999+300+DLG90817263+2'HIRMG:2:2+0010::Guten Tag Erika'HISAL:5:6:3+202051::280:12030000+Girokonto Plus+EUR+C:1234,56:EUR++500,:EUR+M?'?+?:1'HNHBS:6:1+2'"),
 			"HISAL 6+0::0:0+x+x+x:0:x++0:x+x");
-		expect("the shape of an answer with a statement", UnreadableAnswer.shape("HIKAZ:3:5:3+@23@:86:Miete'HISAL:1:1+Erika'"), "HIKAZ 5+@");
+		expect("the shape of an answer with a statement", UnreadableAnswer.shape("HIKAZ:3:5:3+@25@:86:Miete'HISAL:1:1+Erika'"), "HIKAZ 5+@");
 		String stack = "error while storing job result data of job KUmsAllCamt: org.kapott.hbci.exceptions.HBCI_Exception: Erika 1234,56\n\tat org.kapott.hbci.GV.GVKUmsAllCamt.extractResults(GVKUmsAllCamt.java:211)\n"
 			+ "Caused by: java.lang.NumberFormatException: For input string: \"Erika 1234,56\"\n\tat java.base/java.math.BigDecimal.<init>(BigDecimal.java:1)\n\tat org.kapott.hbci.structures.Value.<init>(Value.java:57)\n\t... 9 more";
 		expect("the classes and the place of an error", UnreadableAnswer.diagnostic(null, stack),
@@ -463,13 +583,13 @@ final class OrdersSelfTest {
 		expect("no second login without a network", broken(gone, b -> {
 			b.saysTAN = Set.of();
 			b.gone = true;
-		}, GIRO), GIRO + " 1234.56 no rows null | logins 1 approvals 0");
+		}, GIRO), GIRO + " 1234.56 no rows network | logins 1 approvals 0");
 		MadeUpBank canceling = ProbeSelfTest.bankOf(b -> b.saysTAN = Set.of("HKSAL"));
 		try {
 			expect("no second login after a cancel of the user", broken(canceling, b -> {
 				b.asksTANForOrders = true;
 				ProbeSelfTest.cancels = true;
-			}, GIRO, SAVINGS, HOLDINGS), GIRO + " no balance no rows null notAsked, " + SAVINGS + " no balance no rows notAsked notAsked, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 1");
+			}, GIRO, SAVINGS, HOLDINGS), GIRO + " no balance no rows notAsked notAsked, " + SAVINGS + " no balance no rows notAsked notAsked, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 1");
 		} finally {
 			ProbeSelfTest.cancels = false;
 		}
@@ -513,5 +633,17 @@ final class OrdersSelfTest {
 		expect("an approval of the first order that never comes", broken(first, never, GIRO, HOLDINGS),
 			GIRO + " no balance 3 rows approvalExpired, " + HOLDINGS + WHOLE.get(HOLDINGS) + " | logins 1 approvals 1");
 		expect("asks as often as the bank allows, and once more after the first wait", first.approvalQuestions, 4);
+		MadeUpBank both = ProbeSelfTest.bankOf(b -> {
+			b.approvalRequests = 3;
+			b.needTAN = Set.of("HKCAZ", "HKKAZ");
+		});
+		expect("an order that waits for its own approval when another one expires is no empty answer", broken(both, never, GIRO, SAVINGS),
+			GIRO + " 1234.56 no rows approvalExpired, " + SAVINGS + " -46.12 no rows approvalExpired | logins 1 approvals 2");
+		MadeUpBank lost = ProbeSelfTest.bankOf(b -> {
+			b.approvalRequests = 3;
+			b.needTAN = Set.of("HKCAZ", "HKKAZ");
+		});
+		expect("nor is one that waits when the connection breaks", broken(lost, never.andThen(b -> b.breaksAfter = 2), GIRO, SAVINGS),
+			GIRO + " 1234.56 no rows network, " + SAVINGS + " -46.12 no rows notAsked | logins 1 approvals 2");
 	}
 }

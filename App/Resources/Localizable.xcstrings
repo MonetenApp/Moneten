@@ -11884,17 +11884,6 @@
       },
       "extractionState" : "manual"
     },
-    "The bank sent a transaction without a booking date, so nothing of this account was stored." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Bank hat einen Umsatz ohne Buchungsdatum gesendet, daher wurde für dieses Konto nichts gespeichert."
-          }
-        }
-      },
-      "extractionState" : "manual"
-    },
     "The bank sent an amount that is too large, so nothing of this account was stored." : {
       "localizations" : {
         "de" : {

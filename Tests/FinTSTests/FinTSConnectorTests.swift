@@ -346,6 +346,28 @@ struct FinTSConnectorTests {
 		#expect(report.notices == [BankMessage(text: shown, accountName: "Card")])
 	}
 
+	@Test("Transactions whose approval ended or whose order still waited for one keep the pending rows and the day of the last refresh", arguments: [
+		("approvalExpired", SyncFailure.approvalExpired), ("notAsked", .notAsked),
+	])
+	func waitingOrder(kind: String, expected: SyncFailure) async throws {
+		let last = Day(year: 2026, month: 11, day: 9).date(in: .current), now = Day(year: 2026, month: 11, day: 10).date(in: .current)
+		var savings = Account(id: Self.savings.accountID, position: 0, name: "Savings", kind: .savings, source: .bank, refreshedAt: last)
+		let pending = Transaction(accountID: savings.id, bookingDate: Day(year: 2026, month: 11, day: 8), amountMinor: -4_612, name: "Coffee Shop", isPending: true, isFetched: true)
+		let report = try await refresh(#"""
+			read cmd
+			echo '{"type":"result","account":"1234567890","balance":{"amount":"-46.12","currency":"EUR"},"errors":[{"type":"error","kind":"\#(kind)","text":"text of the helper"}]}'
+			"""#, accounts: [Self.savings])
+		guard case let .fetched(result) = report.outcomes[savings.id] else { Issue.record("savings not fetched"); return }
+		#expect(result.transactions == nil)
+		let merged = reconcile(.refresh(result), into: savings, stored: [pending], deleted: [], rules: Categorizer(ledger: Ledger()), now: now)
+		#expect(merged.dropped.isEmpty && merged.account?.bankBalanceMinor == -4_612)
+		// The coordinator records this failure for the account in place of a success.
+		let failure = try #require(result.transactionFailure)
+		#expect(failure == expected)
+		savings.record(.failed(RefreshError(failure: failure, date: now)))
+		#expect(savings.refreshedAt == last)
+	}
+
 	@Test("The error of the bank comes before the error of an order that the helper could not build")
 	func bankErrorFirst() async throws {
 		let report = try await refresh(#"""
@@ -893,7 +915,7 @@ struct FinTSConnectorTests {
 		#expect(camt.last?.bookingDate == Day(year: 2026, month: 11, day: 10))
 
 		guard case let .failed(failure) = report.outcomes[card.accountID] else { Issue.record("card not failed"); return }
-		#expect(failure == HelperFailure.noBookingDate)
+		#expect(failure == .answerNotRead)
 
 		// The card statement of a credit card brings its balance and its transactions in one answer.
 		guard case let .fetched(statement) = report.outcomes[creditCard.accountID] else { Issue.record("credit card not fetched"); return }
@@ -1011,7 +1033,7 @@ struct FinTSConnectorTests {
 		(#"{"type":"result","account":"DE02120300000000202051","transactions":{"rows":[{"booked":"2026-11-02","amount":"-92233720368547758.08","pending":false}]},"errors":[]}"#,
 			HelperFailure.tooLarge),
 		(#"{"type":"result","account":"DE02120300000000202051","transactions":{"rows":[{"amount":"-1","pending":true}]},"errors":[]}"#,
-			SyncFailure.unsupported("The bank sent a transaction without a booking date, so nothing of this account was stored.")),
+			SyncFailure.answerNotRead),
 		(#"{"type":"result","account":"DE02120300000000202051","balance":{"amount":"1","currency":"EUR"},"errors":[],"securities":true,"holdings":[{"name":"Gold","quantity":"12abc"}]}"#,
 			HelperFailure.unreadable),
 		(#"{"type":"result","account":"DE02120300000000202051","balance":{"amount":"1","currency":"EUR"},"errors":[],"securities":true,"holdings":[{"name":"Gold"}]}"#,

@@ -157,6 +157,7 @@ public class FinTSHelper {
 		}
 	}
 
+	static final String NOT_BUILT = "Moneten could not build the request for this account from the data that the bank sent.";
 	static final String APPROVAL_EXPIRED = "The approval in the banking app took longer than the bank allows.";
 
 	/// A masked diagnostic on stderr.
@@ -742,8 +743,8 @@ public class FinTSHelper {
 		/// the download.
 		boolean jobsSent;
 
-		/// The dialog of the orders, and the text of its last answer, or null while the bank sent none, for `UnreadableAnswer`.
-		private DialogContext orders;
+		/// The text of the answer to the last message, for `UnreadableAnswer`: null until the message went out, and empty while
+		/// the answer has no text that can be read.
 		private String answer;
 		/// The callback of the run, which knows the orders. The probe runs without one.
 		Callback callback;
@@ -754,7 +755,7 @@ public class FinTSHelper {
 		@Override
 		public boolean shouldRetryWithTan(HBCIJobImpl task, HBCIMsgStatus status, int segment) {
 			if (callback != null && callback.reads(task)) {
-				UnreadableAnswer.message(callback.lastOrder, status, answer, orders);
+				UnreadableAnswer.message(callback.lastOrder, status, answer);
 				if (UnreadableAnswer.marked(callback.lastOrder.getJobResult()) || callback.repeatedOrders.contains(task)) return false;
 			}
 			return super.shouldRetryWithTan(task, status, segment);
@@ -809,16 +810,17 @@ public class FinTSHelper {
 			}
 			// Recorded before hbci4java handles the answer, because a change of the method throws there.
 			if (event == DialogEvent.MSG_SENT && present(ctx.getDialogId()) && !"0".equals(ctx.getDialogId())) open = ctx;
-			if (event == DialogEvent.JOBS_CREATED) {
-				jobsSent = true;
-				orders = ctx;
-			}
+			if (event == DialogEvent.JOBS_CREATED) jobsSent = true;
 			if (event == DialogEvent.MSG_SENT && block == null) {
 				HBCIRetVal w = blocking(ctx.getMsgStatus());
 				if (w != null) block = new Failure(kind(w.code, w.text), w.code, Out.withoutSecrets(w.text));
 			}
 			if (block != null) throw block;
 			super.onDialogEvent(event, ctx);
+			if (event == DialogEvent.JOBS_CREATED && callback != null) {
+				UnreadableAnswer.skipTAN(ctx, callback.jobs.keySet());
+				callback.waitingOrders = UnreadableAnswer.waiting(ctx, callback.jobs.keySet());
+			}
 		}
 
 		/// Fails the setup login when a dialog of it carried the warning 3938, also when hbci4java kept the failure
@@ -930,6 +932,10 @@ public class FinTSHelper {
 		HBCIJob lastOrder;
 		/// The orders that hbci4java began to send, and the ones of the second dialog that the bank got in the first one.
 		final Set<HBCIJob> sentOrders = Collections.newSetFromMap(new IdentityHashMap<>()), repeatedOrders = Collections.newSetFromMap(new IdentityHashMap<>());
+		/// The orders that wait for their TAN or their approval, as they were before the last message of the dialog.
+		List<HBCIJob> waitingOrders = List.of();
+		/// The order of the last challenge that may be for older transactions.
+		HBCIJob historyOrder;
 		/// The user canceled the challenge for older transactions. Every request after it ends the dialog.
 		boolean skipHistory;
 		/// The next dialog asks for the last 90 days in place of the full history.
@@ -994,7 +1000,7 @@ public class FinTSHelper {
 			}
 		}
 
-		/// Notes the order whose answer hbci4java reads next. The answer to HKTAN is for the order that it belongs to, and not
+		/// Notes the order that hbci4java sends now, or whose answer it reads next. The answer to HKTAN is for the order that it belongs to, and not
 		/// always for the one sent last: while an approval waits, hbci4java sends the other orders before it asks the bank
 		/// again. False for a request that is no order of the refresh.
 		boolean reads(HBCIJobImpl<?> task) {
@@ -1030,6 +1036,8 @@ public class FinTSHelper {
 			fullHistory.clear();
 			sentOrders.clear();
 			repeatedOrders.clear();
+			waitingOrders = List.of();
+			historyOrder = null;
 			lastOrder = null;
 			lastApproval = null;
 			approvalAsked = false;
@@ -1063,7 +1071,9 @@ public class FinTSHelper {
 		/// Whether the bank may ask for the challenge because of transactions older than 90 days. The challenge of another
 		/// order, such as a balance that hbci4java sent again with HKTAN, would come again after a skip.
 		Boolean history(HBCIPassport passport) {
-			return "download".equals(purpose(passport)) && fullHistory.contains(lastOrder) ? true : null;
+			if (!"download".equals(purpose(passport)) || !fullHistory.contains(lastOrder)) return null;
+			historyOrder = lastOrder;
+			return true;
 		}
 
 		@Override
@@ -1183,9 +1193,8 @@ public class FinTSHelper {
 			if (statusTag == STATUS_MSG_SEND || statusTag == STATUS_MSG_RAW_RECV_ENCRYPTED) send(message("alive"));
 			if (statusTag == STATUS_DIALOG_END_DONE && passport instanceof Passport p) p.open = null;
 			if (passport instanceof Passport p) {
-				// An answer whose envelope does not read has no text.
-				if (statusTag == STATUS_MSG_SEND) p.answer = null;
-				if (statusTag == STATUS_MSG_RAW_RECV_ENCRYPTED) p.answer = "";
+				if (statusTag == STATUS_MSG_CREATE) p.answer = null;
+				if (statusTag == STATUS_MSG_RECV) p.answer = "";
 				if (statusTag == STATUS_MSG_RAW_RECV) p.answer = String.valueOf(o[0]);
 			}
 			// A new dialog: the messages of the dialogs before it say nothing about its PIN.
@@ -1198,6 +1207,8 @@ public class FinTSHelper {
 			if (index != null) {
 				lastOrder = (HBCIJob) o[0];
 				sentOrders.add(lastOrder);
+			} else if (o[0] instanceof HBCIJobImpl<?> task) {
+				reads(task);
 			}
 			if (index == null || index <= lastProgress) return;
 			withdrawApproval();
@@ -1730,7 +1741,7 @@ public class FinTSHelper {
 		if (!present(purpose) && endToEnd != null) purpose = endToEnd;
 		Konto other = l.other;
 		// hbci4java reads no date from a CAMT entry that has a date and time only.
-		if (l.bdate == null && l.valuta == null) throw new Failure("unsupported", null, "The bank sent a transaction without a booking date, so nothing of this account was stored.");
+		if (l.bdate == null && l.valuta == null) throw new Failure("unreadable", null, "The bank sent a transaction without a booking date, so nothing of this account was stored.");
 		// The deviating party of the counterparty: hbci4java keeps the ultimate debtor of a CAMT credit or the ultimate creditor
 		// of a debit as name2. In MT940 it is ABWE+ for a debit and ABWA+ for a credit.
 		boolean debit = l.value.getBigDecimalValue().signum() < 0;
@@ -2326,8 +2337,7 @@ public class FinTSHelper {
 
 	/// The first day of the transactions of an account, or null for the full history. After the user canceled the
 	/// challenge for older transactions, the full history becomes the last 90 days, as a normal refresh asks.
-	static String from(Map<?, ?> request, boolean narrowed, LocalDate today) {
-		String from = string(request, "from");
+	static String from(String from, boolean narrowed, LocalDate today) {
 		return from == null && narrowed ? today.minusDays(90).toString() : from;
 	}
 
@@ -2351,7 +2361,7 @@ public class FinTSHelper {
 			diagnostic(cause(k, t));
 		}
 		return noIBAN ? message("error", "kind", "noIBAN", "text", "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request.")
-			: message("error", "kind", "orderNotBuilt", "text", "Moneten could not build the request for this account from the data that the bank sent.");
+			: message("error", "kind", "orderNotBuilt", "text", NOT_BUILT);
 	}
 
 	/// Queues the jobs of the account `k` for the next dialog, as the account at `index` of the refresh. An order that
@@ -2390,7 +2400,7 @@ public class FinTSHelper {
 		Konto[] resolved = resolve(accounts, requested, listedFor);
 		for (int i = 0; i < resolved.length; i++) {
 			Map<?, ?> request = (Map<?, ?>) requested.get(i);
-			String id = string(request, "id"), from = from(request, callback.narrowed, LocalDate.now());
+			String id = string(request, "id"), from = from(string(request, "from"), callback.narrowed, LocalDate.now());
 			// An IBAN of the app that the bank named for another account is not the one of an account that only its number fits.
 			boolean foreign = resolved[i] != null && !present(resolved[i].iban) && ownedByOther(id, resolved[i], owners);
 			Konto k = foreign ? null : resolved[i];
@@ -2866,7 +2876,7 @@ public class FinTSHelper {
 	private static Map<String, Object> cardRow(Properties data, String row, BigDecimal amount, String currency, BigDecimal original, String originalCurrency,
 			String name, String purpose, boolean pending) {
 		String booked = cardDay(data.getProperty(row + ".bookingdate")), value = cardDay(data.getProperty(row + ".valuedate"));
-		if (amount == null || (booked == null && value == null)) throw new Failure("unsupported", null, CARD_ROW_UNREADABLE);
+		if (amount == null || (booked == null && value == null)) throw new Failure("unreadable", null, CARD_ROW_UNREADABLE);
 		String code = StringUtil.normalize(originalCurrency);
 		if (code != null) code = code.toUpperCase(java.util.Locale.ROOT);
 		if (code == null || !code.matches("[A-Z]{3}")) original = null;
@@ -2878,7 +2888,7 @@ public class FinTSHelper {
 	/// A day of a row, null when the bank sent none. A day that does not read fails the row.
 	static String cardDay(String text) {
 		String day = day(text);
-		if (day == null && StringUtil.normalize(text) != null) throw new Failure("unsupported", null, CARD_ROW_UNREADABLE);
+		if (day == null && StringUtil.normalize(text) != null) throw new Failure("unreadable", null, CARD_ROW_UNREADABLE);
 		return day;
 	}
 

@@ -470,7 +470,7 @@ final class SelfTest {
 			String undatedLine = FinTSHelper.Json.write(FinTSHelper.alone("4711", () -> FinTSHelper.result("4711", null, null, undated, false)));
 			fixture.add(undatedLine);
 			expect("account without booking date fails alone", undatedLine,
-				"{\"type\":\"accountFailed\",\"kind\":\"unsupported\",\"text\":\"The bank sent a transaction without a booking date, so nothing of this account was stored.\",\"account\":\"4711\"}");
+				"{\"type\":\"accountFailed\",\"kind\":\"unreadable\",\"text\":\"The bank sent a transaction without a booking date, so nothing of this account was stored.\",\"account\":\"4711\"}");
 
 			HBCIMsgStatus rejected = new HBCIMsgStatus();
 			rejected.globStatus.addRetVal(new HBCIRetVal(null, null, null, "9050", "Teilweise fehlerhaft", null));
@@ -1198,7 +1198,7 @@ final class SelfTest {
 			if (broken[1] == null) unreadable.getResultData().remove("content.transactions." + broken[0]);
 			else unreadable.storeResult("content.transactions." + broken[0], broken[1]);
 			expect("card row with " + broken[0] + " " + broken[1] + " fails only the card", FinTSHelper.Json.write(FinTSHelper.alone(id, () -> FinTSHelper.card(id, null, unreadable, false, "EUR"))),
-				"{\"type\":\"accountFailed\",\"kind\":\"unsupported\",\"text\":\"" + FinTSHelper.CARD_ROW_UNREADABLE + "\",\"account\":\"1234567890123456\"}");
+				"{\"type\":\"accountFailed\",\"kind\":\"unreadable\",\"text\":\"" + FinTSHelper.CARD_ROW_UNREADABLE + "\",\"account\":\"1234567890123456\"}");
 		}
 
 		GVRKreditkartenUmsatzDK withoutBalance = cardStatement();
@@ -1869,8 +1869,8 @@ final class SelfTest {
 			+ " " + FinTSHelper.Inbox.queue.size(), "true false 0");
 		java.time.LocalDate today = java.time.LocalDate.of(2026, 11, 15);
 		expect("after a canceled challenge for older transactions the full history becomes 90 days, and a first day stays",
-			FinTSHelper.from(Map.of("id", "DE02120300000000202051"), true, today) + " " + FinTSHelper.from(Map.of("id", "1234567890", "from", "2026-11-01"), true, today)
-				+ " " + FinTSHelper.from(Map.of("id", "DE02120300000000202051"), false, today), "2026-08-17 2026-11-01 null");
+			FinTSHelper.from(null, true, today) + " " + FinTSHelper.from("2026-11-01", true, today)
+				+ " " + FinTSHelper.from(null, false, today), "2026-08-17 2026-11-01 null");
 		FinTSHelper.Callback restarting = new FinTSHelper.Callback(Map.of());
 		restarting.skipHistory = true;
 		restarting.fullHistory.add(transactions);

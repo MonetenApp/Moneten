@@ -1,9 +1,12 @@
-// The second dialog of a refresh, which is also the last one. It takes the orders that the first dialog never sent,
-// because an answer ended it (issue #658), and the orders that comdirect wants again (#229). An order that the bank
-// answered in any way goes out again only at the request of comdirect.
+// The second dialog of a refresh, which is also the last one, unless the user cancels its challenge for older transactions
+// (`withoutOlder`). It takes the orders that the first dialog never sent, because an answer ended it (issue #658), and the
+// orders that comdirect wants again (#229). An order that the bank answered in any way goes out again only at the request
+// of comdirect.
 
 import java.io.IOException;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -30,68 +33,52 @@ final class SecondDialog {
 	/// Every other job keeps its first answer. A second answer counts as any answer, and no job goes a third time. When
 	/// the second dialog fails, an account with an order that comdirect wanted again fails with that error, and an order that
 	/// never went out gets it, so that the other order of the account keeps its answer.
-	/// The second dialog starts as a new one: its challenges before its orders are for the login, and none is for the
-	/// full history. So a cancel of the challenge for older transactions cannot come from it, and if it comes anyway, it
-	/// counts as a failure of the second dialog and never restarts the run, which would send answered orders again. A
-	/// cancel of the approval of the first dialog for older transactions that arrives only now belongs to the first
-	/// dialog, which the bank answered, so the second dialog ignores it. A cancel and a change of the TAN method end or
-	/// restart the run, as in the first dialog. A refresh sends no transfer, so no transfer takes this path.
+	/// The second dialog starts as a new one, so its challenges before its orders are for the login. An order for the full
+	/// history keeps that mark, and a cancel of its challenge for older transactions leads to `withoutOlder`. Without such an
+	/// order a cancel for older transactions counts as a failure of the second dialog and never restarts the run, which would
+	/// send answered orders again. A cancel of the approval of the first dialog for older transactions that arrives only now
+	/// belongs to the first dialog, which the bank answered, so the second dialog ignores it. A cancel and a change of the
+	/// TAN method end or restart the run, as in the first dialog. A refresh sends no transfer, so no transfer takes this path.
 	static List<FinTSHelper.Jobs> run(FinTSHelper.Orders handle, HBCIPassport passport, List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback, HBCIExecStatus status) {
 		boolean allowed = allowed(passport, callback, status);
-		Set<HBCIJob> unsent = unsent(all, callback, status);
-		List<FinTSHelper.Jobs> result = new ArrayList<>(all);
-		List<HBCIJob> late = new ArrayList<>();
-		boolean[] again = new boolean[all.size()];
-		boolean any = false;
-		for (int i = 0; i < all.size(); i++) {
-			FinTSHelper.Jobs jobs = all.get(i);
-			Konto k = jobs.account();
-			HBCIJob[] slots = {jobs.balance(), jobs.statements(), jobs.card(), jobs.holdings()};
-			for (int slot = 0; slot < slots.length; slot++) {
-				if (slots[slot] == null) continue;
-				String name = name(handle, k, slot);
-				boolean wanted = name != null && CommerzbankGroup.wantsAgain(passport, slots[slot], name, jobs.from());
-				if (!allowed || name == null || !(wanted || unsent.contains(slots[slot]))) {
-					if (unsent.contains(slots[slot])) UnreadableAnswer.mark(slots[slot].getJobResult(), "notAsked", null, NOT_ASKED);
-					continue;
-				}
-				HBCIJob job = handle.newJob(name, k);
-				FinTSHelper.prepare(job, name, k, jobs.from());
-				job.addToQueue();
-				callback.jobs.put(job, i);
-				slots[slot] = job;
-				if (wanted) {
-					again[i] = true;
-					callback.repeatedOrders.add(job);
-				} else {
-					late.add(job);
-				}
-				any = true;
-			}
-			result.set(i, new FinTSHelper.Jobs(jobs.id(), k, jobs.from(), slots[0], slots[1], slots[2], slots[3], jobs.unbuilt()));
+		Set<HBCIJob> late = unsent(all, callback, status), again = orders();
+		if (!allowed) {
+			notAsked(late);
+			return all;
 		}
-		if (!any) return all;
-		FinTSHelper.diagnostic("FinTSHelper: a second dialog for the orders that comdirect wants again or that never went out (" + late.size() + ")");
-		if (passport instanceof FinTSHelper.Passport p) p.jobsSent = false;
-		callback.fullHistory.clear();
-		callback.lastApproval = null;
-		callback.lastOrder = null;
-		try {
-			HBCIExecStatus second = handle.execute();
-			callback.withdrawApproval();
-			callback.checkSwitch();
-			FinTSHelper.requireLogin(second);
-			for (HBCIJob job : unsent(result, callback, second)) UnreadableAnswer.mark(job.getJobResult(), "notAsked", null, NOT_ASKED);
-		} catch (RuntimeException e) {
-			for (Throwable t : FinTSHelper.causes(e)) {
-				if (t instanceof FinTSHelper.SwitchMethod || t instanceof AbortedException) throw e;
+		for (FinTSHelper.Jobs jobs : all) {
+			HBCIJob[] slots = slots(jobs);
+			for (int slot = 0; slot < slots.length; slot++) {
+				String name = slots[slot] == null ? null : name(handle, jobs.account(), slot);
+				if (name != null && CommerzbankGroup.wantsAgain(passport, slots[slot], name, jobs.from())) again.add(slots[slot]);
 			}
+		}
+		if (late.isEmpty() && again.isEmpty()) return all;
+		FinTSHelper.diagnostic("FinTSHelper: a second dialog for the orders that comdirect wants again or that never went out (" + late.size() + ")");
+		Set<HBCIJob> due = orders();
+		due.addAll(late);
+		due.addAll(again);
+		List<FinTSHelper.Jobs> result = queue(handle, all, callback, due, false);
+		List<Integer> repeated = new ArrayList<>();
+		for (int i = 0; i < all.size(); i++) {
+			HBCIJob[] before = slots(all.get(i)), now = slots(result.get(i));
+			for (int slot = 0; slot < now.length; slot++) {
+				if (before[slot] == null || !again.contains(before[slot])) continue;
+				callback.repeatedOrders.add(now[slot]);
+				repeated.add(i);
+			}
+		}
+		try {
+			answer(handle, passport, result, callback);
+			return result;
+		} catch (RuntimeException e) {
+			if (endsRun(e)) throw e;
+			if (callback.skipHistory && !callback.fullHistory.isEmpty()) return withoutOlder(handle, passport, result, callback);
 			callback.skipHistory = false;
-			Map<String, Object> error = FinTSHelper.failure(e);
-			for (HBCIJob job : late) UnreadableAnswer.mark(job.getJobResult(), (String) error.get("kind"), (String) error.get("code"), (String) error.get("text"));
 			List<FinTSHelper.Jobs> answered = new ArrayList<>();
 			for (int i = 0; i < all.size(); i++) {
-				if (!again[i]) {
+				if (!repeated.contains(i)) {
+					markQueued(all.get(i), result.get(i), FinTSHelper.failure(e));
 					answered.add(result.get(i));
 					continue;
 				}
@@ -102,22 +89,137 @@ final class SecondDialog {
 			}
 			return answered;
 		}
+	}
+
+	/// The user canceled the challenge of the second dialog for older transactions, so a new dialog asks for the last 90 days
+	/// in place of the full history, as after such a cancel in the first dialog. It takes only the orders for the full history
+	/// that the bank did not carry out to their last part, and the orders that never went out. Every other order keeps its
+	/// answer, and one that still waits for a TAN or for its next part fails alone. No order of the new dialog is for the full
+	/// history, so it is the last one.
+	private static List<FinTSHelper.Jobs> withoutOlder(FinTSHelper.Orders handle, HBCIPassport passport, List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback) {
+		callback.withdrawApproval();
+		callback.skipHistory = false;
+		callback.narrowed = true;
+		if (passport instanceof FinTSHelper.Passport p) p.endOpenDialog();
+		Set<HBCIJob> due = orders();
+		for (FinTSHelper.Jobs jobs : all) {
+			for (HBCIJob job : slots(jobs)) {
+				if (job == null || UnreadableAnswer.marked(job.getJobResult())) continue;
+				boolean open = callback.waitingOrders.contains(job) || FinTSHelper.incomplete(job) || job == callback.historyOrder && !FinTSHelper.reads(job.getJobResult());
+				if (!callback.sentOrders.contains(job) || open && callback.fullHistory.contains(job)) due.add(job);
+				else if (open) notAsked(Set.of(job));
+			}
+		}
+		if (due.isEmpty()) return all;
+		FinTSHelper.diagnostic("FinTSHelper: a new dialog without older transactions for " + due.size() + " orders");
+		List<FinTSHelper.Jobs> result = queue(handle, all, callback, due, true);
+		try {
+			answer(handle, passport, result, callback);
+		} catch (RuntimeException e) {
+			if (endsRun(e)) throw e;
+			callback.skipHistory = false;
+			for (int i = 0; i < all.size(); i++) markQueued(all.get(i), result.get(i), FinTSHelper.failure(e));
+		}
 		return result;
 	}
 
-	/// The orders that a dialog never sent because it ended before. An order that hbci4java began to send counts as sent.
-	/// An error of the helper that ended the dialog, such as an approval that took too long, is the error of the last order.
-	private static Set<HBCIJob> unsent(List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback, HBCIExecStatus status) {
-		Set<HBCIJob> unsent = Collections.newSetFromMap(new IdentityHashMap<>());
-		List<Throwable> end = end(status);
-		if (end.isEmpty()) return unsent;
-		for (Throwable t : end) {
-			if (t instanceof FinTSHelper.Failure f && callback.lastOrder != null) UnreadableAnswer.mark(callback.lastOrder.getJobResult(), f.kind, f.code, f.getMessage());
-		}
-		for (FinTSHelper.Jobs jobs : all) {
-			for (HBCIJob job : new HBCIJob[] {jobs.balance(), jobs.statements(), jobs.card(), jobs.holdings()}) {
-				if (job != null && !callback.sentOrders.contains(job)) unsent.add(job);
+	/// The jobs with a new order for each one in `due`, which the next dialog sends. With `narrowed` the transactions of a new
+	/// order start 90 days ago in place of the full history.
+	private static List<FinTSHelper.Jobs> queue(FinTSHelper.Orders handle, List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback, Set<HBCIJob> due, boolean narrowed) {
+		Set<HBCIJob> full = orders();
+		full.addAll(callback.fullHistory);
+		callback.fullHistory.clear();
+		List<FinTSHelper.Jobs> result = new ArrayList<>();
+		for (int i = 0; i < all.size(); i++) {
+			FinTSHelper.Jobs jobs = all.get(i);
+			Konto k = jobs.account();
+			HBCIJob[] slots = slots(jobs);
+			String from = jobs.from();
+			for (int slot = 0; slot < slots.length; slot++) {
+				if (slots[slot] == null || !due.contains(slots[slot])) continue;
+				String name = name(handle, k, slot);
+				if (name == null) {
+					// The new login brought parameters without the order.
+					notAsked(Set.of(slots[slot]));
+					continue;
+				}
+				boolean older = full.contains(slots[slot]);
+				if (narrowed && (older || slot == CARD)) from = FinTSHelper.from(jobs.from(), true, LocalDate.now());
+				HBCIJob job = handle.newJob(name, k);
+				FinTSHelper.prepare(job, name, k, from);
+				job.addToQueue();
+				callback.jobs.put(job, i);
+				if (older && !narrowed) callback.fullHistory.add(job);
+				if (callback.repeatedOrders.contains(slots[slot])) callback.repeatedOrders.add(job);
+				slots[slot] = job;
 			}
+			result.add(new FinTSHelper.Jobs(jobs.id(), k, from, slots[0], slots[1], slots[2], slots[3], jobs.unbuilt()));
+		}
+		return result;
+	}
+
+	/// Runs a dialog for the queued orders, and marks each one that did not finish. It throws when the login failed.
+	private static void answer(FinTSHelper.Orders handle, HBCIPassport passport, List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback) {
+		if (passport instanceof FinTSHelper.Passport p) p.jobsSent = false;
+		callback.lastApproval = null;
+		callback.lastOrder = null;
+		callback.historyOrder = null;
+		callback.waitingOrders = List.of();
+		HBCIExecStatus status = handle.execute();
+		callback.withdrawApproval();
+		callback.checkSwitch();
+		FinTSHelper.requireLogin(status);
+		notAsked(unsent(all, callback, status));
+	}
+
+	/// Whether an error of a later dialog ends the run, or starts it anew with another TAN method.
+	private static boolean endsRun(RuntimeException e) {
+		return FinTSHelper.causes(e).stream().anyMatch(t -> t instanceof FinTSHelper.SwitchMethod || t instanceof AbortedException);
+	}
+
+	/// Marks each order that `queue` replaced.
+	private static void markQueued(FinTSHelper.Jobs before, FinTSHelper.Jobs after, Map<String, Object> error) {
+		HBCIJob[] old = slots(before), now = slots(after);
+		for (int slot = 0; slot < now.length; slot++) if (now[slot] != old[slot]) mark(now[slot], error);
+	}
+
+	private static void notAsked(Collection<HBCIJob> orders) {
+		for (HBCIJob job : orders) UnreadableAnswer.mark(job.getJobResult(), "notAsked", null, NOT_ASKED);
+	}
+
+	private static void mark(HBCIJob job, Map<String, Object> error) {
+		UnreadableAnswer.mark(job.getJobResult(), (String) error.get("kind"), (String) error.get("code"), (String) error.get("text"));
+	}
+
+	private static Set<HBCIJob> orders() {
+		return Collections.newSetFromMap(new IdentityHashMap<>());
+	}
+
+	private static final int CARD = 2;
+
+	private static HBCIJob[] slots(FinTSHelper.Jobs jobs) {
+		return new HBCIJob[] {jobs.balance(), jobs.statements(), jobs.card(), jobs.holdings()};
+	}
+
+	/// The orders that a dialog never sent because it ended before. An order that hbci4java began to send counts as sent.
+	/// A lost connection, and an error of the helper that ended the dialog, such as an approval that took too long, are the
+	/// error of the last order. An order that still waits for its TAN or its approval at that end has no answer: the bank
+	/// only confirmed that it got the order, which reads as an answer without transactions. So it fails for the same reason
+	/// after an approval that took too long, and as not asked after any other end.
+	private static Set<HBCIJob> unsent(List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback, HBCIExecStatus status) {
+		Set<HBCIJob> unsent = orders();
+		List<Exception> ends = messages(status).stream().flatMap(m -> java.util.Arrays.stream(m.getExceptions())).toList();
+		if (ends.isEmpty()) return unsent;
+		for (Exception e : ends) {
+			List<Throwable> causes = FinTSHelper.causes(e);
+			if (causes.stream().noneMatch(t -> t instanceof FinTSHelper.Failure || t instanceof IOException)) continue;
+			Map<String, Object> error = FinTSHelper.failure(e);
+			if (callback.lastOrder != null) mark(callback.lastOrder, error);
+			if ("approvalExpired".equals(error.get("kind"))) for (HBCIJob job : callback.waitingOrders) mark(job, error);
+		}
+		notAsked(callback.waitingOrders);
+		for (FinTSHelper.Jobs jobs : all) {
+			for (HBCIJob job : slots(jobs)) if (job != null && !callback.sentOrders.contains(job)) unsent.add(job);
 		}
 		return unsent;
 	}
@@ -141,7 +243,7 @@ final class SecondDialog {
 	/// Whether a second login is right after the first dialog. A refused access must never get one more login, and a user
 	/// who canceled or did not approve must not get one more challenge.
 	private static boolean allowed(HBCIPassport passport, FinTSHelper.Callback callback, HBCIExecStatus status) {
-		if (passport instanceof FinTSHelper.Passport p && p.block != null || callback.rejectedPIN != null || ended(end(status))) return false;
+		if (passport instanceof FinTSHelper.Passport p && p.block != null || callback.rejectedPIN != null || FinTSHelper.Inbox.canceled || ended(end(status))) return false;
 		return messages(status).stream().noneMatch(m -> refused(m.globStatus, m.segStatus));
 	}
 
@@ -152,10 +254,10 @@ final class SecondDialog {
 			|| t instanceof FinTSHelper.SwitchMethod || t instanceof FinTSHelper.SkipHistory);
 	}
 
-	/// Whether the bank refused the access or a TAN, so that the user must act first.
+	/// Whether the bank refused the access or a TAN, so that the user must act first, or ended the dialog (9800).
 	static boolean refused(HBCIStatus... statuses) {
 		for (HBCIRetVal r : FinTSHelper.errors(statuses)) {
-			if (FinTSHelper.URGENT.contains(r.code) || FinTSHelper.blocking(r) || FinTSHelper.kind(r.code, r.text) != null) return true;
+			if ("9800".equals(r.code) || FinTSHelper.URGENT.contains(r.code) || FinTSHelper.blocking(r) || FinTSHelper.kind(r.code, r.text) != null) return true;
 		}
 		return false;
 	}

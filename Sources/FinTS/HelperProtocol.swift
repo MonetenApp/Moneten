@@ -503,7 +503,7 @@ extension AccountResult {
 
 extension AccountResult.Row {
 	func transaction(of account: AccountRequest) throws -> Transaction {
-		guard let booked else { throw HelperFailure.noBookingDate }
+		guard let booked else { throw SyncFailure.answerNotRead }
 		let money = try AccountResult.money(amount, try AccountResult.currency(currency, String(localized: "transaction currency")) ?? account.currency)
 		// An original amount that does not read or is beyond the limit is left out, because the booked amount does not depend
 		// on it. `Transaction.original` drops a currency that is no ISO 4217 code.
@@ -557,7 +557,6 @@ enum HelperFailure {
 	static let noAnswer = SyncFailure.network(String(localized: "The FinTS helper ended without an answer."))
 	static let noProductID = SyncFailure.unsupported(String(localized: "This build of Moneten has no FinTS product ID, and banks accept only registered apps."))
 	static let insecure = SyncFailure.unsupported(String(localized: "The bank offers no encrypted FinTS address."))
-	static let noBookingDate = SyncFailure.unsupported(String(localized: "The bank sent a transaction without a booking date, so nothing of this account was stored."))
 	static let tooLarge = SyncFailure.unsupported(String(localized: "The bank sent an amount that is too large, so nothing of this account was stored."))
 
 	/// A currency of the bank that is no code, with the field that holds it, such as "price currency".
