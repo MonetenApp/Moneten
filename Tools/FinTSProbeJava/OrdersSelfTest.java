@@ -173,17 +173,34 @@ final class OrdersSelfTest {
 		expect("the user approves each login and the balance, once each", ProbeSelfTest.challenges, "[login, download, login]");
 	}
 
-	/// The orders go to Consorsbank with HKTAN at once, so that none needs a second message.
+	/// The orders go to Consorsbank with HKTAN at once, so that none needs a second message, and the holdings without it.
+	/// The bank parameters say the opposite of each, also the ones that the bank sends in a login.
 	static void consorsbank() throws Exception {
+		Object[] accounts = {ProbeSelfTest.requested(IBAN, null), ProbeSelfTest.requested("4711223344", null), ProbeSelfTest.requested("7654321987", null)};
+		String run = "HKSAL:6 & HKTAN:6, HKCAZ:1 & HKTAN:6, HKSAL:6 & HKTAN:6, HKKAZ:5 & HKTAN:6, HKWPD:5, HKKAZ:5 & HKTAN:6";
 		MadeUpBank bank = ProbeSelfTest.bankOf(b -> {
 			b.host = "brokerage-hbci.consorsbank.de/hbci";
 			b.needTAN = Set.of("HKSAL", "HKKAZ", "HKCAZ");
+			b.saysTAN = Set.of("HKWPD");
 		});
-		expect("Consorsbank wants the balance and the transactions with HKTAN, and the holdings without", ProbeSelfTest.refreshes(bank, 2,
-			ProbeSelfTest.requested(IBAN, null), ProbeSelfTest.requested("7654321987", null)).stream().map(r -> r.substring(r.indexOf(IBAN))).toList(),
-			Collections.nCopies(2, IBAN + " 1234.56 3 rows, 7654321987 1234.56 no rows"));
-		String run = "HKSAL:6 & HKTAN:6, HKCAZ:1 & HKTAN:6, HKWPD:5";
+		String results = IBAN + " 1234.56 3 rows, 4711223344 -46.12 2 rows, 7654321987 1234.56 no rows";
+		expect("Consorsbank wants the balance and the transactions with HKTAN, and the holdings without",
+			ProbeSelfTest.refreshes(bank, 2, accounts).stream().map(r -> r.substring(r.indexOf(IBAN))).toList(), Collections.nCopies(2, results));
 		expect("each order goes to Consorsbank once in each run", sent(bank), run + ", " + run);
+
+		bank.newParameters = true;
+		consorsbankAgain("a login that brings new parameters", bank, ProbeSelfTest.lastState, accounts, results, run);
+		bank.refusesAnonymous = true;
+		consorsbankAgain("the first refresh after an update, at a bank without anonymous dialogs", bank, stateOf4_1_17(), accounts, results, run);
+	}
+
+	/// A refresh at Consorsbank from the state `state`, whose bank sends its parameters in the login of the orders.
+	static void consorsbankAgain(String what, MadeUpBank bank, String state, Object[] accounts, String results, String run) throws Exception {
+		bank.orders.clear();
+		ProbeSelfTest.stored = state;
+		String result = ProbeSelfTest.refreshes(bank, 1, accounts).get(0);
+		expect("Consorsbank keeps its rules in " + what, sent(bank), run);
+		expect("the result of " + what, result.substring(result.indexOf(IBAN)), results);
 	}
 
 	/// Only the transactions can hold older ones, so only their TAN lets the user skip them. A skip at the TAN of the
@@ -228,6 +245,20 @@ final class OrdersSelfTest {
 		List.of("ParKreditkartenUmsatzHK.canrange", "ParTemplate2D.dummy_3"), List.of("ParKreditkartenUmsatzHK.needaccount", "ParTemplate2D.dummy_4"),
 		List.of("ParKreditkartenSaldoHK.needaccount", "ParTemplate2D.dummy"));
 
+	/// The state of the last run as hbci4java 4.1.17 stores it.
+	static String stateOf4_1_17() throws Exception {
+		FinTSHelper.Passport.State state = FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(ProbeSelfTest.lastState));
+		PassportData d = state.data();
+		Properties older = new Properties();
+		d.bpd.forEach((key, value) -> {
+			String name = key.toString();
+			for (List<String> names : NAMES_OF_4_1_17) name = name.replace(names.get(0), names.get(1));
+			if (!name.startsWith("_moneten")) older.setProperty(name, value.toString());
+		});
+		d.bpd = older;
+		return Base64.getEncoder().encodeToString(FinTSHelper.Passport.serialize(d, state.tanMedium()));
+	}
+
 	/// The state of an access keeps the bank parameters by the names of the hbci4java that read them. The first refresh with
 	/// another hbci4java must know the old names, because it builds the orders before the login, and a bank without
 	/// anonymous dialogs gives new parameters only in the login. The access has only the card, so no other account logs in.
@@ -236,16 +267,7 @@ final class OrdersSelfTest {
 			for (boolean refuses : new boolean[] {false, true}) {
 				MadeUpBank bank = withCard(orders.toArray(new String[0]));
 				refresh(bank, CARD);
-				FinTSHelper.Passport.State state = FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(ProbeSelfTest.lastState));
-				PassportData d = state.data();
-				Properties older = new Properties();
-				d.bpd.forEach((key, value) -> {
-					String name = key.toString();
-					for (List<String> names : NAMES_OF_4_1_17) name = name.replace(names.get(0), names.get(1));
-					if (!name.startsWith("_moneten")) older.setProperty(name, value.toString());
-				});
-				d.bpd = older;
-				ProbeSelfTest.stored = Base64.getEncoder().encodeToString(FinTSHelper.Passport.serialize(d, state.tanMedium()));
+				ProbeSelfTest.stored = stateOf4_1_17();
 				bank.parameterRequests = 0;
 				bank.refusesAnonymous = refuses;
 				String what = orders + " with the state of an older hbci4java" + (refuses ? " at a bank without anonymous dialogs" : "");

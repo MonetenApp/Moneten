@@ -433,8 +433,20 @@ public class FinTSHelper {
 		/// BIC as soon as the bank sends its account data again, and it asks for the SEPA account data only once.
 		final Map<List<String>, String> ibans = new HashMap<>();
 
+		/// Whether the rules of the server (`tanRules`) replace what its parameters say about a TAN. The probe turns them off
+		/// to show and to follow what the bank says.
+		boolean appliesTanRules = true;
+
 		Passport() {
 			super("PinTan");
+		}
+
+		/// All parameters of the bank come through here: the ones of the state, of an anonymous dialog, and of a login, which
+		/// replace the others right before the orders go out.
+		@Override
+		public void setBPD(Properties bpd) {
+			if (bpd != null && appliesTanRules) applyTanRules(getHost(), bpd);
+			super.setBPD(bpd);
 		}
 
 		/// Notes the IBANs of the account data, and puts a noted one back into an account that lost it. An IBAN that the
@@ -1968,7 +1980,6 @@ public class FinTSHelper {
 	}
 
 	static void refresh(Orders handle, HBCIPassport passport, Konto[] accounts, List<?> requested, Callback callback) {
-		applyTanRules(passport.getHost(), passport.getBPD());
 		List<Jobs> all = new ArrayList<>();
 		Konto[] resolved = resolve(accounts, requested);
 		dropCopiedIBANs(accounts, resolved, requested);

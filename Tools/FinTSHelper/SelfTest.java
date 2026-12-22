@@ -879,6 +879,12 @@ final class SelfTest {
 			FinTSHelper.applyTanRules(host, lookalike);
 			others.add(needtan(lookalike, orders));
 		}
+		FinTSHelper.Passport probe = passport();
+		probe.setHost("brokerage-hbci.consorsbank.de/hbci");
+		probe.appliesTanRules = false;
+		Properties said = (Properties) other.clone();
+		probe.setBPD(said);
+		expect("the probe follows what the parameters of Consorsbank say", needtan(said, orders), "HKSAL=N HKKAZ=N HKCAZ=N HKWPD=J HKTAN=N");
 		expect("other banks and other servers of the domain: HKTAN as their parameters say", String.join(" | ", others),
 			String.join(" | ", java.util.Collections.nCopies(4, "HKSAL=N HKKAZ=N HKCAZ=N HKWPD=J HKTAN=N")));
 	}

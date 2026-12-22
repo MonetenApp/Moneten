@@ -983,6 +983,12 @@ The app SHALL fetch the value of a securities account through the custody accoun
 - **WHEN** the app refreshes a giro account and a securities account of the login
 - **THEN** the balance and the transactions go with HKTAN, and the custody account balance goes without HKTAN
 
+#### Scenario: Consorsbank sends new parameters in the login
+
+- **GIVEN** a login at Consorsbank, whose bank parameters say that the balance and the transactions need no TAN
+- **WHEN** the login of a refresh brings new bank parameters that say the same
+- **THEN** the balance and the transactions of the refresh go with HKTAN, and the custody account balance goes without HKTAN
+
 #### Scenario: DAB BNP Paribas on the server of Consorsbank
 
 - **GIVEN** a login at DAB BNP Paribas, whose FinTS server is brokerage-hbci.consorsbank.de

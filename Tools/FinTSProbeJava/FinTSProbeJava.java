@@ -522,6 +522,8 @@ public class FinTSProbeJava {
 		try {
 			System.out.println("1. Opening the dialog (TAN methods, synchronization, account information)");
 			passport = new FinTSHelper.Passport();
+			// The rules of the app for a bank whose parameters are wrong, so that a replay through the helper sends the same orders.
+			passport.appliesTanRules = recorder != null;
 			handle = new HBCIHandler(HBCIVersion.HBCI_300.getId(), passport);
 			System.out.println("   bank: " + passport.getInstName() + ", BPD " + passport.getBPDVersion() + ", UPD " + passport.getUPDVersion());
 
@@ -531,11 +533,7 @@ public class FinTSProbeJava {
 			String from = LocalDate.now().minusDays(options.days).toString();
 			BankInfo bank = HBCIUtils.getBankInfo(options.bankCode);
 
-			// The rules of the app for a bank whose parameters are wrong, so that a replay through the helper sends the same orders.
-			if (recorder != null) {
-				FinTSHelper.applyTanRules(passport.getHost(), passport.getBPD());
-				recorder.forbid(passport.getSysId());
-			}
+			if (recorder != null) recorder.forbid(passport.getSysId());
 			FinTSHelper.Bank orders = new FinTSHelper.Bank(handle, passport);
 			record Jobs(Konto account, HBCIJob balance, HBCIJob statements, boolean camt, HBCIJob depot, HBCIJob card) { }
 			List<Jobs> all = new ArrayList<>();

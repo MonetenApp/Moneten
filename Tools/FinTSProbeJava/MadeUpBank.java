@@ -62,6 +62,10 @@ final class MadeUpBank {
 	boolean asksTANForOrders;
 	/// Every login needs a TAN of the user, and not only the first one.
 	boolean asksTANForLogins;
+	/// The orders that need a TAN by the bank parameters (HIPINS).
+	Set<String> saysTAN = Set.of();
+	/// The bank has new parameters, which it sends with the next login.
+	boolean newParameters;
 	/// The bank knows no anonymous dialog, so it gives its parameters only in a login.
 	boolean refusesAnonymous;
 	/// The connection breaks when an order comes with HKTAN.
@@ -179,8 +183,10 @@ final class MadeUpBank {
 		switch (Anonymizer.Message.code(segment)) {
 			case "HKVVB" -> {
 				a.add("HIRMS", 2, to, "0020::Auftrag ausgef\u00fchrt" + (anonymous ? "" : "+3920::Zugelassene Verfahren f\u00fcr Erika Mustermann:921"));
-				if (segment.get(1).get(0).equals("0")) {
-					parameterRequests++;
+				boolean asks = segment.get(1).get(0).equals("0");
+				if (asks) parameterRequests++;
+				if (asks || newParameters && !anonymous) {
+					newParameters = false;
 					parameters(a, to);
 				}
 				if (approved && segment.get(2).get(0).equals("0")) accounts(a, to);
@@ -261,7 +267,9 @@ final class MadeUpBank {
 		if (offersSepaAccounts) a.add("HISPAS", 1, to, "1+1+1+J:" + (allowsNationalNumber ? "J" : "N") + ":N:sepade?:xsd?:pain.001.001.03.xsd");
 		a.add("HITABS", 4, to, "1+1+1");
 		a.add("HITANS", 6, to, "1+1+1+J:N:0:921:2:mobileTAN:mobileTAN:1.0:smsTAN:6:1:TAN-Nummer:3:J:1:N:0:0:N:N:00:2:N:1");
-		a.add("HIPINS", 1, to, "1+1+1+5:20:6:Benutzername:Kundennummer:HKSAL:N:HKKAZ:N:HKCAZ:N:HKWPD:N:HKSPA:N:HKTAB:N" + (cardOrders == null ? "" : ":DKKKU:N:HKKKU:N:HKKKS:N"));
+		String needtan = "HKSAL:N:HKKAZ:N:HKCAZ:N:HKWPD:N:HKSPA:N:HKTAB:N" + (cardOrders == null ? "" : ":DKKKU:N:HKKKU:N:HKKKS:N");
+		for (String order : saysTAN) needtan = needtan.replace(order + ":N", order + ":J");
+		a.add("HIPINS", 1, to, "1+1+1+5:20:6:Benutzername:Kundennummer:" + needtan);
 		if (cardOrders == null) return;
 		if (cardOrders.contains("DKKKU")) a.add("DIKKUS", 2, to, "1+1+1+360:N:N");
 		if (cardOrders.contains("HKKKU")) a.add("HIKKUS", 1, to, "1+1+1+360:N:N:J");
