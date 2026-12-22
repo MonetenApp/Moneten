@@ -14,6 +14,7 @@ IDEAS = [
 	"A forecast of the account balance from recurring transactions and scheduled payments.",
 	"A list of subscriptions and contracts that the app finds in recurring transactions.",
 	"A yearly overview of investment income for the tax return, with dividends, interest, and withheld tax.",
+	"Tools for AI agents over the Model Context Protocol (MCP), off by default, so that an agent on your Mac can read the accounts and transactions that you allow.",
 ]
 
 
