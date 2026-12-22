@@ -5,16 +5,32 @@
 # The arguments go to the probe. Its source file explains them. With --build-only the script compiles
 # the probe and runs its self-test, which contacts no bank, as CI does.
 set -e
+
+# A relative folder of --record belongs to the folder of the caller, and not to the repository.
+previous=""
+for argument in "$@"; do
+	shift
+	if [ "$previous" = "--record" ]; then
+		case "$argument" in ""|/*) ;; *) argument="$PWD/$argument" ;; esac
+	fi
+	set -- "$@" "$argument"
+	previous="$argument"
+done
+
 cd "$(dirname "$0")/.."
 OUT=.build/hbci4java/classes
 . scripts/hbci4java-jars.sh
-mkdir -p "$OUT"
 
 # The probe shares the masking rules, the passport, and the orders of the helper, and its self-test reads recorded
 # dialogs through the helper. The probe itself is no part of the helper, whose jar ships in the app.
-if [ ! -f "$OUT/built" ] || [ -n "$(find Tools/FinTSProbeJava Tools/FinTSHelper -name '*.java' -newer "$OUT/built")" ]; then
+# The stamp names the sources, the jars, and the JDK of the build. A new, changed, or deleted one compiles everything
+# into an empty folder, so that no class of a deleted file stays.
+STAMP="$JDK $CP $(shasum -a 256 "$LOCK" Tools/FinTSProbeJava/*.java Tools/FinTSHelper/*.java)"
+if [ "$(cat "$OUT/built" 2>/dev/null)" != "$STAMP" ]; then
+	rm -rf .build/hbci4java/classes
+	mkdir -p "$OUT"
 	"$JDK/bin/javac" --release 17 -nowarn -cp "$CP" -d "$OUT" Tools/FinTSProbeJava/*.java Tools/FinTSHelper/*.java
-	touch "$OUT/built"
+	echo "$STAMP" > "$OUT/built"
 fi
 if [ "$1" = "--build-only" ]; then
 	echo "Built $OUT/FinTSProbeJava.class with $("$JDK/bin/javac" -version 2>&1)"
