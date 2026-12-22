@@ -30,7 +30,7 @@ import org.kapott.hbci.GV_Result.GVRKUms;
 import org.kapott.hbci.GV_Result.GVRSaldoReq;
 import org.kapott.hbci.GV_Result.GVRWPDepotList;
 import org.kapott.hbci.GV_Result.GVRKUms.UmsLine;
-import org.kapott.hbci.GV_Result.GVRKreditkartenUmsatz;
+import org.kapott.hbci.GV_Result.GVRKreditkartenUmsatzDK;
 import org.kapott.hbci.dialog.DialogContext;
 import org.kapott.hbci.dialog.DialogEvent;
 import org.kapott.hbci.exceptions.HBCI_Exception;
@@ -286,6 +286,18 @@ final class SelfTest {
 
 	/// `args` holds the path of the fixture. A difference writes the new lines there and fails, so
 	/// that the change shows in git and the Swift tests read what the helper sends today.
+	/// hbci4java reads its version from the manifest of its jar, and the state of an access notes it, so that an update reads
+	/// the bank parameters again. A jar without its manifest would give every version the same name.
+	static void pinnedVersion() {
+		String pinned;
+		try (java.util.stream.Stream<String> lock = java.nio.file.Files.lines(java.nio.file.Path.of("Tools/FinTSProbeJava/dependencies.lock"))) {
+			pinned = lock.filter(l -> l.contains(":hbci4j-core:")).map(l -> l.split("[: ]")[2]).findFirst().orElse("no version");
+		} catch (IOException e) {
+			pinned = e.toString();
+		}
+		expect("hbci4java names the version of the lock file", org.kapott.hbci.manager.HBCIUtils.version(), pinned);
+	}
+
 	static void run(String... args) {
 		// hbci4java logs to System.out; the report of the checks goes to stdout alone.
 		PrintStream report = System.out;
@@ -293,6 +305,7 @@ final class SelfTest {
 		expect("JSON round trip",
 			FinTSHelper.Json.write(FinTSHelper.Json.parse("{\"a\":\"x\\\"y\\\\\\n\\u00fc\",\"b\":[1,true,null,-2.5],\"c\":{}}")),
 			"{\"a\":\"x\\\"y\\\\\\nü\",\"b\":[1,true,null,-2.5],\"c\":{}}");
+		pinnedVersion();
 
 		// The bank cuts the tagged text every 27 characters, also inside a value.
 		UmsLine mt940 = line("2026-11-02", "2026-10-30", "-23.80", "EREF+RE-2026-1001 MREF+M-47", "11 CRED+DE98ZZZ09999999999 ", "SVWZ+Rechnung 1001");
@@ -866,6 +879,12 @@ final class SelfTest {
 			FinTSHelper.applyTanRules(host, lookalike);
 			others.add(needtan(lookalike, orders));
 		}
+		FinTSHelper.Passport probe = passport();
+		probe.setHost("brokerage-hbci.consorsbank.de/hbci");
+		probe.appliesTanRules = false;
+		Properties said = (Properties) other.clone();
+		probe.setBPD(said);
+		expect("the probe follows what the parameters of Consorsbank say", needtan(said, orders), "HKSAL=N HKKAZ=N HKCAZ=N HKWPD=J HKTAN=N");
 		expect("other banks and other servers of the domain: HKTAN as their parameters say", String.join(" | ", others),
 			String.join(" | ", java.util.Collections.nCopies(4, "HKSAL=N HKKAZ=N HKCAZ=N HKWPD=J HKTAN=N")));
 	}
@@ -1092,19 +1111,23 @@ final class SelfTest {
 
 	/// The card statement DKKKU of a credit card, with made-up data as hbci4java keeps it from DIKKU (task 1.19).
 	static void cards() {
-		expect("jobs of a credit card with only the card statement", FinTSHelper.jobs(null, allowing("50", "DKKKU", "HKTAN")), "[KreditkartenUmsatz]");
-		expect("jobs of a credit card with the balance and the card statement", FinTSHelper.jobs(null, allowing("50", "HKSAL", "DKKKU")), "[KreditkartenUmsatz]");
+		expect("jobs of a credit card with only the card statement", FinTSHelper.jobs(null, allowing("50", "DKKKU", "HKTAN")), "[KreditkartenUmsatzDK]");
+		expect("jobs of a credit card with the balance and the card statement", FinTSHelper.jobs(null, allowing("50", "HKSAL", "DKKKU")), "[KreditkartenUmsatzDK]");
 		expect("jobs of a credit card with the balance and the transactions", FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKAZ", "DKKKU")), "[SaldoReq, KUmsAll]");
+		expect("jobs of a credit card with the common card orders", FinTSHelper.jobs(null, allowing("50", "HKKKU", "HKKKS")) + " " + FinTSHelper.jobs(null, allowing("50", "HKKKS"))
+			+ " " + FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKKU")), "[KreditkartenSaldoHK, KreditkartenUmsatzHK] [KreditkartenSaldoHK] [SaldoReq, KreditkartenUmsatzHK]");
+		expect("jobs of a credit card with both card statements, or with a transaction list", FinTSHelper.jobs(null, allowing("50", "DKKKU", "HKKKU", "HKKKS")) + " "
+			+ FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKKS", "HKCAZ", "HKKKU")), "[KreditkartenUmsatzDK] [SaldoReq, KUmsAllCamt]");
 		Konto visa = allowing("50", "DKKKU");
 		visa.number = "1234567890123456";
-		expect("parameters of the card statement", params("KreditkartenUmsatz", visa, "2026-10-01") + " | " + params("KreditkartenUmsatz", visa, null),
+		expect("parameters of the card statement", params("KreditkartenUmsatzDK", visa, "2026-10-01") + " | " + params("KreditkartenUmsatzDK", visa, null),
 			"my=1234567890123456 cardnumber=1234567890123456 startdate=2026-10-01 | my=1234567890123456 cardnumber=1234567890123456");
 		expect("parameters of the transactions and the balance", params("KUmsAllCamt", visa, "2026-10-01") + " | " + params("KUmsAll", visa, "2026-10-01")
 			+ " | " + params("SaldoReq", visa, "2026-10-01"),
 			"my=1234567890123456 startdate=2026-10-01 | my=1234567890123456 startdate=2026-10-01 | my=1234567890123456");
 
 		String id = "1234567890123456";
-		GVRKreditkartenUmsatz statement = cardStatement();
+		GVRKreditkartenUmsatzDK statement = cardStatement();
 		statement.storeResult("content.balance.CreditDebit", "D");
 		statement.storeResult("content.balance.value", "1.234,56");
 		statement.storeResult("content.balance.curr", "EUR");
@@ -1126,7 +1149,7 @@ final class SelfTest {
 		expect("summary of the card statement for the bank test, without data of a row", Out.bank(FinTSHelper.cardSummary(statement.getResultData())),
 			"FinTSHelper: card statement finalized {J=1, N=1} references=2 distinct=1");
 
-		GVRKreditkartenUmsatz parts = cardStatement();
+		GVRKreditkartenUmsatzDK parts = cardStatement();
 		cardRow(parts, "content_10.transactions", "Kino Beispiel", "12,00", "D");
 		cardRow(parts, "content_2.transactions", "Erstattung Beispiel", "25,00", "C");
 		cardRow(parts, "content_2.transactions_2", "Gebühr Beispiel", "-1,50", null);
@@ -1136,9 +1159,9 @@ final class SelfTest {
 			rows(FinTSHelper.card(id, null, parts, false, "EUR")), "-19.90 Streaming Beispiel / Musterstadt | 25.00 Erstattung Beispiel / Musterstadt"
 				+ " | -1.50 Gebühr Beispiel / Musterstadt | -12.00 Kino Beispiel / Musterstadt");
 
-		// 3,69 EUR for 1,234 Kuwaiti dinar. hbci4java 4.1.17 reads the original amount into a Value of two decimals and
+		// 3,69 EUR for 1,234 Kuwaiti dinar. hbci4java 4.1.19 reads the original amount into a Value of two decimals and
 		// throws, which fails the whole dialog, so CardJob leaves the rows to the helper.
-		GVRKreditkartenUmsatz abroad = cardStatement();
+		GVRKreditkartenUmsatzDK abroad = cardStatement();
 		abroad.storeResult("content.transactions.value", "3,69");
 		abroad.storeResult("content.transactions.originalvalue", "1,234");
 		abroad.storeResult("content.transactions.originalcurrency", "KW1");
@@ -1161,7 +1184,7 @@ final class SelfTest {
 		abroad.storeResult("content.transactions.originalcurrency", "KWD");
 		String thrown;
 		try {
-			new GVRKreditkartenUmsatz().addTransaction(abroad.getResultData(), "content.transactions");
+			new GVRKreditkartenUmsatzDK().addTransaction(abroad.getResultData(), "content.transactions");
 			thrown = "nothing";
 		} catch (RuntimeException e) {
 			thrown = e.getClass().getSimpleName();
@@ -1171,23 +1194,23 @@ final class SelfTest {
 			cardAndBalance(abroad), "exceptions [] | card -3.69 Streaming Beispiel / Musterstadt | other account 2500.25 EUR");
 
 		for (String[] broken : new String[][] { { "value", null }, { "value", "1x" }, { "bookingdate", "2026-13-45" } }) {
-			GVRKreditkartenUmsatz unreadable = cardStatement();
+			GVRKreditkartenUmsatzDK unreadable = cardStatement();
 			if (broken[1] == null) unreadable.getResultData().remove("content.transactions." + broken[0]);
 			else unreadable.storeResult("content.transactions." + broken[0], broken[1]);
 			expect("card row with " + broken[0] + " " + broken[1] + " fails only the card", FinTSHelper.Json.write(FinTSHelper.alone(id, () -> FinTSHelper.card(id, null, unreadable, false, "EUR"))),
 				"{\"type\":\"accountFailed\",\"kind\":\"unsupported\",\"text\":\"" + FinTSHelper.CARD_ROW_UNREADABLE + "\",\"account\":\"1234567890123456\"}");
 		}
 
-		GVRKreditkartenUmsatz withoutBalance = cardStatement();
+		GVRKreditkartenUmsatzDK withoutBalance = cardStatement();
 		withoutBalance.storeResult("content.balance.value", "x");
 		Map<String, Object> kept = FinTSHelper.card(id, null, withoutBalance, false, "EUR");
 		expect("card statement without a balance that reads keeps its transactions", kept.get("balance") + " " + rows(kept), "null -19.90 Streaming Beispiel / Musterstadt");
-		GVRKreditkartenUmsatz signed = cardStatement();
+		GVRKreditkartenUmsatzDK signed = cardStatement();
 		signed.storeResult("content_2.balance.value", "-80.10");
 		signed.storeResult("content_2.balance.date", "2026-13-45");
 		expect("card statement with a signed balance in its second part, without currency and with a date that does not read",
 			String.valueOf(FinTSHelper.card(id, null, signed, false, "USD").get("balance")), "{type=balance, amount=-80.10, currency=USD, date=null}");
-		GVRKreditkartenUmsatz first = cardStatement();
+		GVRKreditkartenUmsatzDK first = cardStatement();
 		first.storeResult("content_10.balance.value", "-95.00");
 		first.storeResult("content_2.balance.value", "80,10");
 		first.storeResult("content_2.balance.CreditDebit", "D");
@@ -1197,17 +1220,17 @@ final class SelfTest {
 		first.storeResult("content.balance.value", "70,00");
 		expect("card statement with a balance in its first part", ((Map<?, ?>) FinTSHelper.card(id, null, first, false, "EUR").get("balance")).get("amount"), "70.00");
 
-		GVRKreditkartenUmsatz partial = cardStatement();
+		GVRKreditkartenUmsatzDK partial = cardStatement();
 		expect("card statement in part fails", FinTSHelper.alone(id, () -> FinTSHelper.card(id, null, partial, true, "EUR")).get("code"), "3040");
-		GVRKreditkartenUmsatz refused = new GVRKreditkartenUmsatz();
+		GVRKreditkartenUmsatzDK refused = new GVRKreditkartenUmsatzDK();
 		refused.jobStatus.addRetVal(new HBCIRetVal(null, null, null, "9010", "Verarbeitung nicht möglich", null));
 		expect("card statement that the bank refuses", FinTSHelper.Json.write(FinTSHelper.card(id, null, refused, false, "EUR")),
 			"{\"type\":\"result\",\"account\":\"1234567890123456\",\"errors\":[{\"type\":\"error\",\"code\":\"9010\",\"text\":\"Verarbeitung nicht möglich\"}]}");
 	}
 
 	/// A card statement with one debit of 19,90 EUR, in the raw data that hbci4java keeps of the answer DIKKU.
-	static GVRKreditkartenUmsatz cardStatement() {
-		GVRKreditkartenUmsatz statement = new GVRKreditkartenUmsatz();
+	static GVRKreditkartenUmsatzDK cardStatement() {
+		GVRKreditkartenUmsatzDK statement = new GVRKreditkartenUmsatzDK();
 		statement.jobStatus.addRetVal(new HBCIRetVal(null, null, null, "0020", "ok", null));
 		statement.storeResult("content.cardnumber", "1234567890123456");
 		cardRow(statement, "content.transactions", "Streaming Beispiel", "19,90", "D");
@@ -1216,7 +1239,7 @@ final class SelfTest {
 		return statement;
 	}
 
-	static void cardRow(GVRKreditkartenUmsatz statement, String row, String purpose, String value, String creditDebit) {
+	static void cardRow(GVRKreditkartenUmsatzDK statement, String row, String purpose, String value, String creditDebit) {
 		statement.storeResult(row + ".cardnumber", "1234567890123456");
 		statement.storeResult(row + ".bookingdate", "2026-11-10");
 		statement.storeResult(row + ".valuedate", "2026-11-10");
@@ -1238,9 +1261,9 @@ final class SelfTest {
 	/// rows of `card` as the answer DIKKU. hbci4java fills the result of each job of the message from the answer, keeps
 	/// what a job throws, and then ends the dialog when a job threw, so the other accounts of the login get nothing.
 	/// This check fills the jobs as HBCIDialog does, through `fillJobResult` of the real jobs.
-	static String cardAndBalance(GVRKreditkartenUmsatz card) {
+	static String cardAndBalance(GVRKreditkartenUmsatzDK card) {
 		FinTSHelper.Passport passport = passport();
-		passport.getBPD().setProperty("Params_3.KreditkartenUmsatzPar2.SegHead.code", "DKKKU");
+		passport.getBPD().setProperty("Params_3.KreditkartenUmsatzDKPar2.SegHead.code", "DKKKU");
 		passport.getBPD().setProperty("Params_4.SaldoPar7.SegHead.code", "HKSAL");
 		org.kapott.hbci.manager.HBCIHandler handle = new org.kapott.hbci.manager.HBCIHandler("300", passport, true);
 		org.kapott.hbci.GV.HBCIJobImpl<?> cardJob = new FinTSHelper.CardJob(handle), balanceJob = (org.kapott.hbci.GV.HBCIJobImpl<?>) handle.newJob("SaldoReq");
@@ -1251,9 +1274,9 @@ final class SelfTest {
 		answer.segStatus.addRetVal(new HBCIRetVal("3", null, null, "0020", "Auftrag ausgeführt", null));
 		answer.segStatus.addRetVal(new HBCIRetVal("4", null, null, "0020", "Auftrag ausgeführt", null));
 		Properties data = answer.getData();
-		data.setProperty("GVRes_1.KreditkartenUmsatzRes2.SegHead.ref", "3");
+		data.setProperty("GVRes_1.KreditkartenUmsatzDKRes2.SegHead.ref", "3");
 		card.getResultData().forEach((key, value) -> {
-			if (key.toString().startsWith("content.")) data.setProperty("GVRes_1.KreditkartenUmsatzRes2." + key.toString().substring(8), value.toString());
+			if (key.toString().startsWith("content.")) data.setProperty("GVRes_1.KreditkartenUmsatzDKRes2." + key.toString().substring(8), value.toString());
 		});
 		String saldo = "GVRes_2.SaldoRes7.";
 		data.setProperty(saldo + "SegHead.ref", "4");
@@ -1275,7 +1298,7 @@ final class SelfTest {
 			}
 		}
 		String id = "1234567890123456", other = "DE02120300000000202051";
-		Map<String, Object> cardResult = FinTSHelper.alone(id, () -> FinTSHelper.card(id, null, (GVRKreditkartenUmsatz) cardJob.getJobResult(), false, "EUR"));
+		Map<String, Object> cardResult = FinTSHelper.alone(id, () -> FinTSHelper.card(id, null, (GVRKreditkartenUmsatzDK) cardJob.getJobResult(), false, "EUR"));
 		Map<?, ?> balance = (Map<?, ?>) FinTSHelper.result(other, null, (GVRSaldoReq) balanceJob.getJobResult(), null, false).get("balance");
 		return "exceptions " + exceptions + " | card " + (cardResult.containsKey("transactions") ? rows(cardResult) : FinTSHelper.Json.write(cardResult))
 			+ " | other account " + (balance == null ? "nothing" : balance.get("amount") + " " + balance.get("currency"));
@@ -1806,7 +1829,12 @@ final class SelfTest {
 		}
 		expect("hbci4java sent the orders, so a challenge from then on is for the download", sending.jobsSent + " " + FinTSHelper.Callback.purpose(sending),
 			"true download");
-		callback.fullHistory = true;
+		org.kapott.hbci.GV.HBCIJob transactions = job(new ArrayList<>()), balance = job(new ArrayList<>());
+		callback.fullHistory.add(transactions);
+		callback.jobs.put(transactions, 0);
+		callback.jobs.put(balance, 0);
+		callback.lastProgress = 0;
+		callback.status(passport, FinTSHelper.Callback.STATUS_SEND_TASK, new Object[] {transactions});
 		asked.clear();
 		answers.add("482915");
 		callback.callback(passport, FinTSHelper.Callback.NEED_PT_TAN, "pushTAN 2.0\n\nBitte TAN eingeben", 0, new StringBuffer());
@@ -1818,7 +1846,15 @@ final class SelfTest {
 		callback.callback(passport, FinTSHelper.Callback.NEED_PT_TAN, "pushTAN 2.0\n\nBitte TAN eingeben", 0, new StringBuffer());
 		expect("a challenge after the orders of a refresh of the full history may be for older transactions",
 			asked.get(0).contains("\"purpose\":\"download\"") + " " + asked.get(0).contains("\"history\":true"), "true true");
-		callback.fullHistory = false;
+		callback.status(passport, FinTSHelper.Callback.STATUS_SEND_TASK, new Object[] {balance});
+		asked.clear();
+		answers.add("482915");
+		callback.callback(passport, FinTSHelper.Callback.NEED_PT_TAN, "pushTAN 2.0\n\nBitte TAN eingeben", 0, new StringBuffer());
+		expect("a challenge of the balance in the same refresh is not for older transactions", asked.get(0).contains("history"), false);
+		callback.status(passport, FinTSHelper.Callback.STATUS_SEND_TASK, new Object[] {transactions});
+		callback.fullHistory.clear();
+		callback.jobs.clear();
+		callback.lastProgress = -1;
 		asked.clear();
 		answers.add("482915");
 		callback.callback(passport, FinTSHelper.Callback.NEED_PT_TAN, "pushTAN 2.0\n\nBitte TAN eingeben", 0, new StringBuffer());
@@ -1836,12 +1872,12 @@ final class SelfTest {
 				+ " " + FinTSHelper.from(Map.of("id", "DE02120300000000202051"), false, today), "2026-08-17 2026-11-01 null");
 		FinTSHelper.Callback restarting = new FinTSHelper.Callback(Map.of());
 		restarting.skipHistory = true;
-		restarting.fullHistory = true;
+		restarting.fullHistory.add(transactions);
 		expect("the next dialog after a canceled challenge for older transactions", restarting.restarts() + " "
 			+ (thrown(restarting::checkSwitch) instanceof FinTSHelper.SkipHistory), "true true");
 		restarting.restart();
 		expect("asks for 90 days and asks the user nothing more for the old dialog", restarting.narrowed + " " + restarting.restarts() + " "
-			+ restarting.fullHistory, "true false false");
+			+ restarting.fullHistory, "true false []");
 	}
 
 	/// The TAN media that hbci4java gets for each list of media it offers, starting from the medium
@@ -1946,7 +1982,7 @@ final class SelfTest {
 		}
 
 		public HBCIExecStatus execute() {
-			fullHistory.add(callback.fullHistory);
+			fullHistory.add(!callback.fullHistory.isEmpty());
 			during.run();
 			return new HBCIExecStatus();
 		}

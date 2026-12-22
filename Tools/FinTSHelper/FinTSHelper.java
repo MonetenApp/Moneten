@@ -78,10 +78,13 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509ExtendedTrustManager;
 
-import org.kapott.hbci.GV.GVKreditkartenUmsatz;
+import org.kapott.hbci.GV.GVKreditkartenSaldoHK;
+import org.kapott.hbci.GV.GVKreditkartenUmsatzDK;
+import org.kapott.hbci.GV.GVKreditkartenUmsatzHK;
 import org.kapott.hbci.GV.HBCIJob;
 import org.kapott.hbci.GV.HBCIJobImpl;
 import org.kapott.hbci.GV_Result.GVRKUms;
+import org.kapott.hbci.GV_Result.GVRKreditkartenUmsatzHK;
 import org.kapott.hbci.GV_Result.GVRKUms.UmsLine;
 import org.kapott.hbci.GV_Result.GVRSaldoReq;
 import org.kapott.hbci.GV_Result.GVRWPDepotList;
@@ -422,12 +425,28 @@ public class FinTSHelper {
 
 		record State(PassportData data, String tanMedium) { }
 
+		/// The entries of the bank parameters with the time at which hbci4java read them, which it writes itself, and with
+		/// the version of the hbci4java that read them.
+		private static final String READ_AT = "_lastupdate", READ_BY = "_moneten_hbci4java";
+
 		/// The IBANs that the bank sent, by the account number. hbci4java drops an IBAN of the SEPA account data without a
 		/// BIC as soon as the bank sends its account data again, and it asks for the SEPA account data only once.
 		final Map<List<String>, String> ibans = new HashMap<>();
 
+		/// Whether the rules of the server (`tanRules`) replace what its parameters say about a TAN. The probe turns them off
+		/// to show and to follow what the bank says.
+		boolean appliesTanRules = true;
+
 		Passport() {
 			super("PinTan");
+		}
+
+		/// All parameters of the bank come through here: the ones of the state, of an anonymous dialog, and of a login, which
+		/// replace the others right before the orders go out.
+		@Override
+		public void setBPD(Properties bpd) {
+			if (bpd != null && appliesTanRules) applyTanRules(getHost(), bpd);
+			super.setBPD(bpd);
 		}
 
 		/// Notes the IBANs of the account data, and puts a noted one back into an account that lost it. An IBAN that the
@@ -473,6 +492,13 @@ public class FinTSHelper {
 			boolean replaced = present(user);
 			setUserId(replaced ? user : d.userId);
 			setSysId(d.sysId);
+			// hbci4java keeps the parameters by the names of its own version. So another version reads them again before its
+			// first login, as every version does after a week. A bank without anonymous dialogs gives them only in the login,
+			// which comes after the orders are built, so the old ones must do until then.
+			if (d.bpd != null && !HBCIUtils.version().equals(d.bpd.getProperty(READ_BY))) {
+				d.bpd.remove(READ_AT);
+				renameCardOrders(d.bpd);
+			}
 			setBPD(d.bpd);
 			setUPD(d.upd);
 			setHBCIVersion(d.hbciVersion);
@@ -480,6 +506,35 @@ public class FinTSHelper {
 			setFilterType(d.filter);
 			setAllowedTwostepMechanisms(d.twostepMechs);
 			setCurrentTANMethod(d.tanMethod);
+		}
+
+		/// The names of the parameters of the card orders in hbci4java 4.1.19, by the code of their segment: the segment, and
+		/// the group with its fields in the order of the specification.
+		private static final Map<String, List<String>> CARD_ORDERS = Map.of(
+			"DIKKUS:2", List.of("KreditkartenUmsatzDKPar2", "ParKreditkartenUmsatzDK", "timerange", "canmaxentries", "canrange"),
+			"HIKKUS:1", List.of("KreditkartenUmsatzHKPar1", "ParKreditkartenUmsatzHK", "timerange", "canmaxentries", "canrange", "needaccount"),
+			"HIKKSS:1", List.of("KreditkartenSaldoHKPar1", "ParKreditkartenSaldoHK", "needaccount"));
+
+		/// Gives the card orders of bank parameters that hbci4java 4.1.17 read the names of 4.1.19. The older version calls
+		/// DKKKU "KreditkartenUmsatz", and keeps HKKKU and HKKKS, which it does not know, as a template with the fields
+		/// "dummy", "dummy_2", and so on. No other name of a parameter changed.
+		static void renameCardOrders(Properties bpd) {
+			for (String key : bpd.stringPropertyNames()) {
+				if (!key.endsWith(".SegHead.code")) continue;
+				String segment = key.substring(0, key.length() - "SegHead.code".length());
+				List<String> names = CARD_ORDERS.get(bpd.getProperty(key) + ":" + bpd.getProperty(segment + "SegHead.version"));
+				if (names == null) continue;
+				String renamed = segment.substring(0, segment.indexOf('.') + 1) + names.get(0) + ".";
+				for (String old : bpd.stringPropertyNames()) {
+					if (!old.startsWith(segment)) continue;
+					String field = old.substring(segment.length()).replaceFirst("^ParKreditkartenUmsatz\\.", names.get(1) + ".");
+					for (int i = 2; i < names.size(); i++) {
+						if (field.equals("ParTemplate2D.dummy" + (i == 2 ? "" : "_" + (i - 1)))) field = names.get(1) + "." + names.get(i);
+					}
+					Object value = bpd.remove(old);
+					bpd.setProperty(renamed + field, value.toString());
+				}
+			}
 		}
 
 		/// Whether the customer ID of a state names the login of its user ID: the same text, on a server of the
@@ -533,6 +588,15 @@ public class FinTSHelper {
 		/// hbci4java ended the login of the dialog and sends the orders. Every challenge from then on is for
 		/// the download.
 		boolean jobsSent;
+
+		/// The orders of this dialog went to the bank before, so none goes twice in it.
+		boolean ordersRepeated;
+
+		/// Whether hbci4java sends an order again with HKTAN, once, because the bank answered it without HKTAN with 9075.
+		@Override
+		public boolean shouldRetryWithTan(HBCIJobImpl task, HBCIMsgStatus status, int segment) {
+			return !ordersRepeated && super.shouldRetryWithTan(task, status, segment);
+		}
 
 		/// The dialog whose last message the bank answered, until it ends. After a change of the TAN
 		/// method or a canceled challenge for older transactions hbci4java leaves it open at the bank, where a
@@ -598,6 +662,7 @@ public class FinTSHelper {
 			d.userId = getUserId();
 			d.sysId = getSysId();
 			d.bpd = getBPD();
+			if (d.bpd != null && d.bpd.containsKey(READ_AT)) d.bpd.setProperty(READ_BY, HBCIUtils.version());
 			d.upd = getUPD();
 			d.hbciVersion = getHBCIVersion();
 			d.customerId = getCustomerId();
@@ -651,9 +716,11 @@ public class FinTSHelper {
 		final Map<?, ?> command;
 		String host;
 		int port;
-		/// The refresh asks for the full history of an account, so a challenge of the download may be for
+		/// The orders of the refresh that ask for the full history of an account, so that their challenge may be for
 		/// transactions older than 90 days.
-		boolean fullHistory;
+		final Set<HBCIJob> fullHistory = Collections.newSetFromMap(new IdentityHashMap<>());
+		/// The order that hbci4java sent last. A challenge of the download is for it.
+		HBCIJob lastOrder;
 		/// The user canceled the challenge for older transactions. Every request after it ends the dialog.
 		boolean skipHistory;
 		/// The next dialog asks for the last 90 days in place of the full history.
@@ -739,7 +806,8 @@ public class FinTSHelper {
 			switchTo = null;
 			if (skipHistory) narrowed = true;
 			skipHistory = false;
-			fullHistory = false;
+			fullHistory.clear();
+			lastOrder = null;
 			lastApproval = null;
 			approvalAsked = false;
 			jobs.clear();
@@ -769,9 +837,10 @@ public class FinTSHelper {
 			return passport instanceof Passport p && p.jobsSent ? "download" : "login";
 		}
 
-		/// Whether the bank may ask for the challenge because of transactions older than 90 days.
+		/// Whether the bank may ask for the challenge because of transactions older than 90 days. The challenge of another
+		/// order, such as a balance that hbci4java sent again with HKTAN, would come again after a skip.
 		Boolean history(HBCIPassport passport) {
-			return fullHistory && "download".equals(purpose(passport)) ? true : null;
+			return "download".equals(purpose(passport)) && fullHistory.contains(lastOrder) ? true : null;
 		}
 
 		@Override
@@ -892,6 +961,7 @@ public class FinTSHelper {
 			}
 			if (statusTag != STATUS_SEND_TASK || o == null || o.length == 0) return;
 			Integer index = jobs.get(o[0]);
+			if (index != null) lastOrder = (HBCIJob) o[0];
 			if (index == null || index <= lastProgress) return;
 			withdrawApproval();
 			lastProgress = index;
@@ -1527,9 +1597,10 @@ public class FinTSHelper {
 		return allowed != null && !allowed.isEmpty() && allowed.stream().allMatch("999"::equals);
 	}
 
-	/// Whether an order goes with HKTAN ("J") or without ("N") on the FinTS server of Consorsbank, whose bank
-	/// parameters say otherwise. The server answers HKSAL and HKKAZ without HKTAN with 9075, although its
-	/// parameters say that they need no TAN, and HKWPD with HKTAN with 9160 (hbci4j/hbci4java#155).
+	/// Whether an order goes with HKTAN ("J") or without ("N") on the FinTS server of Consorsbank, whatever its bank
+	/// parameters say. The server answers HKSAL and HKKAZ without HKTAN with 9075, although its parameters say that they
+	/// need no TAN, and HKWPD with HKTAN with 9160 (hbci4j/hbci4java#155). hbci4java would send an order again with HKTAN
+	/// after 9075, but only when the code names the order, which no run at the bank showed, and with one more message.
 	static final Map<String, String> CONSORSBANK_TAN_RULES = Map.of("HKSAL", "J", "HKKAZ", "J", "HKCAZ", "J", "HKWPD", "N");
 
 	/// The FinTS server of Consorsbank. DAB BNP Paribas uses it too.
@@ -1611,10 +1682,12 @@ public class FinTSHelper {
 		}
 
 		private HBCIJob newJob(String name) {
-			// The card statement reads its rows itself (cardRows), so hbci4java must not, and the MT940 statement keeps its
-			// raw text for the original amounts (mt940Originals).
+			// The helper reads the rows and the balance of a card itself (cardRows, cardBalance), so hbci4java must not, and
+			// the MT940 statement keeps its raw text for the original amounts (mt940Originals).
 			return switch (name) {
-				case "KreditkartenUmsatz" -> new CardJob(handle);
+				case "KreditkartenUmsatzDK" -> new CardJob(handle);
+				case "KreditkartenUmsatzHK" -> new CommonCardJob(handle);
+				case "KreditkartenSaldoHK" -> new CardBalanceJob(handle);
 				case "KUmsAll" -> new StatementJob(handle);
 				default -> handle.newJob(name);
 			};
@@ -1635,14 +1708,15 @@ public class FinTSHelper {
 	}
 
 	/// The last version of the balance (HKSAL) and of the transactions in MT940 (HKKAZ) that names an account by its
-	/// number. The later ones and CAMT (HKCAZ) need the IBAN and the BIC.
+	/// number at every bank. The later ones and CAMT (HKCAZ) need the IBAN and the BIC, unless the bank allows the number
+	/// alone (HISPAS).
 	static final int LAST_NATIONAL_VERSION = 6;
 
 	static boolean international(Konto k) {
 		return present(k.iban) && present(k.bic);
 	}
 
-	/// Whether the bank offers the order with the parameter segment `parameters` in a version that needs no IBAN.
+	/// Whether the bank offers the order with the parameter segment `parameters` in a version that never needs an IBAN.
 	static boolean national(Properties bpd, String parameters) {
 		for (String key : bpd.stringPropertyNames()) {
 			if (!key.endsWith(".SegHead.code") || !parameters.equals(bpd.getProperty(key))) continue;
@@ -1751,32 +1825,64 @@ public class FinTSHelper {
 	/// that allows it, or else the balance and the transactions, in CAMT when the account allows it, or in MT940 for an
 	/// account without an IBAN when the bank offers MT940 by the account number. A credit
 	/// card that allows no transaction list but the card statement DKKKU, which DKB and other banks offer for
-	/// their cards, gets only the card statement, which brings the balance and the transactions in one answer.
+	/// their cards, gets only the card statement, which brings the balance and the transactions in one answer. A card
+	/// without DKKKU gets the card statement HKKKU and the card balance HKKKS of the common FinTS specification. DKKKU comes
+	/// first, because the rows of the two have other texts and no ID that both share, so a card that changes from DKKKU to
+	/// HKKKU would store its transactions twice.
 	static List<String> jobs(HBCIHandler handle, Konto k) {
 		if (securities(k) && allows(handle, k, "HKWPD", "WPDepotList")) return List.of("WPDepotList");
 		boolean camt = allows(handle, k, "HKCAZ", "KUmsAllCamt"), mt940 = allows(handle, k, "HKKAZ", "KUmsAll");
 		if (camt && mt940 && !international(k)) camt = !national(handle.getPassport().getBPD(), "HIKAZS");
 		String statements = camt ? "KUmsAllCamt" : mt940 ? "KUmsAll" : null;
-		if (statements == null && allows(handle, k, "DKKKU", "KreditkartenUmsatz")) return List.of("KreditkartenUmsatz");
+		if (statements == null && allows(handle, k, "DKKKU", "KreditkartenUmsatzDK")) return List.of("KreditkartenUmsatzDK");
 		List<String> jobs = new ArrayList<>();
-		if (allows(handle, k, "HKSAL", "SaldoReq")) jobs.add("SaldoReq");
+		if (statements == null && allows(handle, k, "HKKKS", "KreditkartenSaldoHK")) jobs.add("KreditkartenSaldoHK");
+		else if (allows(handle, k, "HKSAL", "SaldoReq")) jobs.add("SaldoReq");
+		if (statements == null && allows(handle, k, "HKKKU", "KreditkartenUmsatzHK")) statements = "KreditkartenUmsatzHK";
 		if (statements != null) jobs.add(statements);
 		return jobs;
 	}
 
 	/// Sets the parameters of the job `name` for the account `k`: the account, the start day `from` of the
-	/// transactions, and the card number of a card statement, which is the account number of the card.
+	/// transactions, and the card number of an order for a card, which is the account number of the card. The common
+	/// orders for a card take the subnumber with it, when the bank lists one. A BIC without an IBAN names no account,
+	/// and a bank may refuse it (9160), so an account that the order names by its number has none.
 	static void prepare(HBCIJob job, String name, Konto k, String from) {
+		if (!present(k.iban)) k.bic = null;
 		job.setParam("my", k);
-		if (name.equals("KreditkartenUmsatz")) job.setParam("cardnumber", k.number);
-		if (from != null && List.of("KUmsAll", "KUmsAllCamt", "KreditkartenUmsatz").contains(name)) job.setParam("startdate", date(from));
+		if (name.startsWith("Kreditkarten")) job.setParam("cardnumber", k.number);
+		if (name.startsWith("Kreditkarten") && name.endsWith("HK") && present(k.subnumber)) job.setParam("cardsubnumber", k.subnumber);
+		if (from != null && (name.startsWith("KUmsAll") || name.startsWith("KreditkartenUmsatz"))) job.setParam("startdate", date(from));
 	}
 
-	/// The card statement DKKKU without the rows that hbci4java reads from its answer. hbci4java 4.1.17 drops the
+	/// The card statement DKKKU without the rows that hbci4java reads from its answer. hbci4java 4.1.19 drops the
 	/// field "finalized" of each row, and fails the whole dialog on a row that it cannot read, as on an original
 	/// amount with three decimals, so `cardRows` reads the rows from the raw data of the job.
-	static final class CardJob extends GVKreditkartenUmsatz {
+	static final class CardJob extends GVKreditkartenUmsatzDK {
 		CardJob(HBCIHandler handle) {
+			super(handle);
+		}
+
+		@Override
+		protected void extractResults(HBCIMsgStatus status, String header, int index) {
+		}
+	}
+
+	/// The common card statement HKKKU, whose rows hbci4java would read with the same limit of two decimals, and with the
+	/// wrong sign for an amount that comes with a minus and with the mark D.
+	static final class CommonCardJob extends GVKreditkartenUmsatzHK {
+		CommonCardJob(HBCIHandler handle) {
+			super(handle);
+		}
+
+		@Override
+		protected void extractResults(HBCIMsgStatus status, String header, int index) {
+		}
+	}
+
+	/// The common card balance HKKKS, for the same reasons.
+	static final class CardBalanceJob extends GVKreditkartenSaldoHK {
+		CardBalanceJob(HBCIHandler handle) {
 			super(handle);
 		}
 
@@ -1800,8 +1906,8 @@ public class FinTSHelper {
 		return message("accountFailed", "account", id, "kind", "noJobs", "text", "The FinTS server of the bank offers neither the balance nor the transactions of this account.");
 	}
 
-	/// The jobs of one account: the balance and the transactions, the card statement, or the holdings of a
-	/// securities account. `unbuilt` holds the error of each order that hbci4java could not
+	/// The jobs of one account: the balance and the transactions, the card statement with or without a balance of its own,
+	/// or the holdings of a securities account. `unbuilt` holds the error of each order that hbci4java could not
 	/// build, which has no job here.
 	record Jobs(String id, Konto account, String from, HBCIJob balance, HBCIJob statements, HBCIJob card, HBCIJob holdings,
 		List<Map<String, Object>> unbuilt) {
@@ -1860,10 +1966,13 @@ public class FinTSHelper {
 				continue;
 			}
 			switch (name) {
-				case "SaldoReq" -> balance = job;
+				case "SaldoReq", "KreditkartenSaldoHK" -> balance = job;
 				case "WPDepotList" -> holdings = job;
-				case "KreditkartenUmsatz" -> card = job;
-				default -> statements = job;
+				case "KreditkartenUmsatzDK", "KreditkartenUmsatzHK" -> card = job;
+				default -> {
+					statements = job;
+					if (from == null) callback.fullHistory.add(job);
+				}
 			}
 			callback.jobs.put(job, index);
 		}
@@ -1871,7 +1980,6 @@ public class FinTSHelper {
 	}
 
 	static void refresh(Orders handle, HBCIPassport passport, Konto[] accounts, List<?> requested, Callback callback) {
-		applyTanRules(passport.getHost(), passport.getBPD());
 		List<Jobs> all = new ArrayList<>();
 		Konto[] resolved = resolve(accounts, requested);
 		dropCopiedIBANs(accounts, resolved, requested);
@@ -1902,7 +2010,6 @@ public class FinTSHelper {
 			send(failed);
 		}
 		callback.jobCount = all.size();
-		callback.fullHistory = all.stream().anyMatch(j -> j.statements() != null && j.from() == null);
 		if (all.isEmpty()) return;
 		callback.lastProgress = 0;
 		send(message("progress", "done", 0, "of", all.size()));
@@ -1915,7 +2022,12 @@ public class FinTSHelper {
 		for (Jobs jobs : all) {
 			HBCIJob statements = jobs.statements(), card = jobs.card(), holdings = jobs.holdings();
 			if (card != null) {
-				send(alone(jobs.id(), () -> card(jobs.id(), jobs.from(), card.getJobResult(), ((HBCIJobImpl) card).redo() != null, jobs.currency())));
+				send(alone(jobs.id(), () -> {
+					Map<String, Object> result = card(jobs.id(), jobs.from(), card.getJobResult(), ((HBCIJobImpl) card).redo() != null, jobs.currency());
+					if (jobs.balance() != null) addBalance(result, (GVRSaldoReq) jobs.balance().getJobResult());
+					addErrors(result, jobs.unbuilt());
+					return result;
+				}));
 				continue;
 			}
 			if (holdings != null) {
@@ -1926,10 +2038,32 @@ public class FinTSHelper {
 			send(alone(jobs.id(), () -> {
 				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
 					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && ((HBCIJobImpl) statements).redo() != null);
-				if (!jobs.unbuilt().isEmpty()) result.put("errors", java.util.stream.Stream.concat(((List<?>) result.get("errors")).stream(), jobs.unbuilt().stream()).toList());
+				addErrors(result, jobs.unbuilt());
 				return result;
 			}));
 		}
+	}
+
+	private static void addErrors(Map<String, Object> result, List<Map<String, Object>> errors) {
+		if (!errors.isEmpty()) result.put("errors", java.util.stream.Stream.concat(((List<?>) result.get("errors")).stream(), errors.stream()).toList());
+	}
+
+	/// Gives the result of a card statement the balance of its own order, which is newer than the one of the statement. An
+	/// answer without a balance leaves the one of the statement and adds its error.
+	static void addBalance(Map<String, Object> result, GVRSaldoReq answer) {
+		Map<String, Object> balance = balance(answer);
+		if (balance != null) result.put("balance", balance);
+		else addErrors(result, List.of(problem(answer)));
+	}
+
+	/// The balance of an account, or of a card, whose raw data `CardBalanceJob` leaves to `cardBalance`. Null without one.
+	static Map<String, Object> balance(GVRSaldoReq answer) {
+		if (!answer.isOK()) return null;
+		if (answer.getEntries().length == 0) return cardBalance(answer.getResultData(), null);
+		GVRSaldoReq.Info info = answer.getEntries()[0];
+		if (info.ready == null) return null;
+		Value v = info.ready.value;
+		return message("balance", "amount", v.getBigDecimalValue().toPlainString(), "currency", text(v.getCurr()), "date", day(info.ready.timestamp));
 	}
 
 	/// The value of a securities account as its balance, on the day of the statement. hbci4java adds an
@@ -2177,13 +2311,8 @@ public class FinTSHelper {
 		List<Object> errors = new ArrayList<>();
 		Map<String, Object> balance = null, transactions = null;
 		if (balanceResult != null) {
-			if (balanceResult.isOK() && balanceResult.getEntries().length > 0 && balanceResult.getEntries()[0].ready != null) {
-				GVRSaldoReq.Info info = balanceResult.getEntries()[0];
-				Value v = info.ready.value;
-				balance = message("balance", "amount", v.getBigDecimalValue().toPlainString(), "currency", text(v.getCurr()), "date", day(info.ready.timestamp));
-			} else {
-				errors.add(problem(balanceResult));
-			}
+			balance = balance(balanceResult);
+			if (balance == null) errors.add(problem(balanceResult));
 		}
 		if (statementsResult != null) {
 			if (statementsResult.isOK()) {
@@ -2216,27 +2345,28 @@ public class FinTSHelper {
 		for (int i = 0; i < lines.size(); i++) rows.add(row(lines.get(i), pending, paired ? originals.get(i).original() : null));
 	}
 
-	/// The result of the card statement DKKKU from its answer DIKKU, which hbci4java keeps as raw data: the
+	/// The result of the card statement DKKKU or HKKKU from its answer, which hbci4java keeps as raw data: the
 	/// transactions of the card and its balance. A row that does not read fails this card and leaves the other
 	/// accounts of the login.
 	static Map<String, Object> card(String id, String from, HBCIJobResult statement, boolean incomplete, String currency) {
 		if (incomplete) throw new Failure(null, "3040", "The bank sent only part of the transactions, so nothing of this account was stored.");
 		if (!statement.isOK()) return message("result", "account", id, "errors", List.of(problem(statement)));
 		Properties data = statement.getResultData();
+		boolean common = statement instanceof GVRKreditkartenUmsatzHK;
 		Map<String, Object> result = message("result", "account", id, "balance", cardBalance(data, currency),
-			"transactions", message("transactions", "from", from, "rows", cardRows(data)), "errors", List.of());
+			"transactions", message("transactions", "from", from, "rows", cardRows(data, common)), "errors", List.of());
 		diagnostic(cardSummary(data));
 		return result;
 	}
 
 	/// What the bank test of the card statement records, as counts without any data of a row: the values of
-	/// "finalized", and whether the references of the rows are unique, which decides whether a reference can
-	/// identify a row.
+	/// "finalized" of DKKKU or of "billed" of HKKKU, and whether the references of the rows are unique, which decides whether
+	/// a reference can identify a row.
 	static String cardSummary(Properties data) {
 		Map<String, Integer> finalized = new java.util.TreeMap<>();
 		List<String> references = new ArrayList<>();
 		for (String row : cardRowKeys(data)) {
-			String value = StringUtil.normalize(data.getProperty(row + ".finalized"));
+			String value = StringUtil.normalize(data.getProperty(row + ".finalized", data.getProperty(row + ".billed")));
 			finalized.merge(value == null ? "none" : value.length() == 1 ? value.toUpperCase(java.util.Locale.ROOT) : "other", 1, Integer::sum);
 			String reference = StringUtil.normalize(data.getProperty(row + ".reference"));
 			if (reference != null) references.add(reference);
@@ -2258,13 +2388,9 @@ public class FinTSHelper {
 
 	static final Pattern CONTENT_PART = Pattern.compile("content(?:_([0-9]+))?\\..*");
 
-	/// The rows of all parts, in the order of the answer. The merchant text of a row is also its name, because the
-	/// card statement has no other field for the other party, and a pending row pairs with its booked version only
-	/// by a name or an IBAN. A row that the bank marks with "finalized" N is not final,
-	/// such as the reservation of a hotel, so it is pending. The original amount of a converted row keeps every decimal
-	/// place, and one that does not read is left out, so it cannot fail the row.
-	static List<Object> cardRows(Properties data) {
-		return cardRowKeys(data).stream().map(row -> (Object) cardRow(data, row)).toList();
+	/// The rows of all parts, in the order of the answer, of HKKKU (`common`) or of DKKKU.
+	static List<Object> cardRows(Properties data, boolean common) {
+		return cardRowKeys(data).stream().map(row -> (Object) (common ? commonCardRow(data, row) : cardRow(data, row))).toList();
 	}
 
 	/// The key of each row, such as "content_2.transactions_3", in the order of the answer.
@@ -2278,21 +2404,43 @@ public class FinTSHelper {
 		return rows;
 	}
 
+	/// A row of DKKKU. The merchant text of a row is also its name, because the statement has no other field for the other
+	/// party, and a pending row pairs with its booked version only by a name or an IBAN. A row that the bank marks with
+	/// "finalized" N is not final, such as the reservation of a hotel, so it is pending.
 	static Map<String, Object> cardRow(Properties data, String row) {
+		return cardRow(data, row, signed(data.getProperty(row + ".value"), data.getProperty(row + ".creditdebit")), data.getProperty(row + ".currency"),
+			signed(data.getProperty(row + ".originalvalue"), data.getProperty(row + ".originalcreditdebit")), data.getProperty(row + ".originalcurrency"),
+			data.getProperty(row + ".purpose"), StringUtil.joinDescription(data.getProperty(row + ".purpose"), data.getProperty(row + ".location")),
+			"N".equalsIgnoreCase(StringUtil.normalize(data.getProperty(row + ".finalized"))));
+	}
+
+	/// A row of HKKKU. Its name is the first description, and the merchant only without one, because a bank can put an
+	/// invoice number there (hbci4j/hbci4java#165). The purpose holds the merchant and all descriptions. The mark "billed"
+	/// says whether a bill of the card holds the row, and not whether the row is booked, so no row is pending.
+	static Map<String, Object> commonCardRow(Properties data, String row) {
+		String merchant = StringUtil.normalize(data.getProperty(row + ".merchant")), name = null, purpose = merchant;
+		for (int i = 0; i < 4; i++) {
+			String description = HBCIUtilsInternal.withCounter(row + ".description", i), text = StringUtil.normalize(data.getProperty(description + ".text"));
+			if (name == null) name = text;
+			purpose = StringUtil.joinDescription(purpose, StringUtil.joinDescription(text, data.getProperty(description + ".additional")));
+		}
+		return cardRow(data, row, signed(data.getProperty(row + ".booked.value"), data.getProperty(row + ".booked.CreditDebit")), data.getProperty(row + ".booked.curr"),
+			signed(data.getProperty(row + ".original.value"), data.getProperty(row + ".original.CreditDebit")), data.getProperty(row + ".original.curr"),
+			name != null ? name : merchant, purpose, false);
+	}
+
+	/// A row of a card statement. The original amount of a converted row keeps every decimal place, and one that does not
+	/// read, or whose currency is no code of three letters, is left out, so it cannot fail the row.
+	private static Map<String, Object> cardRow(Properties data, String row, BigDecimal amount, String currency, BigDecimal original, String originalCurrency,
+			String name, String purpose, boolean pending) {
 		String booked = cardDay(data.getProperty(row + ".bookingdate")), value = cardDay(data.getProperty(row + ".valuedate"));
-		BigDecimal amount = signed(data.getProperty(row + ".value"), data.getProperty(row + ".creditdebit"));
 		if (amount == null || (booked == null && value == null)) throw new Failure("unsupported", null, CARD_ROW_UNREADABLE);
-		// An original amount that does not read, or whose currency is no code of three letters, is left out.
-		String originalCurrency = StringUtil.normalize(data.getProperty(row + ".originalcurrency"));
-		if (originalCurrency != null) originalCurrency = originalCurrency.toUpperCase(java.util.Locale.ROOT);
-		BigDecimal original = originalCurrency == null || !originalCurrency.matches("[A-Z]{3}") ? null
-			: signed(data.getProperty(row + ".originalvalue"), data.getProperty(row + ".originalcreditdebit"));
+		String code = StringUtil.normalize(originalCurrency);
+		if (code != null) code = code.toUpperCase(java.util.Locale.ROOT);
+		if (code == null || !code.matches("[A-Z]{3}")) original = null;
 		return message("row", "booked", booked != null ? booked : value, "value", value, "amount", amount.toPlainString(),
-			"currency", StringUtil.normalize(data.getProperty(row + ".currency")), "name", StringUtil.normalize(data.getProperty(row + ".purpose")),
-			"purpose", StringUtil.joinDescription(data.getProperty(row + ".purpose"), data.getProperty(row + ".location")),
-			"bookingText", "Kreditkartenzahlung",
-			"originalAmount", original == null ? null : original.toPlainString(), "originalCurrency", original == null ? null : originalCurrency,
-			"pending", "N".equalsIgnoreCase(StringUtil.normalize(data.getProperty(row + ".finalized"))));
+			"currency", StringUtil.normalize(currency), "name", StringUtil.normalize(name), "purpose", purpose, "bookingText", "Kreditkartenzahlung",
+			"originalAmount", original == null ? null : original.toPlainString(), "originalCurrency", original == null ? null : code, "pending", pending);
 	}
 
 	/// A day of a row, null when the bank sent none. A day that does not read fails the row.

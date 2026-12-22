@@ -12,7 +12,7 @@ struct FintechTests {
 		BankDirectory.Entry(code: code, city: city, bank: FinTSBank(name: name, bic: bic, url: url.flatMap { URL(string: $0) }))
 	}
 
-	/// Entries as the bank list of hbci4java 4.1.17 has them: J.P. Morgan and PayPal are listed, the others are not.
+	/// Entries as the bank list of hbci4java 4.1.19 has them: J.P. Morgan and PayPal are listed, the others are not.
 	nonisolated static let jpMorgan = entry("50110800", "J.P. Morgan", "Frankfurt am Main", bic: "CHASDEFXXXX")
 	nonisolated static let jpMorganInternal = entry("50110801", "J.P. Morgan, Internal Reference", "Frankfurt am Main", bic: "CHASDEFXVR1")
 	nonisolated static let paypal = entry("12070088", "Deutsche Bank (Gf intern)", "Potsdam", bic: "DEUTDEDBPAL")

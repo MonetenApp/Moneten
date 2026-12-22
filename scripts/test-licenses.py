@@ -116,9 +116,9 @@ class LicensesTests(unittest.TestCase):
 		self.assertEqual(result.returncode, 0, result.stderr)
 		page = (app / "Contents/Resources/de.lproj/Licenses.html").read_text()
 		self.assertIn("<title>Moneten: Lizenzen</title>", page)
-		self.assertIn('data-part="maven:com.github.hbci4j:hbci4j-core@4.1.17"', page)
-		self.assertIn("hbci4java-4.1.17-source.tar.gz", page)
-		self.assertIn("https://github.com/hbci4j/hbci4java/archive/refs/tags/hbci4j-core-4.1.17.tar.gz", page)
+		self.assertIn('data-part="maven:com.github.hbci4j:hbci4j-core@4.1.19"', page)
+		self.assertIn("hbci4java-4.1.19-source.tar.gz", page)
+		self.assertIn("https://github.com/hbci4j/hbci4java/archive/refs/tags/hbci4j-core-4.1.19.tar.gz", page)
 		self.assertIn("https://github.com/MonetenApp/Moneten/releases/tag/v0.1.0", page)
 
 	def test_app_without_page_fails(self):
@@ -178,29 +178,29 @@ class LicensesTests(unittest.TestCase):
 		self.assertEqual(self.add(self.app(), "MacOS/Moneten.debug.dylib", MACH_O).returncode, 0)
 
 	def test_source_url_without_version_fails(self):
-		self.part("maven:com.github.hbci4j:hbci4j-core")["source"]["url"] = "https://example.com/hbci4java-4.1.17.tar.gz"
+		self.part("maven:com.github.hbci4j:hbci4j-core")["source"]["url"] = "https://example.com/hbci4java-4.1.19.tar.gz"
 		self.save()
 		self.assertIn("must contain its version as a placeholder", self.run_script("check").stderr)
 
 	def test_new_version_never_keeps_the_old_source(self):
 		archives = Path(self.folder.name) / "archives"
 		archives.mkdir()
-		(archives / "hbci4java-4.1.17.tar.gz").write_bytes(b"source of 4.1.17")
-		(archives / "hbci4java-4.1.18.tar.gz").write_bytes(b"source of 4.1.18")
+		(archives / "hbci4java-4.1.19.tar.gz").write_bytes(b"source of 4.1.19")
+		(archives / "hbci4java-4.1.20.tar.gz").write_bytes(b"source of 4.1.20")
 		part = self.part("maven:com.github.hbci4j:hbci4j-core")
 		part["source"]["url"] = "https://example.invalid/hbci4java-{version}.tar.gz"
-		part["source"]["sha256"] = hashlib.sha256(b"source of 4.1.17").hexdigest()
+		part["source"]["sha256"] = hashlib.sha256(b"source of 4.1.19").hexdigest()
 		self.save()
-		self.assertIn("hbci4java-4.1.17-source.tar.gz", self.run_script("source-names").stdout)
+		self.assertIn("hbci4java-4.1.19-source.tar.gz", self.run_script("source-names").stdout)
 		# The new version in the lock and in the entry, with the SHA-256 of the old source left alone.
 		lock = self.root / "Tools/FinTSProbeJava/dependencies.lock"
-		lock.write_text(lock.read_text().replace("hbci4j-core:4.1.17", "hbci4j-core:4.1.18"))
-		part["version"] = "4.1.18"
+		lock.write_text(lock.read_text().replace("hbci4j-core:4.1.19", "hbci4j-core:4.1.20"))
+		part["version"] = "4.1.20"
 		self.save()
 		self.assertEqual(self.run_script("check").returncode, 0)
 		names = self.run_script("source-names").stdout
-		self.assertIn("hbci4java-4.1.18-source.tar.gz", names)
-		self.assertNotIn("4.1.17", names)
+		self.assertIn("hbci4java-4.1.20-source.tar.gz", names)
+		self.assertNotIn("4.1.19", names)
 		# The download reads the archives from a local folder, which only a part outside the GPL may name.
 		part["source"]["url"] = archives.as_uri() + "/hbci4java-{version}.tar.gz"
 		part["license"] = "MIT"
@@ -209,7 +209,7 @@ class LicensesTests(unittest.TestCase):
 		self.save()
 		result = self.run_script("sources", str(Path(self.folder.name) / "out"))
 		self.assertNotEqual(result.returncode, 0)
-		self.assertIn("hbci4java-4.1.18.tar.gz of maven:com.github.hbci4j:hbci4j-core 4.1.18 has a wrong SHA-256", result.stderr)
+		self.assertIn("hbci4java-4.1.20.tar.gz of maven:com.github.hbci4j:hbci4j-core 4.1.20 has a wrong SHA-256", result.stderr)
 
 	def test_other_package_in_the_project_fails(self):
 		project = self.root / "App/project.yml"
@@ -230,7 +230,7 @@ class LicensesTests(unittest.TestCase):
 		self.part("jdk:temurin-aarch64-mac")["license"] = "MIT"
 		self.save()
 		result = self.run_script("sources", str(Path(self.folder.name) / "out"))
-		self.assertIn("of maven:com.github.hbci4j:hbci4j-core 4.1.17 cannot be downloaded", result.stderr)
+		self.assertIn("of maven:com.github.hbci4j:hbci4j-core 4.1.19 cannot be downloaded", result.stderr)
 		self.assertNotIn("Traceback", result.stderr)
 
 	def test_test_only_package_needs_no_path(self):

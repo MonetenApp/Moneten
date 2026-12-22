@@ -8,7 +8,7 @@ import Testing
 @Suite("Bank data files")
 struct BankDataTests {
 	/// A bank list as `scripts/bank-data.py build` writes it, with its header.
-	static func list(serial: Int = 20261117084700, hbci4java: String = "4.1.17", address: String = "https://fints.example.com/fints") -> Data {
+	static func list(serial: Int = 20261117084700, hbci4java: String = "4.1.19", address: String = "https://fints.example.com/fints") -> Data {
 		Data("""
 			# Bank list of Moneten, signed with the update key.\r
 			# serial=\(serial)\r
@@ -100,17 +100,17 @@ struct BankDataTests {
 	func header() throws {
 		let header = try #require(BankData.Header(Self.list))
 		#expect(header.serial == 20261117084700)
-		#expect(header.hbci4java == [4, 1, 17])
-		#expect(header.isAtLeast([4, 1, 17]) && header.isAtLeast([4, 1, 9]) && !header.isAtLeast([4, 1, 18]) && !header.isAtLeast([4, 2]))
+		#expect(header.hbci4java == [4, 1, 19])
+		#expect(header.isAtLeast([4, 1, 19]) && header.isAtLeast([4, 1, 9]) && !header.isAtLeast([4, 1, 20]) && !header.isAtLeast([4, 2]))
 		#expect(BankData.Header(Data("# serial=20261117084700\n12030000=x|||||||\n".utf8)) == nil)
-		#expect(BankData.Header(Data("12030000=x|||||||\n# serial=20261117084700\n# hbci4java=4.1.17\n".utf8)) == nil)
-		#expect(BankData.Header(Data("# serial=2026\n# hbci4java=4.1.17\n".utf8)) == nil)
+		#expect(BankData.Header(Data("12030000=x|||||||\n# serial=20261117084700\n# hbci4java=4.1.19\n".utf8)) == nil)
+		#expect(BankData.Header(Data("# serial=2026\n# hbci4java=4.1.19\n".utf8)) == nil)
 		#expect(BankData.Header(Data("# serial=20261117084700\n# hbci4java=4..17\n".utf8)) == nil)
-		#expect(BankData.Header(Data("! serial=20261117084700\n!hbci4java=4.1.17\n".utf8)) == BankData.Header(Self.list))
-		#expect(BankData.Header(Data("# serial=20261117084700\n# serial=20261118084700\n# hbci4java=4.1.17\n".utf8)) == nil)
-		#expect(BankData.Header(Data("# serial=20261117084700\n! hbci4java=4.1.17\n# hbci4java=4.1.18\n".utf8)) == nil)
-		#expect(BankData.Header(Data("# serial=202611170847001\n# hbci4java=4.1.17\n".utf8)) == nil)
-		#expect(BankData.Header(Data("# serial = 20261117084700\n# hbci4java=4.1.17\n".utf8)) == nil)
+		#expect(BankData.Header(Data("! serial=20261117084700\n!hbci4java=4.1.19\n".utf8)) == BankData.Header(Self.list))
+		#expect(BankData.Header(Data("# serial=20261117084700\n# serial=20261118084700\n# hbci4java=4.1.19\n".utf8)) == nil)
+		#expect(BankData.Header(Data("# serial=20261117084700\n! hbci4java=4.1.19\n# hbci4java=4.1.20\n".utf8)) == nil)
+		#expect(BankData.Header(Data("# serial=202611170847001\n# hbci4java=4.1.19\n".utf8)) == nil)
+		#expect(BankData.Header(Data("# serial = 20261117084700\n# hbci4java=4.1.19\n".utf8)) == nil)
 	}
 
 	// MARK: 6.2 The update
@@ -130,7 +130,7 @@ struct BankDataTests {
 			try Data((signature.base64EncodedString() + "\n").utf8).write(to: server.appending(path: "blz.properties.sig"))
 		}
 
-		func updater(_ publicKey: Data, build: String = "120", bundled: String = "4.1.17") -> BankDataUpdater {
+		func updater(_ publicKey: Data, build: String = "120", bundled: String = "4.1.19") -> BankDataUpdater {
 			BankDataUpdater(folder: folder, source: server, publicKey: publicKey, build: build, bundled: bundled)
 		}
 	}
@@ -218,18 +218,18 @@ struct BankDataTests {
 		#expect(await next.updateIfDue(now: Self.start.addingTimeInterval(120)) == .rejected(.older))
 		#expect(next.bankList() == Self.list)
 
-		// A newer jar: the installed list from 4.1.17 is no longer used, and a download from it is refused.
-		let newerJar = setup.updater(publicKey, build: "123", bundled: "4.1.18")
+		// A newer jar: the installed list from 4.1.19 is no longer used, and a download from it is refused.
+		let newerJar = setup.updater(publicKey, build: "123", bundled: "4.1.20")
 		#expect(newerJar.bankList() == nil)
 		try setup.serve(Self.list, signature: try signed(Self.list))
 		#expect(await newerJar.updateIfDue(now: Self.start.addingTimeInterval(150)) == .rejected(.older))
-		let later = setup.updater(publicKey, build: "124", bundled: "4.1.18")
+		let later = setup.updater(publicKey, build: "124", bundled: "4.1.20")
 		let republished = Self.list(serial: 20261201000000)
 		try setup.serve(republished, signature: try signed(republished))
 		#expect(await later.updateIfDue(now: Self.start.addingTimeInterval(180)) == .rejected(.older))
 		#expect(later.bankList() == nil)
 
-		let fromNewJar = Self.list(serial: 20261202000000, hbci4java: "4.1.18")
+		let fromNewJar = Self.list(serial: 20261202000000, hbci4java: "4.1.20")
 		try setup.serve(fromNewJar, signature: try signed(fromNewJar))
 		#expect(await later.updateIfDue(now: Self.day(2)) == .installed)
 		#expect(later.bankList() == fromNewJar)
@@ -352,7 +352,7 @@ struct BankDataHTTPTests {
 	let key = Curve25519.Signing.PrivateKey()
 
 	var updater: BankDataUpdater {
-		BankDataUpdater(folder: folder, source: base, publicKey: key.publicKey.rawRepresentation, build: "120", bundled: "4.1.17",
+		BankDataUpdater(folder: folder, source: base, publicKey: key.publicKey.rawRepresentation, build: "120", bundled: "4.1.19",
 			protocolClasses: [BankDataStub.self])
 	}
 
@@ -413,21 +413,21 @@ struct BankDataHTTPTests {
 	@Test("A source over http on this Mac is asked only when the build allows a test server")
 	func localTestServer() async throws {
 		let source = URL(string: "http://127.0.0.1:9/")!
-		let plain = BankDataUpdater(folder: folder, source: source, publicKey: key.publicKey.rawRepresentation, build: "120", bundled: "4.1.17",
+		let plain = BankDataUpdater(folder: folder, source: source, publicKey: key.publicKey.rawRepresentation, build: "120", bundled: "4.1.19",
 			protocolClasses: [BankDataStub.self])
 		#expect(await plain.updateIfDue(now: BankDataTests.start) == .unreachable)
 		#expect(BankDataStub.lock.withLock { BankDataStub.requests.contains { $0.url?.host() == "127.0.0.1" } } == false)
 
 		try serveSigned(at: source)
 		let debug = BankDataUpdater(folder: folder.appending(path: "debug"), source: source, publicKey: key.publicKey.rawRepresentation, build: "120",
-			bundled: "4.1.17", allowsLocalTestServer: true, protocolClasses: [BankDataStub.self])
+			bundled: "4.1.19", allowsLocalTestServer: true, protocolClasses: [BankDataStub.self])
 		#expect(await debug.updateIfDue(now: BankDataTests.start) == .installed)
 	}
 
 	@Test("A source over http that is not this Mac is never asked")
 	func plainSource() async throws {
 		let source = URL(string: "http://bank-data-\(UUID().uuidString.lowercased()).example/")!
-		let updater = BankDataUpdater(folder: folder, source: source, publicKey: key.publicKey.rawRepresentation, build: "120", bundled: "4.1.17",
+		let updater = BankDataUpdater(folder: folder, source: source, publicKey: key.publicKey.rawRepresentation, build: "120", bundled: "4.1.19",
 			protocolClasses: [BankDataStub.self])
 		#expect(await updater.updateIfDue(now: BankDataTests.start) == .unreachable)
 		#expect(BankDataStub.lock.withLock { BankDataStub.requests.contains { $0.url?.host() == source.host() } } == false)

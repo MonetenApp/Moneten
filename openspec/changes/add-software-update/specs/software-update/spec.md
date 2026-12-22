@@ -383,10 +383,10 @@ The app SHALL carry the license name, the copyright notices, and the full licens
 
 #### Scenario: Open the licenses
 
-- **GIVEN** version 0.1.0 ships hbci4java 4.1.17 in its FinTS helper
+- **GIVEN** version 0.1.0 ships hbci4java 4.1.19 in its FinTS helper
 - **WHEN** the user chooses "About Moneten" and clicks "Licenses"
 - **THEN** the default browser shows the page "Moneten: Licenses"
-- **AND** the page lists hbci4java 4.1.17 under "LGPL-2.1-or-later" with its copyright lines and a link to the full license text
+- **AND** the page lists hbci4java 4.1.19 under "LGPL-2.1-or-later" with its copyright lines and a link to the full license text
 - **AND** the page names the folder inside the app that holds the notices of the Java runtime
 
 #### Scenario: German interface
@@ -418,9 +418,9 @@ The app SHALL be released with the exact source of each part under the GPL or th
 
 #### Scenario: Source on the release page
 
-- **GIVEN** version 0.1.0 ships hbci4java 4.1.17 and the Java runtime 17.0.21+9
+- **GIVEN** version 0.1.0 ships hbci4java 4.1.19 and the Java runtime 17.0.21+9
 - **WHEN** the user opens the release page of version 0.1.0
-- **THEN** the page offers "hbci4java-4.1.17-source.tar.gz" and "OpenJDK17U-jdk-sources_17.0.21_9.tar.gz" for download
+- **THEN** the page offers "hbci4java-4.1.19-source.tar.gz" and "OpenJDK17U-jdk-sources_17.0.21_9.tar.gz" for download
 
 #### Scenario: Missing source archive
 
@@ -431,9 +431,9 @@ The app SHALL be released with the exact source of each part under the GPL or th
 
 #### Scenario: Corrupt source archive
 
-- **GIVEN** the download of the source of hbci4java 4.1.17 has another SHA-256 than the pinned one
+- **GIVEN** the download of the source of hbci4java 4.1.19 has another SHA-256 than the pinned one
 - **WHEN** the release pipeline packages version 0.1.0
-- **THEN** the release stops with a message that names the archive and hbci4java 4.1.17
+- **THEN** the release stops with a message that names the archive and hbci4java 4.1.19
 
 ### Requirement: Link the source from the license page
 
@@ -441,7 +441,7 @@ The app SHALL name, on its license page, the source archive of each part under t
 
 #### Scenario: Source link
 
-- **GIVEN** version 0.1.0 ships hbci4java 4.1.17
+- **GIVEN** version 0.1.0 ships hbci4java 4.1.19
 - **WHEN** the user opens the license page of version 0.1.0
-- **THEN** the entry of hbci4java names "hbci4java-4.1.17-source.tar.gz" with its SHA-256
+- **THEN** the entry of hbci4java names "hbci4java-4.1.19-source.tar.gz" with its SHA-256
 - **AND** it links to the release page of version 0.1.0

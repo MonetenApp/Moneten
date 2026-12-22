@@ -68,6 +68,7 @@ final class ProbeSelfTest {
 		anonymousDialog();
 		options();
 		accountsWithoutIBAN();
+		OrdersSelfTest.run();
 		replays(dialogs);
 	}
 
@@ -246,6 +247,9 @@ final class ProbeSelfTest {
 				+ "+Konto+EUR+D:%s:EUR:20261103++%s:EUR+%s:EUR+%s:EUR+%s:EUR'", "+EUR+D:1,00:EUR:20111111++1,00:EUR+1,00:EUR+1,00:EUR+1,00:EUR'", "5,5", large);
 			amount("HIUPD, " + large, "HIUPD:7:6:3+" + account + "+DE02120300000000202051+erika+1+EUR+Erika++Konto+T:%s:EUR+HKSAL:1+HKCAZ:1:T:%s:EUR'", "+T:1,00:EUR+HKSAL:1+HKCAZ:1:T:1,00:EUR'", "5,5", large);
 			amount("DIKKU, " + large, "DIKKU:5:2:3+4711+R1+D:%s:EUR:20261103+++4711:20261103:20261102:R1:%s:USD:D:%s:%s:EUR:D:Shop'", "+D:1,00:EUR:20111111+++XX01:20111111:20111111:XX:1,00:USD:D:1,00:1,00:EUR:D:XXXX'".replace("XX01", "1101"), "5,5", large);
+			amount("HIKKU, " + large, "HIKKU:5:1:3+4711++D:%s:EUR:20261103+++4711:20261103:20261103::20261102:%s:USD:D:%s:%s:EUR:D:Shop::::::::DE:Max::J:R1+4711:20261103:20261103::::%s:%s:EUR:C:Shop'",
+				"+D:1,00:EUR:20111111+++1101:20111111:20111111::20111111:1,00:USD:D:1,00:1,00:EUR:D:XXXX::::::::XX:XXX::J:XX+1101:20111111:20111111::::1,00:1,00:EUR:C:XXXX'", "5,5", large);
+			amount("HIKKS, " + large, "HIKKS:5:1:3+4711++D:%s:EUR:20261103+%s:EUR:C+%s:EUR+%s:EUR+20261130'", "+D:1,00:EUR:20111111+1,00:EUR:C+1,00:EUR+1,00:EUR+20111111'", "5,5", large);
 		}
 		amount("an unknown segment and an unknown field", "HIXYZ:5:5:3+%s:EUR'HISAL:5:99:3+%s'HKTAN:2:6+4+++++N+N+%s'", "+1,00:XXXXXXXX'HISAL:5:99:3+1,00'HKTAN:2:6+4+++++N+N+1,00'", "5,5", "98765,43");
 		amount("a text", "HITAN:5:6:4+4++4711+Bitte %s EUR freigeben'", "+XXXXXXXXXXXXXXXXXXXXXXXX'", "5,50", "1.234.567,89");
@@ -515,6 +519,8 @@ final class ProbeSelfTest {
 			  transactions, MT940 (HKKAZ): 5
 			  transactions, CAMT (HKCAZ): 1
 			  card statement (DKKKU): not offered
+			  card statement (HKKKU): not offered
+			  card balance (HKKKS): not offered
 			  holdings (HKWPD): 5
 			  account statements (HKEKA): not offered
 			  account statements, PDF (HKEKP): not offered
@@ -592,10 +598,19 @@ final class ProbeSelfTest {
 		return dialogs(bank, runs, false, accounts);
 	}
 
+	/// The lines of the last run for the app, the requests to the user of all runs with the purpose of each TAN
+	/// (`challenges`), and the state that it stored
+	/// (`lastState`). The first run starts from the state `stored`, when a check sets it before.
+	static List<String> lines = List.of(), asked = new ArrayList<>(), challenges = new ArrayList<>();
+	static String stored, lastState;
+
 	/// With `named`, each order also shows the account as the bank gets it.
 	static List<String> dialogs(MadeUpBank bank, int runs, boolean named, Object... accounts) throws Exception {
 		Map<String, Object> command = FinTSHelper.message("refresh", "bankCode", MadeUpBank.CODE, "user", MadeUpBank.USER, "accounts", List.of(accounts));
-		String state = null;
+		String state = stored;
+		stored = null;
+		asked.clear();
+		challenges.clear();
 		List<String> all = new ArrayList<>();
 		for (int run = 0; run < runs; run++) {
 			List<String> read = new ArrayList<>();
@@ -610,6 +625,8 @@ final class ProbeSelfTest {
 				@Override
 				String ask(Map<String, Object> request) {
 					request.put("id", ++lastID);
+					asked.add(FinTSHelper.string(request, "kind"));
+					if ("tan".equals(request.get("kind"))) challenges.add(request.get("purpose") + (Boolean.TRUE.equals(request.get("history")) ? " older transactions" : ""));
 					return switch (FinTSHelper.string(request, "kind")) {
 						case "tanMethod" -> "921";
 						case "tanMedium" -> "Erikas Handy";
@@ -619,16 +636,18 @@ final class ProbeSelfTest {
 				}
 			};
 			Replay.start(callback);
+			callback.host = FinTSHelper.Callback.server = bank.host;
 			FinTSHelper.Passport.loaded = state == null ? null : FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state)).data();
 			FinTSHelper.Passport.user = MadeUpBank.USER;
 			try {
-				for (String line : SelfTest.sent(() -> {
+				lines = SelfTest.sent(() -> {
 					try {
 						FinTSHelper.dialog("refresh", command, callback, FinTSHelper.Bank::new);
 					} catch (IOException | RuntimeException e) {
 						FinTSHelper.send(FinTSHelper.failure(e));
 					}
-				})) {
+				});
+				for (String line : lines) {
 					Map<?, ?> m = (Map<?, ?>) FinTSHelper.Json.parse(line);
 					switch (FinTSHelper.string(m, "type")) {
 						case "state" -> state = FinTSHelper.string(m, "data");
@@ -643,10 +662,12 @@ final class ProbeSelfTest {
 			} finally {
 				FinTSHelper.Passport.loaded = null;
 				FinTSHelper.Passport.user = null;
+				FinTSHelper.Callback.server = null;
 				HBCIUtils.done();
 			}
 			all.add(String.join(", ", read));
 		}
+		lastState = state;
 		return all;
 	}
 
