@@ -1,0 +1,15 @@
+true: Bank: XXXXXXXXXXXXX
+Bank parameters: version 78
+Versions of the orders:
+  balance (HKSAL): 5, 6
+  transactions, MT940 (HKKAZ): 5
+  transactions, CAMT (HKCAZ): 1
+  card statement (DKKKU): not offered
+  holdings (HKWPD): 5
+  account statements (HKEKA): not offered
+  account statements, PDF (HKEKP): not offered
+  verification of payee (HKVPP): not offered
+  TAN (HKTAN): 6
+  TAN media (HKTAB): 4
+TAN methods:
+  921  smsTAN  (mobileTAN, HKTAN 6)

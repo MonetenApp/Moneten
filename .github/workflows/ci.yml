@@ -125,7 +125,8 @@ jobs:
       - name: UI performance
         run: scripts/perf-check.sh
       - name: FinTS probe with hbci4java
-        # Downloads the jars of Tools/FinTSProbeJava/dependencies.lock, checks their SHA-256, and compiles the probe.
+        # Downloads the jars of Tools/FinTSProbeJava/dependencies.lock, checks their SHA-256, compiles the probe,
+        # and runs its self-test: the anonymizer, and dialogs that it replays through the FinTS helper.
         run: scripts/fints-probe-java.sh --build-only
       - name: Unused code
         # The Periphery repository is archived, and Homebrew drops its formula in August 2027.

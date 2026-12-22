@@ -2,19 +2,38 @@
 # Builds and runs Tools/FinTSProbeJava, the hbci4java probe for the bank tests of issue #11.
 # It gets the jars of hbci4java through scripts/hbci4java-jars.sh and compiles the probe with a JDK
 # 17 or later.
-# The arguments go to the probe. Its source file explains them. With --build-only the script stops
-# after the compilation, as CI does.
+# The arguments go to the probe. Its source file explains them. With --build-only the script compiles
+# the probe and runs its self-test, which contacts no bank, as CI does.
 set -e
+
+# A relative folder of --record belongs to the folder of the caller, and not to the repository.
+previous=""
+for argument in "$@"; do
+	shift
+	if [ "$previous" = "--record" ]; then
+		case "$argument" in ""|/*) ;; *) argument="$PWD/$argument" ;; esac
+	fi
+	set -- "$@" "$argument"
+	previous="$argument"
+done
+
 cd "$(dirname "$0")/.."
 OUT=.build/hbci4java/classes
 . scripts/hbci4java-jars.sh
-mkdir -p "$OUT"
 
-# The probe shares the masking rules of the helper in Tools/FinTSHelper/Out.java.
-SRC=Tools/FinTSProbeJava/FinTSProbeJava.java
-SHARED=Tools/FinTSHelper/Out.java
-if [ ! -f "$OUT/FinTSProbeJava.class" ] || [ "$SRC" -nt "$OUT/FinTSProbeJava.class" ] || [ "$SHARED" -nt "$OUT/FinTSProbeJava.class" ]; then
-	"$JDK/bin/javac" --release 17 -nowarn -cp "$CP" -d "$OUT" "$SRC" "$SHARED"
+# The probe shares the masking rules, the passport, and the orders of the helper, and its self-test reads recorded
+# dialogs through the helper. The probe itself is no part of the helper, whose jar ships in the app.
+# The stamp names the sources, the jars, and the JDK of the build. A new, changed, or deleted one compiles everything
+# into an empty folder, so that no class of a deleted file stays.
+STAMP="$JDK $CP $(shasum -a 256 "$LOCK" Tools/FinTSProbeJava/*.java Tools/FinTSHelper/*.java)"
+if [ "$(cat "$OUT/built" 2>/dev/null)" != "$STAMP" ]; then
+	rm -rf .build/hbci4java/classes
+	mkdir -p "$OUT"
+	"$JDK/bin/javac" --release 17 -nowarn -cp "$CP" -d "$OUT" Tools/FinTSProbeJava/*.java Tools/FinTSHelper/*.java
+	echo "$STAMP" > "$OUT/built"
 fi
-[ "$1" = "--build-only" ] && { echo "Built $OUT/FinTSProbeJava.class with $("$JDK/bin/javac" -version 2>&1)"; exit 0; }
+if [ "$1" = "--build-only" ]; then
+	echo "Built $OUT/FinTSProbeJava.class with $("$JDK/bin/javac" -version 2>&1)"
+	exec "$JDK/bin/java" -cp "$OUT:$CP" FinTSProbeJava --self-test Tools/FinTSProbeJava/Dialogs 2>/dev/null
+fi
 exec "$JDK/bin/java" -cp "$OUT:$CP" FinTSProbeJava "$@"

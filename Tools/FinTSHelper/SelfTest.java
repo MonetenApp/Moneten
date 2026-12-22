@@ -354,6 +354,9 @@ final class SelfTest {
 
 		Out.secret("geheim42");
 		expect("PIN masked", Out.bank("PIN geheim42 sent"), "PIN ••• sent");
+		expect("the rest of an answer that hbci4java cannot read is left out", Out.bank("HIUPD:7:6:3+202051::280:12030000++erika77+1+EUR+Erika Mustermann'HNHBS:3:1+1'"), "(message content left out)");
+		expect("a segment without account data is left out too", Out.bank("Rest: HNHBS:3:1+1'"), "(message content left out)");
+		expect("the code of an order is no segment", Out.bank("FinTSHelper: account without jobs: type=1 allowed=HKUEB"), "FinTSHelper: account without jobs: type=1 allowed=HKUEB");
 		expect("text of the bank left out", Out.bank("Fehler 9942:PIN falsch, Konto DE02120300000000202051"), "Fehler 9942 PIN wrong");
 
 		PassportData data = new PassportData();

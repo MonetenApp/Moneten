@@ -63,7 +63,51 @@ The product registration number arrived on 11 November 2026. The FinTSProbe of i
 | DKB | A credit card allows no statement (HKKAZ, HKCAZ), only the card statement DKKKU | Send only DKKKU for an account that allows it and no statement, and take the balance from its answer (`jobs` and `card` in `Tools/FinTSHelper/FinTSHelper.java`) | None |
 | Banks with DKKKU | hbci4java 4.1.17 drops the field `finalized` of each card row, and a row that it cannot read, such as an original amount with three decimals, fails the whole dialog | `CardJob` leaves the answer DIKKU as raw data, and `cardRows` reads the rows from it: `finalized` N makes a row pending, and a row that does not read fails only the card | None yet |
 
+## Read the bank parameters without a login
+
+The probe asks a bank for its parameters in an anonymous dialog (issue #650). It needs no login and no PIN, only the product ID, which the first line takes from the login Keychain without showing it:
+
+```sh
+export FINTS_PRODUCT_ID="$(security find-generic-password -s 'Moneten FinTS product ID' -a moneten -w)"
+scripts/fints-probe-java.sh --anonymous --bank-code 12030000
+```
+
+It prints the name of the bank, the version of its parameters, the versions of each order that Moneten uses, and the TAN methods. The address comes from the bank directory. `--url https://...` takes its place, or stands alone when the directory knows the address. The probe says when the bank refuses the dialog, when it does not know the product ID (9078), and when nothing answers. A bank can refuse an anonymous dialog and still work with a login.
+
+## Record a dialog
+
+`--record DIR` writes the dialog as test data into a new file in `DIR`, without a login or with one:
+
+```sh
+scripts/fints-probe-java.sh --anonymous --bank-code 12030000 --record ~/fints-recordings
+scripts/fints-probe-java.sh --bank-code 12030000 --url https://... --user <login name> --record ~/fints-recordings
+```
+
+With a login, the probe asks for the PIN in the terminal and sends the orders of a refresh of the app. `DIR` belongs to the folder from which you start the script. It must lie outside every git checkout, and the probe makes it before it asks for the PIN, so that only you can read it and the file. The probe keeps the raw messages in memory only. It replaces every value at a place that it does not know to be safe with a placeholder, such as names, accounts, purposes, amounts, days, the PIN, and the TAN.
+
+These placeholders have one fixed length, so a recording does not tell the size of the value:
+
+- the PIN and the TAN: 8 X,
+- every amount, quantity, price, and rate: `1,00` or `1.00`,
+- every value at a place that the probe does not know: 8 X, or 1 for a number.
+
+What still shows is the shape of the dialog:
+
+- the codes: the segments, the return codes, the bank parameters, the currencies, the marks of debit and credit, and the kind of a booking, such as `SALA` for a salary or `STDO` for a standing order,
+- the number of accounts, transactions, and positions,
+- the length of a name, a purpose, an ID, and an account number.
+
+A recording enters the public repository only in this order:
+
+1. The person who recorded it reads the complete file. A value other than X, 1, a code, or a bank parameter must not be there. Report one in issue #650, without the value. Every amount must be `1,00` or `1.00`, and in a segment `HNSHA`, the PIN and the TAN must be exactly 8 X each. A name, a purpose, an ID, and an account number keep their length, so a row of X tells how long the value is. The codes stay, so a recording tells that an account got a salary, but not how much. Record another account when that is too much.
+2. That person agrees that the file becomes public.
+3. The file goes to `Tools/FinTSProbeJava/Dialogs/<bank>.txt`. `scripts/fints-probe-java.sh --build-only` replays it through the FinTS helper, writes the lines that the helper reads into `<bank>.lines`, and fails once. Read these lines too, and commit both files. From then on, CI fails when the helper reads the dialog in another way.
+
+`made-up.txt` in that folder is made up and no recording of a bank.
+
 ## Test plan for the bank runs of issue #11
+
+The recordings for the tests come from these runs: after a run, record the same access once with the probe ("Record a dialog" above).
 
 Each run takes a few minutes and contacts only the bank under test. It uses a debug build with a throwaway data folder, so it never touches the real database. The debug log holds no names, IBANs, account numbers, purposes, PINs, or TANs (`scripts/check-debug-log.sh` checks that), so its status lines can go into the issue.
 
