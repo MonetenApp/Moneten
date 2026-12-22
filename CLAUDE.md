@@ -29,7 +29,7 @@ swift run --disable-keychain ext test Extensions/Example Fixtures/example/fixtur
 scripts/perf-check.sh                              # UI performance scenarios in the Perf build; shows a window
 scripts/perf-check.sh switching 3                  # sidebar switches on 100,000 transactions, three rounds; not on CI
 scripts/check-alerts.sh                            # OK closes an alert of the main window for good, after scripts/build-app.sh debug; shows a window
-scripts/fints-probe-java.sh --build-only           # compiles the hbci4java probe, as CI does
+scripts/fints-probe-java.sh --build-only           # compiles the hbci4java probe and runs its self-test, as CI does
 scripts/update-test-feed.sh DIR 0.1.2:204 0.1.3:205   # a test feed signed with the test update key, for a Debug build with MONETEN_FEED_URL
 
 python3 scripts/check-docs.py                      # links, paths, data-model names, ADR index
@@ -78,7 +78,7 @@ How the parts work together:
 - **Parse at the edge.** Each parser and each connector turns raw data into `Domain` types. Code inside `Domain`, `Storage`, and the app trusts those types and does not check them again. An entry that cannot be read fails the whole file with its line, so nothing from the file is imported. Only the CSV parser skips a row without a date.
 - **Schema changes.** Add a new `registerMigration("vN")` at the end of `Sources/Storage/Schema.swift`. Never change a migration that has shipped. `Transaction` is stored in the table `bankTransaction`. The models are Codable GRDB records.
 - **Sync.** FinTS and extensions implement `BankConnector.refresh(_:_:)`, as finAPI will, and ask the user only through `SyncSession.ask(_:)`. `SyncState` is a pure state machine. Views read it and keep no flags of their own. The `deliver` closure of `SyncCoordinator` merges fetched data, `storeState` stores the new `AccessState` before the next work of the access starts, and `ended` stores the status of each account. The [design of add-account-refresh](openspec/changes/add-account-refresh/design.md) has the complete types and the dialog queue.
-- **FinTS.** [ADR 0014](docs/decisions/0014-fints-through-hbci4java.md) replaces HBCI4Swift with hbci4java in a helper process that talks JSON lines over a pipe. `FinTSConnector` runs the helper of `Tools/FinTSHelper`. `Tools/FinTSProbeJava` is the probe for bank tests (issue #11), and its `dependencies.lock` pins the jars of both and the JDK whose runtime ships in a release. The HBCI4Swift submodule and the Swift probe were removed in issue #107. A text that still names HBCI4Swift as the FinTS engine is out of date.
+- **FinTS.** [ADR 0014](docs/decisions/0014-fints-through-hbci4java.md) replaces HBCI4Swift with hbci4java in a helper process that talks JSON lines over a pipe. `FinTSConnector` runs the helper of `Tools/FinTSHelper`. `Tools/FinTSProbeJava` is the probe for bank tests (issue #11). It also reads the bank parameters without a login, and records a dialog, anonymized, that its self-test replays through the helper (issue #650). Never run it against a real bank. Its `dependencies.lock` pins the jars of both and the JDK whose runtime ships in a release. The HBCI4Swift submodule and the Swift probe were removed in issue #107. A text that still names HBCI4Swift as the FinTS engine is out of date.
 
 ### Debug harness
 

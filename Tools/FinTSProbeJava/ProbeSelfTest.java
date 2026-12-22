@@ -29,7 +29,7 @@ final class ProbeSelfTest {
 		if (!String.valueOf(expected).equals(String.valueOf(actual))) failures.add(name + "\n  expected " + expected + "\n  got      " + actual);
 	}
 
-	/// `dialogs` is the folder with the recordings and the lines that the helper reads from each.
+	/// `dialogs` is the folder with the recordings and the lines that a replay reads from each.
 	static void run(Path dialogs) throws Exception {
 		// hbci4java logs to System.out; the report of the checks goes to stdout alone.
 		PrintStream report = System.out;
@@ -370,24 +370,33 @@ final class ProbeSelfTest {
 		expect("an address without encryption", options("--anonymous", "--bank-code", "30330800", "--url", "http://bank.invalid/"), "--url must be an https address with a host");
 	}
 
-	/// Replays every dialog of `folder` and compares the lines of the helper with the file "<name>.jsonl" next to it. A
-	/// difference writes the new lines there and fails, so that the change shows in git.
+	/// Replays every dialog of `folder`, one with a login through the helper and an anonymous one through the probe, and
+	/// compares the lines with the file "<name>.lines" next to it. A difference writes the new lines there and fails, so that
+	/// the change shows in git.
 	static void replays(Path folder) throws Exception {
-		Path madeUp = folder.resolve("made-up.txt");
-		if (!Files.exists(madeUp)) {
-			Files.writeString(madeUp, Recorder.write("""
-				# A made-up dialog and no recording of a bank: Tools/FinTSProbeJava/MadeUpBank.java, anonymized as a recording.
-				# Delete this file and run scripts/fints-probe-java.sh --build-only to write it again.
-				""", recordLogin(new ArrayList<>(), new StringBuilder())));
+		String note = """
+			# A made-up dialog and no recording of a bank: Tools/FinTSProbeJava/MadeUpBank.java, anonymized as a recording.
+			# Delete this file and run scripts/fints-probe-java.sh --build-only to write it again.
+			""";
+		Path login = folder.resolve("made-up.txt"), anonymous = folder.resolve("made-up-anonymous.txt");
+		if (!Files.exists(login)) Files.writeString(login, Recorder.write(note, recordLogin(new ArrayList<>(), new StringBuilder())));
+		if (!Files.exists(anonymous)) {
+			Recorder recorder = new Recorder();
+			anonymousOutput(new MadeUpBank(MadeUpBank.Mode.ANSWERS)::answer, recorder);
+			Files.writeString(anonymous, Recorder.write(note, recorder.messages()));
 		}
 		try (Stream<Path> files = Files.list(folder)) {
 			for (Path file : files.filter(f -> f.toString().endsWith(".txt")).sorted().toList()) {
-				Path expected = Path.of(file.toString().replaceAll("\\.txt$", ".jsonl"));
-				String lines = String.join("\n", Replay.lines(Recorder.read(Files.readString(file)))) + "\n";
+				Path expected = Path.of(file.toString().replaceAll("\\.txt$", ".lines"));
+				List<Recorder.Message> messages = Recorder.read(Files.readString(file));
+				List<String> read = new ArrayList<>();
+				if (messages.stream().anyMatch(m -> m.text().contains("HNVSD"))) read = Replay.lines(messages);
+				else read.add(0, anonymousOutput(Replay.recorded(messages, read), null));
+				String lines = String.join("\n", read) + "\n";
 				checks++;
 				if (Files.exists(expected) && Files.readString(expected).equals(lines)) continue;
 				Files.writeString(expected, lines);
-				failures.add("the helper reads other lines from " + file + ", see git diff " + expected);
+				failures.add("other lines come from " + file + ", see git diff " + expected);
 			}
 		}
 	}
