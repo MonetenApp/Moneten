@@ -62,6 +62,7 @@ final class ProbeSelfTest {
 		amounts();
 		recordingFile();
 		refusedConnections();
+		withoutTerminal();
 		Replay.install();
 		recordedLogin();
 		lengthOfSecrets();
@@ -522,6 +523,18 @@ final class ProbeSelfTest {
 			expect("connections of " + name + " without the made-up bank", attempts, List.of());
 			expect("the error of " + name + " without the made-up bank", error[0], SelfTest.NOT_ALLOWED);
 		});
+	}
+
+	/// An agent or a script that starts the probe has no terminal, and reaches no bank (issue #668). The probe runs as a
+	/// process of its own, because `main` ends it. The host does not exist, and the proxy is a closed port of this Mac.
+	static void withoutTerminal() throws Exception {
+		ProcessBuilder probe = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=9",
+			"-cp", System.getProperty("java.class.path"), "FinTSProbeJava", "--anonymous", "--bank-code", MadeUpBank.CODE, "--url", "https://bank.invalid/fints");
+		probe.environment().put("FINTS_PRODUCT_ID", MadeUpBank.PRODUCT);
+		Process process = probe.redirectInput(new File("/dev/null")).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+		String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+		expect("the anonymous mode without a terminal", process.waitFor() + " " + output,
+			"1 FinTSProbeJava: run the probe in a terminal: only a person may start it, so it opened no connection");
 	}
 
 	static void anonymousDialog() throws Exception {
