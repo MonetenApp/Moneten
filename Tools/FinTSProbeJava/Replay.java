@@ -116,6 +116,18 @@ final class Replay {
 		return null;
 	}
 
+	/// Starts hbci4java as `FinTSHelper.run` does, for a dialog with `bank`.
+	static void start(FinTSHelper.Callback callback) {
+		callback.host = "replay.invalid/fints";
+		callback.port = 443;
+		Properties props = new Properties();
+		props.setProperty("log.loglevel.default", "3");
+		props.setProperty("client.product.name", "replay");
+		props.setProperty("client.product.version", "1");
+		props.setProperty("client.passport.PinTan.init", "1");
+		HBCIUtils.init(props, callback);
+	}
+
 	/// The lines that the helper sends to the app when it refreshes every account of the recorded login. The lines
 	/// "alive" are left out, and the passport in "state", which holds the time of the run.
 	static List<String> lines(List<Recorder.Message> messages) {
@@ -147,14 +159,7 @@ final class Replay {
 				}
 			}
 		};
-		callback.host = "replay.invalid/fints";
-		callback.port = 443;
-		Properties props = new Properties();
-		props.setProperty("log.loglevel.default", "3");
-		props.setProperty("client.product.name", "replay");
-		props.setProperty("client.product.version", "1");
-		props.setProperty("client.passport.PinTan.init", "1");
-		HBCIUtils.init(props, callback);
+		start(callback);
 		FinTSHelper.Passport.loaded = null;
 		FinTSHelper.Passport.user = user;
 		try {
