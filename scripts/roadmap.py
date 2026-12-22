@@ -11,6 +11,9 @@ import subprocess
 IDEAS = [
 	"Sync between your Macs through iCloud.",
 	"An app for iPhone and iPad that reuses the `Domain`, `Storage`, and connector packages.",
+	"A forecast of the account balance from recurring transactions and scheduled payments.",
+	"A list of subscriptions and contracts that the app finds in recurring transactions.",
+	"A yearly overview of investment income for the tax return, with dividends, interest, and withheld tax.",
 ]
 
 
