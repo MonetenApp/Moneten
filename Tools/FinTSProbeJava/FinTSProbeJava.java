@@ -447,7 +447,11 @@ public class FinTSProbeJava {
 			for (String key : status.getData().stringPropertyNames()) {
 				if (key.startsWith("BPD.")) parameters.setProperty(key.substring(4), status.getData().getProperty(key));
 			}
-			new HBCIDialogEnd(HBCIDialogEnd.Flag.ACCEPT_ERROR).execute(dialog);
+			try {
+				new HBCIDialogEnd(HBCIDialogEnd.Flag.ACCEPT_ERROR).execute(dialog);
+			} catch (RuntimeException e) {
+				// The parameters are here, and the bank ends an idle dialog itself.
+			}
 			if (parameters.isEmpty()) {
 				System.out.println("The bank took the anonymous dialog but sent no bank parameters.");
 				return false;

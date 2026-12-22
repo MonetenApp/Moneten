@@ -328,6 +328,12 @@ final class ProbeSelfTest {
 		Replay.Bank replay = Replay.recorded(recorder.messages(), new ArrayList<>());
 		expect("an anonymous recording gives the same versions", anonymousOutput(replay, null).replaceAll("Bank: X+", "Bank: Musterbank eG"), output);
 
+		MadeUpBank once = new MadeUpBank(MadeUpBank.Mode.ANSWERS);
+		int[] asked = {0};
+		expect("the parameters stay when the end of the dialog fails", anonymousOutput(request -> {
+			if (asked[0]++ > 0) throw new ConnectException("Connection refused");
+			return once.answer(request);
+		}, null), output);
 		expect("a refusal", anonymousOutput(new MadeUpBank(MadeUpBank.Mode.REFUSES)::answer, null),
 			"false: The bank refuses the anonymous dialog: 9800 dialog aborted; 9210 (text of the bank left out)");
 		expect("an unknown product ID", anonymousOutput(new MadeUpBank(MadeUpBank.Mode.UNKNOWN_PRODUCT)::answer, null),
