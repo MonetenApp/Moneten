@@ -93,6 +93,11 @@ final class OrdersSelfTest {
 		expect("a subnumber of the account data goes with the card", refresh(subaccount, CARD + "/01") + " " + String.join(" & ", subaccount.orders.stream().limit(1).toList()),
 			CARD + "/01 -987.65 5 rows HKKKU:1+::" + CARD + ":01:280:12030000+" + CARD + "+01+20261001");
 
+		MadeUpBank named = withCard("HKSAL", "HKKKU");
+		expect("a card with HKSAL and HKKKU", refresh(named, CARD), "HKSAL:6, " + CARD + " -46.12 5 rows");
+		named.answering = Map.of(CARD, "01");
+		expect("a balance of another subaccount fails the card", refresh(named, CARD), "HKSAL:6, " + CARD + " fails: sameAccount");
+
 		// The rows of HIKKU have other texts than those of DIKKU and no ID that both share, so a card that changes from one
 		// to the other would store every transaction twice.
 		MadeUpBank both = withCard("DKKKU", "HKKKU", "HKKKS");

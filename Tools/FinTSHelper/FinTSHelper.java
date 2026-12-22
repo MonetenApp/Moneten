@@ -60,6 +60,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -98,6 +99,7 @@ import org.kapott.hbci.exceptions.HBCI_Exception;
 import org.kapott.hbci.exceptions.ProcessException;
 import org.kapott.hbci.manager.BankInfo;
 import org.kapott.hbci.manager.HBCIHandler;
+import org.kapott.hbci.manager.HBCIUser;
 import org.kapott.hbci.manager.HBCIUtils;
 import org.kapott.hbci.manager.HBCIUtilsInternal;
 import org.kapott.hbci.manager.HBCIVersion;
@@ -429,9 +431,30 @@ public class FinTSHelper {
 		/// the version of the hbci4java that read them.
 		private static final String READ_AT = "_lastupdate", READ_BY = "_moneten_hbci4java";
 
-		/// The IBANs that the bank sent, by the account number. hbci4java drops an IBAN of the SEPA account data without a
-		/// BIC as soon as the bank sends its account data again, and it asks for the SEPA account data only once.
+		/// The IBANs that the bank sent, by the account (`key`), and the BICs by their IBAN. hbci4java loses both with the
+		/// next account data, and it asks for the SEPA account data only once.
 		final Map<List<String>, String> ibans = new HashMap<>();
+		final Map<String, String> bics = new HashMap<>();
+
+		/// The state holds this property since the helper places the IBANs of the SEPA account data itself. With a dot and an
+		/// IBAN behind it, it holds the account for which an earlier build listed this IBAN.
+		static final String PLACED = "_ibansPlaced";
+
+		/// The account (`key`) for which an earlier build listed an IBAN, by the IBAN (`forgetMisplacedIBANs`).
+		final Map<String, String> listedFor = new HashMap<>();
+
+		/// The accounts that the SEPA account data names for an IBAN (`owner`), also those that the account data does not list. The
+		/// bank sends it only once, so the state keeps them.
+		static final String OWNERS = "_ibansOwners.";
+		final Map<String, String> owners = new HashMap<>();
+
+		/// The version of the bank parameters with which the bank refused the SEPA account data. Each request takes a login of
+		/// its own, which can ask for a TAN, so only a setup or other bank parameters ask again (`askAgain`).
+		static final String REFUSED = "_ibansRefused";
+		private String refused;
+
+		/// The state of an earlier build waits for the SEPA account data, and the bank sent it.
+		private boolean healing, answered;
 
 		/// Whether the rules of the server (`tanRules`) replace what its parameters say about a TAN. The probe turns them off
 		/// to show and to follow what the bank says.
@@ -439,6 +462,16 @@ public class FinTSHelper {
 
 		Passport() {
 			super("PinTan");
+			Properties upd = getUPD();
+			if (upd == null) return;
+			for (String name : upd.stringPropertyNames()) {
+				if (name.startsWith(PLACED + ".")) listedFor.put(name.substring(PLACED.length() + 1), upd.getProperty(name));
+				if (name.startsWith(OWNERS)) owners.put(name.substring(OWNERS.length()), upd.getProperty(name));
+			}
+			refused = upd.getProperty(REFUSED);
+			if (!getBPDVersion().equals(refused)) askAgain();
+			if (upd.getProperty(PLACED) == null && upd.getProperty(HBCIUser.UPD_KEY_FETCH_SEPAINFO) != null) forgetMisplacedIBANs(upd);
+			healing = !listedFor.isEmpty() && upd.getProperty(HBCIUser.UPD_KEY_FETCH_SEPAINFO) == null;
 		}
 
 		/// All parameters of the bank come through here: the ones of the state, of an anonymous dialog, and of a login, which
@@ -449,30 +482,146 @@ public class FinTSHelper {
 			super.setBPD(bpd);
 		}
 
-		/// Notes the IBANs of the account data, and puts a noted one back into an account that lost it. An IBAN that the
-		/// bank sends stays. Only an IBAN and an account number that the account data has once count, because a bank can list
-		/// two accounts with one number, and hbci4java copies an IBAN to every entry with the number.
+		/// Asks for the SEPA account data again that the bank refused for a state of an earlier build.
+		void askAgain() {
+			if (refused == null) return;
+			refused = null;
+			getUPD().remove(HBCIUser.UPD_KEY_FETCH_SEPAINFO);
+			healing = true;
+		}
+
+		private static String info(int index) {
+			return HBCIUtilsInternal.withCounter("KInfo", index);
+		}
+
+		/// Heals a state of an earlier build, in which hbci4java gave the IBANs of the SEPA account data to the first account
+		/// with the number (issue #656). When accounts share a number and one got its IBAN that way, they lose their IBANs, and
+		/// the dialog that asks for the SEPA account data again also brings the account data (`takeAccountData`).
+		private void forgetMisplacedIBANs(Properties upd) {
+			List<Konto> accounts = List.of(getAccounts());
+			List<Integer> shared = new ArrayList<>();
+			for (int i = 0; i < accounts.size(); i++) {
+				Konto k = accounts.get(i);
+				if (accounts.stream().anyMatch(o -> o != k && sameNumber(o, k))) shared.add(i);
+			}
+			if (shared.stream().noneMatch(i -> present(upd.getProperty(info(i) + ".KTV.iban")))) return;
+			for (int i : shared) {
+				Konto k = accounts.get(i);
+				if (present(k.iban)) listedFor.putIfAbsent(electronic(k.iban), key(k).toString());
+				for (String part : new String[] {".iban", ".KTV.iban", ".KTV.bic"}) upd.remove(info(i) + part);
+			}
+			upd.remove(HBCIUser.UPD_KEY_FETCH_SEPAINFO);
+			upd.setProperty("UPA.version", "0");
+		}
+
+		/// Takes the account data from an answer that has it. hbci4java ignores it in the dialog for the SEPA account data. In a
+		/// login it takes it after this, and copies the IBAN of the first account with a number to the others. It finds none
+		/// here, because `keepIBANs` puts the IBANs back later.
+		private void takeAccountData(Properties answer) {
+			if (getUPD() == null || answer.getProperty("UPD.KInfo.KTV.number") == null) return;
+			Properties next = new Properties();
+			for (String name : answer.stringPropertyNames()) if (name.startsWith("UPD.")) next.setProperty(name.substring(4), answer.getProperty(name));
+			for (String name : getUPD().stringPropertyNames()) {
+				if (name.startsWith("_") || name.equals(HBCIUser.UPD_KEY_TANMEDIA)) next.setProperty(name, getUPD().getProperty(name));
+			}
+			setUPD(next);
+		}
+
+		/// Gives an IBAN of an earlier build back to the account for which it was listed, when no account has it after the
+		/// login, unless the SEPA account data named another owner. The app may know the account by this IBAN.
+		void keepListedIBANs() {
+			List<Konto> accounts = List.of(getAccounts());
+			for (Konto k : accounts) {
+				for (Map.Entry<String, String> listed : listedFor.entrySet()) {
+					String iban = listed.getKey();
+					if (present(k.iban) || !listed.getValue().equals(key(k).toString()) || !securities(k) && (namesOther(iban, k) || ownedByOther(iban, k, owners))) continue;
+					if (accounts.stream().noneMatch(o -> iban.equals(electronic(o.iban)))) ibans.put(key(k), iban);
+				}
+			}
+			keepIBANs();
+		}
+
+		/// Notes the IBANs and the BICs of the account data, and puts a noted one back into an account that lost it. An IBAN
+		/// that the bank sends stays. An IBAN that the account data has twice does not count. Of two accounts that nothing tells
+		/// apart, only the first one counts.
 		void keepIBANs() {
 			Properties upd = getUPD();
 			if (upd == null) return;
-			List<String> accounts = new ArrayList<>(), sent = new ArrayList<>();
-			List<List<String>> keys = new ArrayList<>();
-			for (int i = 0; upd.getProperty(HBCIUtilsInternal.withCounter("KInfo", i) + ".KTV.number") != null; i++) {
-				String info = HBCIUtilsInternal.withCounter("KInfo", i), account = info + ".KTV.";
-				List<String> key = new ArrayList<>();
-				for (String part : new String[] {"KIK.country", "KIK.blz", "number", "subnumber"}) key.add(upd.getProperty(account + part, ""));
-				accounts.add(account);
-				keys.add(key);
-				sent.add(present(upd.getProperty(account + "iban")) ? upd.getProperty(account + "iban") : upd.getProperty(info + ".iban", ""));
-			}
-			for (int i = 0; i < keys.size(); i++) {
+			Konto[] accounts = getAccounts();
+			List<List<String>> keys = java.util.Arrays.stream(accounts).map(FinTSHelper::key).toList();
+			List<String> sent = java.util.Arrays.stream(accounts).map(k -> present(k.iban) ? k.iban : "").toList();
+			for (int i = 0; i < accounts.length; i++) {
 				String iban = sent.get(i), noted = ibans.get(keys.get(i));
-				if (Collections.frequency(keys, keys.get(i)) > 1) continue;
-				if (present(iban)) {
-					if (Collections.frequency(sent, iban) == 1) ibans.put(keys.get(i), iban);
-				} else if (noted != null && !sent.contains(noted)) {
-					upd.setProperty(accounts.get(i) + "iban", noted);
+				if (keys.indexOf(keys.get(i)) == i) {
+					if (present(iban)) {
+						if (Collections.frequency(sent, iban) == 1) ibans.put(keys.get(i), iban);
+					} else if (noted != null && !sent.contains(noted)) {
+						upd.setProperty(info(i) + ".KTV.iban", noted);
+						iban = noted;
+					}
 				}
+				if (!present(iban)) continue;
+				if (present(accounts[i].bic)) bics.put(iban, accounts[i].bic);
+				else if (bics.containsKey(iban)) upd.setProperty(info(i) + ".KTV.bic", bics.get(iban));
+			}
+		}
+
+		/// Gives the IBANs of the SEPA account data in `answer` to their accounts (`sepaEntry`), in place of hbci4java, which
+		/// ignores the subnumber. An IBAN of the account data stays.
+		private void placeIBANs(Properties answer) {
+			Properties upd = getUPD();
+			Set<List<String>> entries = new LinkedHashSet<>();
+			for (int i = 0; ; i++) {
+				String entry = HBCIUtilsInternal.withCounter("SEPAInfoRes1.Acc", i), sepa = answer.getProperty(entry + ".sepa");
+				if (!present(sepa)) break;
+				List<String> values = new ArrayList<>();
+				for (String part : new String[] {".KIK.country", ".KIK.blz", ".number", ".subnumber", ".iban", ".bic"}) values.add(answer.getProperty(entry + part, ""));
+				if (sepa.equals("N")) values.set(4, "");
+				entries.add(values);
+			}
+			// hbci4java reads the entries up to the first one without this value.
+			answer.remove("SEPAInfoRes1.Acc.sepa");
+			if (upd == null || entries.isEmpty()) return;
+			answered = true;
+			List<Konto> listed = entries.stream().map(values -> {
+				Konto k = new Konto(values.get(0), values.get(1), values.get(2), values.get(3));
+				k.iban = values.get(4);
+				k.bic = values.get(5);
+				return k;
+			}).toList();
+			for (Konto k : listed) {
+				if (!present(k.iban)) continue;
+				owners.merge(electronic(k.iban), owner(k), (a, b) -> a + " " + b);
+				if (present(k.bic)) bics.put(k.iban, k.bic);
+			}
+			List<Konto> accounts = List.of(getAccounts());
+			for (int i = 0; i < accounts.size(); i++) {
+				// `keepListedIBANs` gave it back while the bank did not answer.
+				String before = upd.getProperty(info(i) + ".KTV.iban");
+				if (before == null || !listedFor.containsKey(before) || present(upd.getProperty(info(i) + ".iban"))) continue;
+				upd.remove(info(i) + ".KTV.iban");
+				ibans.remove(key(accounts.get(i)));
+			}
+			for (int i = 0; i < accounts.size(); i++) {
+				Konto own = sepaEntry(accounts.get(i), accounts, listed, listedFor, owners);
+				if (own == null) continue;
+				if (present(upd.getProperty(info(i) + ".iban"))) continue;
+				upd.remove(info(i) + ".KTV.iban");
+				ibans.put(key(accounts.get(i)), own.iban);
+			}
+			keepIBANs();
+		}
+
+		/// Ends the block of an account with the IBAN of another subaccount, because the setup showed the user which account has
+		/// the IBAN. An empty text in `listedFor` still says that another request for this account comes first. The block stays
+		/// for an IBAN of an account that the account data does not list.
+		void endHealing(Konto[] accounts) {
+			for (String iban : List.copyOf(listedFor.keySet())) {
+				String before = listedFor.get(iban);
+				Konto holder = java.util.Arrays.stream(accounts).filter(k -> iban.equals(electronic(k.iban))).findFirst().orElse(null);
+				if (holder == null && java.util.Arrays.stream(accounts).anyMatch(k -> before.equals(key(k).toString()) && ownedByOther(iban, k, owners))) continue;
+				if (holder != null && before.equals(key(holder).toString())) listedFor.remove(iban);
+				else listedFor.put(iban, "");
 			}
 		}
 
@@ -611,7 +760,13 @@ public class FinTSHelper {
 		@Override
 		public void onDialogEvent(DialogEvent event, DialogContext ctx) {
 			// Before hbci4java replaces the account data with the ones of the answer.
-			if (event == DialogEvent.MSG_SENT) keepIBANs();
+			if (event == DialogEvent.MSG_SENT) {
+				keepIBANs();
+				if (ctx.getMsgStatus().getData() != null) {
+					takeAccountData(ctx.getMsgStatus().getData());
+					placeIBANs(ctx.getMsgStatus().getData());
+				}
+			}
 			// Recorded before hbci4java handles the answer, because a change of the method throws there.
 			if (event == DialogEvent.MSG_SENT && present(ctx.getDialogId()) && !"0".equals(ctx.getDialogId())) open = ctx;
 			if (event == DialogEvent.JOBS_CREATED) jobsSent = true;
@@ -654,6 +809,15 @@ public class FinTSHelper {
 
 		PassportData data() {
 			keepIBANs();
+			if (getUPD() != null) {
+				getUPD().keySet().removeIf(name -> name.toString().startsWith("_ibans"));
+				getUPD().setProperty(PLACED, "true");
+				listedFor.forEach((iban, account) -> getUPD().setProperty(PLACED + "." + iban, account));
+				owners.forEach((iban, accounts) -> getUPD().setProperty(OWNERS + iban, accounts));
+				// hbci4java notes the request also when the bank refused it. The login can have read new bank parameters before it.
+				if (healing && !answered) refused = getBPDVersion();
+				if (refused != null) getUPD().setProperty(REFUSED, refused);
+			}
 			PassportData d = new PassportData();
 			d.country = getCountry();
 			d.blz = getBLZ();
@@ -1738,6 +1902,155 @@ public class FinTSHelper {
 		return "0".repeat(Math.max(0, 10 - number.length())) + number;
 	}
 
+	/// What tells the accounts of a login apart, with the currency last. A securities account can have the number of the giro
+	/// account that belongs to it.
+	static List<String> key(Konto k) {
+		return List.of(String.valueOf(k.country), String.valueOf(k.blz), String.valueOf(k.number), present(k.subnumber) ? k.subnumber : "", securities(k) ? "securities" : "",
+			currency(k.curr));
+	}
+
+	/// A currency code, or the euro, which the app takes for an account without one.
+	private static String currency(String code) {
+		return present(code) ? code.trim().toUpperCase(java.util.Locale.ROOT) : "EUR";
+	}
+
+	/// Whether two accounts have one number and one subnumber in two currencies, so that an order by the number names both.
+	static boolean differInCurrency(Konto a, Konto b) {
+		return !securities(a) && !securities(b) && sameNumber(a, b) && subnumber(a).equals(subnumber(b)) && !currency(a.curr).equals(currency(b.curr));
+	}
+
+	/// Fails an account when the bank answers for another account with its number: when `balance`, the answer to the order for
+	/// the balance, names another subaccount, or when an amount is in another currency than the one of the account.
+	static Map<String, Object> checkAccount(Map<String, Object> result, HBCIJob balance, Konto k, Konto[] accounts) {
+		String named = balance == null ? null : balance.getJobResult().getResultData().getProperty("content.KTV.subnumber");
+		if (otherSubaccount(named, k)) throw new Failure("sameAccount", null, "The bank sent the data of another subaccount.");
+		if (java.util.Arrays.stream(accounts).noneMatch(o -> differInCurrency(o, k))) return result;
+		List<Object> amounts = new ArrayList<>();
+		amounts.add(result.get("balance"));
+		if (result.get("transactions") instanceof Map<?, ?> transactions) amounts.addAll((List<?>) transactions.get("rows"));
+		for (Object amount : amounts) {
+			if (amount instanceof Map<?, ?> m && present(string(m, "currency")) && !currency(string(m, "currency")).equals(currency(k.curr))) {
+				throw new Failure("sameAccount", null, "The bank sent the data of the account in another currency.");
+			}
+		}
+		return result;
+	}
+
+	static boolean sameNumber(Konto a, Konto b) {
+		return java.util.Objects.equals(a.country, b.country) && java.util.Objects.equals(a.blz, b.blz) && tenDigits(a).equals(tenDigits(b));
+	}
+
+	/// The subnumber without leading zeros, so that "1" is "01" and "0" is "00", or an empty text.
+	private static String subnumber(Konto k) {
+		return subnumber(k.subnumber);
+	}
+
+	private static String subnumber(String subnumber) {
+		return present(subnumber) ? subnumber.trim().replaceFirst("^0+(?=[0-9])", "") : "";
+	}
+
+	/// Whether two subnumbers without leading zeros name one account. The main account has the subnumber 0 or none.
+	private static boolean sameSubnumber(String a, String b) {
+		return a.equals(b) || (a + b).equals("0");
+	}
+
+	/// Whether the bank names another subaccount than `k` with the subnumber `named`. A subnumber that is no number can be
+	/// another way to write it.
+	private static boolean otherSubaccount(String named, Konto k) {
+		String own = subnumber(k), other = subnumber(named);
+		return !other.isEmpty() && !sameSubnumber(own, other) && (own + other).matches("[0-9]+");
+	}
+
+	/// The account of an entry of HISPA as `Passport.owners` keeps it.
+	private static String owner(Konto e) {
+		return tenDigits(e) + "/" + subnumber(e);
+	}
+
+	/// Whether the SEPA account data named another account than `k` for the IBAN, and not `k` too.
+	private static boolean ownedByOther(String iban, Konto k, Map<String, String> owners) {
+		String named = owners.get(electronic(iban));
+		if (named == null) return false;
+		boolean other = false;
+		for (String owner : named.split(" ")) {
+			String[] parts = owner.split("/", 2);
+			boolean number = parts[0].equals(tenDigits(k));
+			if (number && sameSubnumber(parts[1], subnumber(k))) return false;
+			other |= !number || otherSubaccount(parts[1], k);
+		}
+		return other;
+	}
+
+	/// The subnumber that a German IBAN holds behind the account number of `k`, or an empty text. Some banks write it there.
+	private static String subnumber(String iban, Konto k) {
+		if (iban == null || !iban.matches("DE[0-9]{20}") || !iban.startsWith(String.valueOf(k.blz), 4)) return "";
+		String number = tenDigits(k).replaceFirst("^0+", ""), account = iban.substring(12).replaceFirst("^0+", "");
+		return account.length() == number.length() + 2 && account.startsWith(number) ? account.substring(number.length()).replaceFirst("^0", "") : "";
+	}
+
+	/// The entry of the SEPA account data (HISPA) with the IBAN of the account `k` of the account data, or null.
+	///
+	/// The subnumber names the account. An IBAN without one, or with several, is the one of the subaccount whose subnumber the
+	/// IBAN holds, or else of the main account when it holds the account number. Any other IBAN goes to the only account that
+	/// no other entry names, and stays out when there are several. A securities account needs no IBAN and leaves no doubt about
+	/// the one of another account.
+	///
+	/// Accounts with one number and subnumber stay apart, because the app knows an account by its IBAN or its number. The only
+	/// IBAN goes to the account in euro, because SEPA payments are in euro. Otherwise the first account gets the last IBAN, as
+	/// in hbci4java, and `checkAccount` stops a wrong currency. An IBAN that an earlier build listed for a securities account
+	/// or for another one of these accounts (`listedFor`) stays there.
+	static Konto sepaEntry(Konto k, List<Konto> accounts, List<Konto> sepa, Map<String, String> listedFor, Map<String, String> owners) {
+		if (securities(k)) return null;
+		List<Konto> same = accounts.stream().filter(o -> !securities(o) && sameNumber(o, k)).toList();
+		// An entry without an IBAN says nothing when it can be the one of a securities account or of an account in another currency.
+		List<Konto> listed = sepa.stream().filter(e -> sameNumber(e, k) && !ownedByOther(e.iban, k, owners) && (present(e.iban) || accounts.stream().noneMatch(o -> securities(o) && sameNumber(o, k)
+			&& subnumber(o).equals(subnumber(e))) && same.stream().filter(o -> sameSubnumber(subnumber(o), subnumber(e))).count() < 2)).toList();
+		String own = subnumber(k);
+		boolean alone = same.stream().allMatch(o -> subnumber(o).equals(own));
+		List<Konto> ownEntries = entries(own, same, listed), found = ownEntries;
+		if (alone ? found.size() < same.size() : found.isEmpty() && same.stream().allMatch(o -> subnumber(o).equals(own) || !entries(subnumber(o), same, listed).isEmpty())) {
+			// An IBAN of a main account that the account data does not have is one of the others.
+			boolean main = same.stream().anyMatch(o -> sameSubnumber(subnumber(o), ""));
+			found = listed.stream().filter(e -> ownEntries.contains(e) || named(e, listed) == null || !main && "".equals(named(e, listed))).toList();
+			if (!alone && found.stream().map(e -> e.iban).distinct().count() > 1) return null;
+		}
+		if (found.isEmpty() && listed.size() == 1 && alone
+			&& !(own.matches("[0-9]+") && named(listed.get(0), listed).matches("[0-9]+"))) found = listed;
+		found = found.stream().filter(e -> present(e.iban)).toList();
+		if (found.stream().anyMatch(e -> !namesOther(e.iban, k))) found = found.stream().filter(e -> !namesOther(e.iban, k)).toList();
+		if (found.isEmpty()) return null;
+		for (Konto e : found) {
+			String before = listedFor.get(electronic(e.iban));
+			for (Konto o : accounts) {
+				if (key(o).toString().equals(before) && (securities(o) || subnumber(o).equals(own))) return o == k ? e : null;
+			}
+		}
+		List<Konto> twins = same.stream().filter(o -> subnumber(o).equals(own)).toList();
+		Konto owner = found.size() > 1 ? twins.get(0) : twins.stream().filter(o -> currency(o.curr).equals("EUR")).findFirst().orElse(twins.get(0));
+		return owner == k ? found.get(found.size() - 1) : null;
+	}
+
+	/// The entries of HISPA for `subnumber`. "0" is no subnumber when no account and no entry tells the two apart.
+	private static List<Konto> entries(String subnumber, List<Konto> same, List<Konto> listed) {
+		List<Konto> found = listed.stream().filter(e -> subnumber.equals(named(e, listed))).toList();
+		String other = subnumber.isEmpty() ? "0" : "";
+		if (!found.isEmpty() || !sameSubnumber(subnumber, other) || same.stream().anyMatch(o -> subnumber(o).equals(other))) return found;
+		return listed.stream().filter(e -> other.equals(named(e, listed))).toList();
+	}
+
+	/// The subnumber that an entry of HISPA names, itself or with its IBAN, or null when nothing tells it.
+	private static String named(Konto e, List<Konto> listed) {
+		boolean one = !present(e.iban) || listed.stream().filter(o -> e.iban.equals(o.iban)).map(FinTSHelper::subnumber).distinct().count() == 1;
+		if (one && !subnumber(e).isEmpty()) return subnumber(e);
+		String held = subnumber(e.iban, e);
+		return !held.isEmpty() || !present(e.iban) || fits(e.iban, e) ? held : null;
+	}
+
+	/// Whether the IBAN holds the subnumber of another subaccount than `k`.
+	private static boolean namesOther(String iban, Konto k) {
+		String named = subnumber(iban, k);
+		return !named.isEmpty() && !sameSubnumber(named, subnumber(k));
+	}
+
 	/// An IBAN without spaces and in capitals, as the bank sends it.
 	private static String electronic(String iban) {
 		return iban == null ? null : iban.replaceAll("\\s", "").toUpperCase(java.util.Locale.ROOT);
@@ -1747,7 +2060,8 @@ public class FinTSHelper {
 	/// the number and the subnumber as "number/subnumber" or the number alone, or by an IBAN that the bank no longer sends.
 	enum Name { IBAN, NUMBER, LOST_IBAN }
 
-	/// The accounts that `id` names in the way `name`. A lost IBAN names the only account without an IBAN that it fits.
+	/// The accounts that `id` names in the way `name`. A lost IBAN is one that no account has. It names the account
+	/// without an IBAN that it fits, and none when it fits several subaccounts.
 	static List<Konto> named(Konto[] accounts, String id, Name name) {
 		String wanted = id.replace(" ", ""), iban = electronic(id);
 		int slash = wanted.indexOf('/');
@@ -1755,23 +2069,34 @@ public class FinTSHelper {
 		List<Konto> named = java.util.Arrays.stream(accounts).filter(k -> switch (name) {
 			case IBAN -> wanted.equalsIgnoreCase(k.iban);
 			case NUMBER -> number.equals(text(k.number)) && java.util.Objects.equals(subnumber, text(k.subnumber));
-			case LOST_IBAN -> !present(k.iban) && iban.startsWith("DE") && fits(iban, k);
+			case LOST_IBAN -> !present(k.iban) && !securities(k) && iban.startsWith("DE") && fits(iban, k)
+				&& java.util.Arrays.stream(accounts).noneMatch(o -> iban.equalsIgnoreCase(o.iban));
 		}).toList();
-		return name == Name.LOST_IBAN && named.size() > 1 ? List.of() : named;
+		return name == Name.LOST_IBAN && named.stream().map(k -> key(k).subList(0, 5)).distinct().count() > 1 ? List.of() : named;
 	}
 
 	/// The account of each request, or null. It reads the accounts as the bank listed them, before any of them gets an
 	/// IBAN of the app, and first gives every request the account that it names most directly, so the order of the requests
 	/// and of the accounts changes nothing. No two requests get one account, because the app would store its transactions in
-	/// both.
-	static Konto[] resolve(Konto[] accounts, List<?> requested) {
+	/// both. `listedFor` holds the account for which an earlier build listed an IBAN, and the IBAN names no other one. After the
+	/// setup it names the account that has it when no other request does (`endHealing`). Of
+	/// accounts that differ in the currency, a request names the one in the currency of the account in the app.
+	static Konto[] resolve(Konto[] accounts, List<?> requested, Map<String, String> listedFor) {
 		Konto[] found = new Konto[requested.size()];
 		for (Name name : Name.values()) {
 			for (int i = 0; i < found.length; i++) {
 				if (found[i] != null) continue;
 				Map<?, ?> request = (Map<?, ?>) requested.get(i);
-				List<Konto> free = named(accounts, string(request, "id"), name).stream()
-					.filter(k -> java.util.Arrays.stream(found).noneMatch(f -> f == k)).toList();
+				String listed = listedFor.get(electronic(string(request, "id"))), currency = string(request, "currency");
+				boolean last = "".equals(listed);
+				if (last && name != Name.LOST_IBAN) continue;
+				List<Konto> free = named(accounts, string(request, "id"), last ? Name.IBAN : name).stream()
+					.filter(k -> java.util.Arrays.stream(found).noneMatch(f -> f == k) && (listed == null || last || listed.equals(key(k).toString()))
+						&& (currency == null || currency(currency).equals(currency(k.curr)) || java.util.Arrays.stream(accounts).noneMatch(o -> differInCurrency(o, k)))).toList();
+				// The app knows an account by its IBAN when the earlier build listed one, so the number names the other one, such as
+				// the securities account of a giro account.
+				List<Konto> others = free.stream().filter(k -> !listedFor.containsValue(key(k).toString())).toList();
+				if (!others.isEmpty()) free = others;
 				found[i] = only(free, electronic(string(request, "iban")));
 			}
 		}
@@ -1787,26 +2112,13 @@ public class FinTSHelper {
 		return same.stream().map(k -> text(k.iban)).distinct().count() == 1 ? same.get(0) : null;
 	}
 
-	/// Takes the IBAN of an account that its request names by the number when another entry has the same IBAN. hbci4java
-	/// copies the IBAN and the BIC of one entry to every entry with its number, also to a subaccount or an account in another
-	/// currency, so the IBAN can belong to the other one. The order of a securities account names it by the number anyway.
-	static void dropCopiedIBANs(Konto[] accounts, Konto[] resolved, List<?> requested) {
-		List<Konto> copied = new ArrayList<>();
-		for (int i = 0; i < resolved.length; i++) {
-			Konto k = resolved[i];
-			if (k == null || !present(k.iban) || securities(k) || k.iban.equalsIgnoreCase(electronic(string((Map<?, ?>) requested.get(i), "id")))) continue;
-			if (java.util.Arrays.stream(accounts).anyMatch(o -> o != k && k.iban.equalsIgnoreCase(o.iban))) copied.add(k);
-		}
-		for (Konto k : copied) k.iban = null;
-	}
-
-	/// Gives an account without an IBAN the one that the app knows, or the one of its ID, when it fits this account and no
-	/// other one. Two entries with one account number, also as subaccounts, leave open which one the IBAN names.
+	/// Gives an account without an IBAN the one that the app knows when it fits this account and no other one. Two
+	/// entries with one account number, also as subaccounts, leave open which one the IBAN names.
 	static void useKnownIBAN(Konto[] accounts, Konto k, String... known) {
 		for (String value : known) {
 			String iban = electronic(value);
 			if (!present(k.iban) && fits(iban, k) && java.util.Arrays.stream(accounts).noneMatch(
-				o -> o != k && (iban.equalsIgnoreCase(o.iban) || java.util.Objects.equals(o.blz, k.blz) && tenDigits(o).equals(tenDigits(k))))) k.iban = iban;
+				o -> o != k && (iban.equalsIgnoreCase(o.iban) || sameNumber(o, k)))) k.iban = iban;
 		}
 	}
 
@@ -1981,19 +2293,29 @@ public class FinTSHelper {
 
 	static void refresh(Orders handle, HBCIPassport passport, Konto[] accounts, List<?> requested, Callback callback) {
 		List<Jobs> all = new ArrayList<>();
-		Konto[] resolved = resolve(accounts, requested);
-		dropCopiedIBANs(accounts, resolved, requested);
+		Map<String, String> listedFor = passport instanceof Passport p ? p.listedFor : Map.of();
+		Map<String, String> owners = passport instanceof Passport p ? p.owners : Map.of();
+		Konto[] resolved = resolve(accounts, requested, listedFor);
 		for (int i = 0; i < resolved.length; i++) {
 			Map<?, ?> request = (Map<?, ?>) requested.get(i);
 			String id = string(request, "id"), from = from(request, callback.narrowed, LocalDate.now());
-			Konto k = resolved[i];
+			// An IBAN of the app that the bank named for another account is not the one of an account that only its number fits.
+			boolean foreign = resolved[i] != null && !present(resolved[i].iban) && ownedByOther(id, resolved[i], owners);
+			Konto k = foreign ? null : resolved[i];
+			if (k == null && present(listedFor.get(electronic(id)))) {
+				send(message("accountFailed", "account", id, "kind", "ibanNotConfirmed", "text", "The bank does not confirm that this account has this IBAN."));
+				continue;
+			}
 			if (k == null) {
-				boolean listed = java.util.Arrays.stream(Name.values()).anyMatch(name -> !named(accounts, id, name).isEmpty());
+				boolean listed = !foreign && java.util.Arrays.stream(Name.values()).anyMatch(name -> !named(accounts, id, name).isEmpty());
 				send(listed ? message("accountFailed", "account", id, "kind", "sameAccount", "text", "Two accounts of this access are the same account at the bank.")
 					: message("accountFailed", "account", id, "kind", "unsupported", "text", "The bank does not list this account for the login."));
 				continue;
 			}
-			useKnownIBAN(accounts, k, string(request, "iban"), id);
+			// The bank sent the IBAN that is an ID, so an order with it gets the right account also when the bank lists the number
+			// in two currencies.
+			if (!present(k.iban) && fits(electronic(id), k)) k.iban = electronic(id);
+			if (!ownedByOther(string(request, "iban"), k, owners)) useKnownIBAN(accounts, k, string(request, "iban"));
 			if (handle.jobs(k).isEmpty()) {
 				diagnostic(withoutJobs(k));
 				send(nothingAllowed(id, k));
@@ -2026,7 +2348,7 @@ public class FinTSHelper {
 					Map<String, Object> result = card(jobs.id(), jobs.from(), card.getJobResult(), ((HBCIJobImpl) card).redo() != null, jobs.currency());
 					if (jobs.balance() != null) addBalance(result, (GVRSaldoReq) jobs.balance().getJobResult());
 					addErrors(result, jobs.unbuilt());
-					return result;
+					return checkAccount(result, jobs.balance(), jobs.account(), accounts);
 				}));
 				continue;
 			}
@@ -2039,7 +2361,7 @@ public class FinTSHelper {
 				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
 					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && ((HBCIJobImpl) statements).redo() != null);
 				addErrors(result, jobs.unbuilt());
-				return result;
+				return checkAccount(result, jobs.balance(), jobs.account(), accounts);
 			}));
 		}
 	}
@@ -2548,6 +2870,7 @@ public class FinTSHelper {
 	static boolean dialog(String type, Map<?, ?> command, Callback callback, java.util.function.Function<Passport, Orders> open) throws IOException {
 		Orders handle = null;
 		Passport passport = new Passport();
+		if ("accounts".equals(type)) passport.askAgain();
 		try {
 			passport.setHost(callback.host);
 			passport.setPort(callback.port);
@@ -2582,7 +2905,7 @@ public class FinTSHelper {
 		passport.requireUnblocked();
 		callback.withdrawApproval();
 		callback.checkSwitch();
-		passport.keepIBANs();
+		passport.keepListedIBANs();
 		Konto[] accounts = handle.accounts();
 		BankInfo bank = HBCIUtils.getBankInfo(passport.getBLZ());
 		for (Konto k : accounts) {
@@ -2592,6 +2915,7 @@ public class FinTSHelper {
 			List<Object> list = new ArrayList<>();
 			for (Konto k : accounts) list.add(account(k));
 			send(message("accounts", "accounts", list));
+			if (!passport.healing || passport.answered) passport.endHealing(accounts);
 		} else {
 			refresh(handle, passport, accounts, (List<?>) command.get("accounts"), callback);
 		}

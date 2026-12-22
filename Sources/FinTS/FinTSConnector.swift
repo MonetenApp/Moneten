@@ -181,7 +181,7 @@ public struct FinTSConnector: BankConnector {
 		let shared = Dictionary(grouping: request.accounts, by: \.remoteID).filter { $0.value.count > 1 }
 		for clash in shared.values.joined() { outcomes[clash.accountID] = .failed(HelperFailure.clash) }
 		let accounts = request.accounts.filter { shared[$0.remoteID] == nil }
-		command.accounts = accounts.map { Command.Period(id: $0.remoteID, iban: $0.iban?.electronic, from: Self.firstDay($0.since, today: today)?.description) }
+		command.accounts = accounts.map { Command.Period(id: $0.remoteID, iban: $0.iban?.electronic, currency: $0.currency, from: Self.firstDay($0.since, today: today)?.description) }
 		let byRemoteID = Dictionary(uniqueKeysWithValues: accounts.map { ($0.remoteID, $0) })
 		let server = command.url.flatMap(URL.init(string:))
 		var state: AccessState?

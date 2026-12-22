@@ -304,14 +304,14 @@ struct FinTSConnectorTests {
 		#expect(recorded.map { $0["type"] } == ["cancel"])
 	}
 
-	@Test("Sends the IBAN of the account in the app with the ID that the bank knows, and none for an account without one")
+	@Test("Sends the currency and the IBAN of the account in the app with the ID that the bank knows, and no IBAN for an account without one")
 	func sendsIBAN() async throws {
-		let giro = AccountRequest(accountID: UUID(), name: "Giro", remoteID: "202051", iban: IBAN("DE02 1203 0000 0000 2020 51"), currency: "EUR")
+		let giro = AccountRequest(accountID: UUID(), name: "Giro", remoteID: "202051", iban: IBAN("DE02 1203 0000 0000 2020 51"), currency: "USD")
 		_ = try await refresh("""
 			read cmd; printf '%s\\n' "$cmd" >> "$R"
 			echo '{"type":"state","data":"AQID"}'
 			""", accounts: [giro, Self.savings])
-		#expect(recorded.first?["accounts"] == #"[{"iban":"DE02120300000000202051","id":"202051"},{"id":"1234567890"}]"#)
+		#expect(recorded.first?["accounts"] == #"[{"currency":"USD","iban":"DE02120300000000202051","id":"202051"},{"currency":"EUR","id":"1234567890"}]"#)
 	}
 
 	@Test("An order that the helper could not build fails only its account and says what is missing", arguments: [
@@ -357,6 +357,16 @@ struct FinTSConnectorTests {
 			"""#, accounts: [Self.savings])
 		guard case let .failed(failure) = report.outcomes[Self.savings.accountID] else { Issue.record("savings did not fail"); return }
 		#expect(failure == .unsupported("Two accounts of this access are the same account at the bank."))
+	}
+
+	@Test("An account with an IBAN that the bank does not confirm fails with the text of the app")
+	func ibanNotConfirmed() async throws {
+		let report = try await refresh(#"""
+			read cmd
+			echo '{"type":"accountFailed","kind":"ibanNotConfirmed","text":"text of the helper","account":"DE02120300000000202051"}'
+			"""#, accounts: [Self.giro])
+		guard case let .failed(failure) = report.outcomes[Self.giro.accountID] else { Issue.record("giro did not fail"); return }
+		#expect(failure == .ibanNotConfirmed)
 	}
 
 	@Test("Reports a rejection or a block to the session when it arrives, before a cancel during the end of the helper", arguments: [
@@ -647,8 +657,8 @@ struct FinTSConnectorTests {
 		_ = try await refresh(script, accounts: [recent, old, new])
 		_ = try await refresh(script, accounts: [recent, old, new], enforced: true)
 		#expect(recorded.map { $0["accounts"] } == [
-			"[{\"from\":\"\(today.adding(days: -10))\",\"id\":\"A\"},{\"from\":\"\(today.adding(days: -90))\",\"id\":\"B\"},{\"id\":\"C\"}]",
-			"[{\"id\":\"A\"},{\"id\":\"B\"},{\"id\":\"C\"}]",
+			"[{\"currency\":\"EUR\",\"from\":\"\(today.adding(days: -10))\",\"id\":\"A\"},{\"currency\":\"EUR\",\"from\":\"\(today.adding(days: -90))\",\"id\":\"B\"},{\"currency\":\"EUR\",\"id\":\"C\"}]",
+			"[{\"currency\":\"EUR\",\"id\":\"A\"},{\"currency\":\"EUR\",\"id\":\"B\"},{\"currency\":\"EUR\",\"id\":\"C\"}]",
 		])
 	}
 
@@ -921,7 +931,7 @@ struct FinTSConnectorTests {
 			read cmd; printf '%s\n' "$cmd" >> "$R"
 			echo '{"type":"result","account":"1234567890","balance":{"amount":"1","currency":"EUR"},"errors":[]}'
 			"""#, accounts: [Self.giro, Self.savings, twin])
-		#expect(recorded.map { $0["accounts"] } == [#"[{"id":"1234567890"}]"#])
+		#expect(recorded.map { $0["accounts"] } == [#"[{"currency":"EUR","id":"1234567890"}]"#])
 		let clash = SyncFailure.unsupported("Two accounts of this access are the same account at the bank.")
 		for id in [Self.giro.accountID, twin.accountID] {
 			guard case let .failed(failure) = report.outcomes[id] else { Issue.record("not failed"); continue }

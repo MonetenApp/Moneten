@@ -1515,7 +1515,7 @@ final class SelfTest {
 
 	/// The account that a refresh of `id` alone reads.
 	static Konto found(Konto[] accounts, String id) {
-		return FinTSHelper.resolve(accounts, List.of(Map.of("id", id)))[0];
+		return FinTSHelper.resolve(accounts, List.of(Map.of("id", id)), Map.of())[0];
 	}
 
 	/// The accounts of a refresh by their names, in the order of `ids`. An ID can hold the IBAN of the app after "=".
@@ -1523,7 +1523,7 @@ final class SelfTest {
 		List<Map<String, Object>> requested = new ArrayList<>();
 		for (String id : ids) requested.add(FinTSHelper.message("account", "id", id.split("=")[0], "iban", id.contains("=") ? id.split("=")[1] : null));
 		List<String> names = new ArrayList<>();
-		for (Konto k : FinTSHelper.resolve(accounts.values().toArray(new Konto[0]), requested)) {
+		for (Konto k : FinTSHelper.resolve(accounts.values().toArray(new Konto[0]), requested, Map.of())) {
 			names.add(accounts.entrySet().stream().filter(e -> e.getValue() == k).map(Map.Entry::getKey).findFirst().orElse("none"));
 		}
 		return String.join(" ", names);
@@ -1579,8 +1579,9 @@ final class SelfTest {
 		expect("an IBAN beside an account with another number", known(listed("202051", null, null), new Konto[] {listed("202052", null, null)}, iban), iban);
 
 		expect("keeps the IBAN of the only entry with a number", kept(new String[][] {{"202051", "", iban}}, new String[][] {{"202051", "", ""}}), "[" + iban + "]");
-		expect("keeps no IBAN for two entries with one KTV", kept(new String[][] {{"202051", "", iban}, {"202051", "", ""}}, new String[][] {{"202051", "", ""}, {"202051", "", ""}}), "[null, null]");
-		expect("keeps no IBAN for an entry whose KTV comes twice later", kept(new String[][] {{"202051", "", iban}}, new String[][] {{"202051", "", ""}, {"202051", "", ""}}), "[null, null]");
+		expect("keeps the IBAN for the first of two entries with one KTV", kept(new String[][] {{"202051", "", iban}, {"202051", "", ""}}, new String[][] {{"202051", "", ""}, {"202051", "", ""}}), "[" + iban + ", null]");
+		expect("keeps no IBAN of the second of two entries with one KTV", kept(new String[][] {{"202051", "", ""}, {"202051", "", iban}}, new String[][] {{"202051", "", ""}, {"202051", "", ""}}), "[null, null]");
+		expect("keeps the IBAN for the first entry when its KTV comes twice later", kept(new String[][] {{"202051", "", iban}}, new String[][] {{"202051", "", ""}, {"202051", "", ""}}), "[" + iban + ", null]");
 		expect("keeps the IBAN of a subaccount for this subaccount, listed in another order", kept(new String[][] {{"202051", "00", ""}, {"202051", "01", iban}},
 			new String[][] {{"202051", "01", ""}, {"202051", "00", ""}}), "[" + iban + ", null]");
 		expect("keeps no IBAN that two subaccounts have", kept(new String[][] {{"202051", "00", iban}, {"202051", "01", iban}}, new String[][] {{"202051", "00", ""}, {"202051", "01", ""}}), "[null, null]");

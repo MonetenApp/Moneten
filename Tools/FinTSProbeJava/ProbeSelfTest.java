@@ -592,6 +592,13 @@ final class ProbeSelfTest {
 		return FinTSHelper.message("account", "id", id, "iban", iban, "from", "2026-10-01");
 	}
 
+	/// One account of a refresh request for an account of the app in `currency`.
+	static Map<String, Object> inCurrency(String currency, String id, String iban) {
+		Map<String, Object> request = requested(id, iban);
+		request.put("currency", currency);
+		return request;
+	}
+
 	/// Refreshes `accounts` at `bank` `runs` times in a row, each time with the state that the run before stored, as the app
 	/// does. Each run gives the orders that the bank got, and for each account what the app gets.
 	static List<String> refreshes(MadeUpBank bank, int runs, Object... accounts) throws Exception {
@@ -599,24 +606,32 @@ final class ProbeSelfTest {
 	}
 
 	/// The lines of the last run for the app, the requests to the user of all runs with the purpose of each TAN
-	/// (`challenges`), and the state that it stored
-	/// (`lastState`). The first run starts from the state `stored`, when a check sets it before.
+	/// (`challenges`), and the state that it stored (`lastState`). The first run starts from the state `stored`, when a check sets it before.
 	static List<String> lines = List.of(), asked = new ArrayList<>(), challenges = new ArrayList<>();
 	static String stored, lastState;
 
 	/// With `named`, each order also shows the account as the bank gets it.
 	static List<String> dialogs(MadeUpBank bank, int runs, boolean named, Object... accounts) throws Exception {
-		Map<String, Object> command = FinTSHelper.message("refresh", "bankCode", MadeUpBank.CODE, "user", MadeUpBank.USER, "accounts", List.of(accounts));
-		String state = stored;
+		state = stored;
 		stored = null;
 		asked.clear();
 		challenges.clear();
+		return goOn(bank, runs, named, accounts);
+	}
+
+	/// The state that the last run stored.
+	private static String state;
+
+	/// Goes on with the stored state. Without `accounts` each run lists the accounts of the login.
+	static List<String> goOn(MadeUpBank bank, int runs, boolean named, Object... accounts) throws Exception {
+		String type = accounts.length == 0 ? "accounts" : "refresh";
+		Map<String, Object> command = FinTSHelper.message(type, "bankCode", MadeUpBank.CODE, "user", MadeUpBank.USER, "accounts", List.of(accounts));
 		List<String> all = new ArrayList<>();
 		for (int run = 0; run < runs; run++) {
 			List<String> read = new ArrayList<>();
 			Replay.bank = request -> {
 				for (List<List<String>> s : Anonymizer.parse(request).flat()) {
-					if (List.of("HKSAL", "HKCAZ", "HKKAZ").contains(Anonymizer.Message.code(s)) && s.size() < 7) read.add(Anonymizer.Message.code(s) + ":" + s.get(0).get(2)
+					if (List.of("HKSAL", "HKCAZ", "HKKAZ", "HKWPD").contains(Anonymizer.Message.code(s)) && s.size() < 7) read.add(Anonymizer.Message.code(s) + ":" + s.get(0).get(2)
 						+ (named ? " " + String.join(":", s.get(1)) : ""));
 				}
 				return bank.answer(request);
@@ -642,7 +657,7 @@ final class ProbeSelfTest {
 			try {
 				lines = SelfTest.sent(() -> {
 					try {
-						FinTSHelper.dialog("refresh", command, callback, FinTSHelper.Bank::new);
+						FinTSHelper.dialog(type, command, callback, FinTSHelper.Bank::new);
 					} catch (IOException | RuntimeException e) {
 						FinTSHelper.send(FinTSHelper.failure(e));
 					}
@@ -651,10 +666,12 @@ final class ProbeSelfTest {
 					Map<?, ?> m = (Map<?, ?>) FinTSHelper.Json.parse(line);
 					switch (FinTSHelper.string(m, "type")) {
 						case "state" -> state = FinTSHelper.string(m, "data");
+						case "accounts" -> ((List<?>) m.get("accounts")).stream().map(a -> (Map<?, ?>) a).filter(a -> a.get("number").equals("202051"))
+							.forEach(a -> read.add((a.get("subnumber") == null ? "202051" : "202051/" + a.get("subnumber")) + " " + a.get("iban")));
 						case "failed" -> read.add("failed: " + m.get("text"));
 						case "accountFailed" -> read.add(m.get("account") + " fails: " + m.get("kind"));
 						case "result" -> read.add(m.get("account") + " " + (m.get("balance") instanceof Map<?, ?> b ? b.get("amount") : "no balance") + " "
-							+ (m.get("transactions") instanceof Map<?, ?> t ? ((List<?>) t.get("rows")).size() + " rows" : "no rows")
+							+ (m.get("transactions") instanceof Map<?, ?> t ? rows((List<?>) t.get("rows")) : "no rows")
 							+ ((List<?>) m.get("errors")).stream().map(e -> " " + (((Map<?, ?>) e).get("kind") instanceof String kind ? kind : ((Map<?, ?>) e).get("code"))).reduce("", String::concat));
 						default -> { }
 					}
@@ -669,6 +686,12 @@ final class ProbeSelfTest {
 		}
 		lastState = state;
 		return all;
+	}
+
+	/// The count of the transactions, and whose they are when all have one amount and one currency (`MadeUpBank.balances`).
+	private static String rows(List<?> rows) {
+		List<String> amounts = rows.stream().map(r -> (Map<?, ?>) r).map(r -> FinTSHelper.string(r, "amount").replace("-", "") + " " + r.get("currency")).distinct().toList();
+		return rows.size() + " rows" + (rows.size() > 1 && amounts.size() == 1 ? " of " + amounts.get(0) : "");
 	}
 
 	static MadeUpBank bankOf(java.util.function.Consumer<MadeUpBank> rules) {
@@ -734,6 +757,11 @@ final class ProbeSelfTest {
 		expect("an account that the app knows by an IBAN with spaces and small letters", refreshes(silent, 1, requested("de02 1203 0000 0000 2020 51", null)),
 			List.of(camt + "de02 1203 0000 0000 2020 51" + read));
 		entriesWithOneNumber();
+		subaccountsBySepaData();
+		accountsInTwoCurrencies();
+		statesWithMisplacedIBANs();
+		updateAndMisplacedIBANs();
+		ibansWithoutASubnumber();
 	}
 
 	/// The refresh of accounts that share an account number. The IBAN of one must never name another, or the app stores the
@@ -744,8 +772,8 @@ final class ProbeSelfTest {
 			for (boolean askedFirst : new boolean[] {true, false}) {
 				String order = ", the one with the IBAN " + (listedFirst ? "listed first" : "listed last") + " and " + (askedFirst ? "asked first" : "asked last");
 				String dollar = "HKSAL:6 202051:" + national;
-				String ofEuro = IBAN + " 1234.56 3 rows", ofDollar = "202051 1234.56 no rows noIBAN";
-				expect("two entries with one KTV" + order, dialogs(numbered(listedFirst, new MadeUpBank.Entry("", IBAN, "EUR"), new MadeUpBank.Entry("", "", "USD")), 3, true,
+				String ofEuro = IBAN + " 1234.56 3 rows", ofDollar = "202051 300.03 no rows noIBAN";
+				expect("two entries with one KTV" + order, dialogs(inDollars(numbered(listedFirst, new MadeUpBank.Entry("", IBAN, "EUR"), new MadeUpBank.Entry("", "", "USD"))), 3, true,
 					either(askedFirst, requested(IBAN, IBAN), requested("202051", null))), Collections.nCopies(3, both(askedFirst, byIBAN, dollar) + ", " + both(askedFirst, ofEuro, ofDollar)));
 				String first = "HKSAL:6 202051:00" + national;
 				expect("two subaccounts and the IBAN of the app for the wrong one" + order,
@@ -764,13 +792,544 @@ final class ProbeSelfTest {
 		// hbci4java gives the IBAN of the SEPA account data to the first entry with the number, and copies it with its BIC to
 		// the other entries at the next login.
 		for (boolean askedFirst : new boolean[] {true, false}) {
-			MadeUpBank copied = numbered(true, new MadeUpBank.Entry("", "", "EUR"), new MadeUpBank.Entry("", "", "USD"));
+			MadeUpBank copied = inDollars(numbered(true, new MadeUpBank.Entry("", "", "EUR"), new MadeUpBank.Entry("", "", "USD")));
 			copied.offersSepaAccounts = true;
 			String dollar = "HKSAL:6 202051:" + national;
 			expect("an IBAN that hbci4java copies to the second entry never goes out for it, the one with the IBAN " + (askedFirst ? "asked first" : "asked last"),
 				dialogs(copied, 3, true, either(askedFirst, requested(IBAN, IBAN), requested("202051", null))), Collections.nCopies(3,
-					both(askedFirst, byIBAN, dollar) + ", " + both(askedFirst, IBAN + " 1234.56 3 rows", "202051 1234.56 no rows noIBAN")));
+					both(askedFirst, byIBAN, dollar) + ", " + both(askedFirst, IBAN + " 1234.56 3 rows", "202051 300.03 no rows noIBAN")));
 		}
+	}
+
+	/// Lets the bank answer an order by the number with the balance of the account in USD.
+	static MadeUpBank inDollars(MadeUpBank bank) {
+		Map<String, String> balances = new java.util.HashMap<>(bank.balances);
+		for (String number : new String[] {"202051", "202051/00"}) balances.put(number, "C:300,03:USD");
+		bank.balances = balances;
+		return bank;
+	}
+
+	/// The IBANs of the subaccounts 00 and 01, and the BIC that the bank sends with them. SECOND is a made-up IBAN of a
+	/// subaccount: its account number is 202051 followed by the subnumber 01. DOLLARS is a made-up IBAN too, with another
+	/// account number, for a second account with the number and the subnumber of the first one.
+	static final String FIRST = IBAN, SECOND = "DE72120300000020205101", DOLLARS = "DE64120300000000202099", BIC = ":BYLADEM1001";
+
+	/// A made-up bank that lists `entries`, and `sepa` with the SEPA account data. Each subaccount has its own balance.
+	static MadeUpBank listing(List<MadeUpBank.Entry> entries, String... sepa) {
+		return bankOf(b -> {
+			b.entries = entries;
+			b.sepaAccounts = List.of(sepa);
+			b.balanceVersions = List.of(5, 6, 8);
+			b.balances = Map.of(FIRST, "C:100,01", "202051/00", "C:100,01", "202051/0", "C:100,01", SECOND, "C:200,02", "202051/01", "C:200,02", "202051/1", "C:200,02");
+			b.answering = Map.of(FIRST, "00", SECOND, "01", "202051/00", "00", "202051/01", "01");
+		});
+	}
+
+	static MadeUpBank.Entry entry(String subnumber) {
+		return new MadeUpBank.Entry(subnumber, "", "EUR");
+	}
+
+	static List<MadeUpBank.Entry> entries(String... subnumbers) {
+		return Stream.of(subnumbers).map(ProbeSelfTest::entry).toList();
+	}
+
+	/// The orders and the result of a refresh of one account: with `iban`, or by the number and the subnumber.
+	static String byIBAN(String iban, String id, String balance) {
+		return "HKSAL:8 " + iban + BIC + ", HKCAZ:1 " + iban + BIC + ", " + id + " " + balance + " 3 rows of " + balance + " EUR";
+	}
+
+	static String byNumber(String subnumber, String id, String balance) {
+		return "HKSAL:6 202051:" + subnumber + ":280:" + MadeUpBank.CODE + ", " + id + " " + balance + " no rows noIBAN";
+	}
+
+	/// The IBANs that the bank sends only with the SEPA account data reach the right subaccount, or none (issue #656).
+	static void subaccountsBySepaData() throws Exception {
+		String national = ":280:" + MadeUpBank.CODE, a = MadeUpBank.sepa("00", FIRST), b = MadeUpBank.sepa("01", SECOND);
+		String orders = "HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC, second = "HKSAL:8 " + SECOND + BIC + ", HKCAZ:1 " + SECOND + BIC;
+		for (int order = 0; order < 8; order++) {
+			boolean sepa = (order & 1) == 0, listed = (order & 2) == 0, asked = (order & 4) == 0;
+			String name = ", in the SEPA account data " + (sepa ? "00 first" : "01 first") + ", in the account data " + (listed ? "00 first" : "01 first") + ", asked " + (asked ? "00 first" : "01 first");
+			for (String[] ids : new String[][] {{FIRST, SECOND}, {"202051/00", "202051/01"}}) {
+				expect("two subaccounts by " + ids[1] + name, dialogs(listing(listed ? entries("00", "01") : entries("01", "00"), sepa ? a : b, sepa ? b : a), 3, true,
+					either(asked, requested(ids[0], null), requested(ids[1], null))), Collections.nCopies(3,
+						both(asked, orders, second) + ", " + both(asked, ids[0] + " 100.01 3 rows of 100.01 EUR", ids[1] + " 200.02 3 rows of 200.02 EUR")));
+			}
+		}
+		expect("the setup lists each subaccount with its IBAN", dialogs(listing(entries("01", "00"), a, b), 1, true), List.of("202051/01 " + SECOND + ", 202051/00 " + FIRST));
+
+		// An IBAN that the subnumber does not name goes to the main account, which has the subnumber 00 or none.
+		String both = "HKSAL:6 202051:00" + national + ", HKSAL:6 202051:01" + national + ", 202051/00 100.01 no rows noIBAN, 202051/01 200.02 no rows noIBAN";
+		Object[] numbers = {requested("202051/00", null), requested("202051/01", null)};
+		String main = orders + ", HKSAL:6 202051:01" + national + ", 202051/00 100.01 3 rows of 100.01 EUR, 202051/01 200.02 no rows noIBAN";
+		for (List<MadeUpBank.Entry> listed : List.of(entries("00", "01"), entries("01", "00"))) {
+			expect("an IBAN without a subnumber", dialogs(listing(listed, MadeUpBank.sepa("", FIRST)), 3, true, numbers), Collections.nCopies(3, main));
+			expect("one IBAN for two subaccounts", dialogs(listing(listed, a, MadeUpBank.sepa("01", FIRST)), 3, true, numbers), Collections.nCopies(3, main));
+			expect("two IBANs for one subaccount", dialogs(listing(listed, a, MadeUpBank.sepa("00", SECOND)), 3, true, numbers), Collections.nCopies(3, main));
+			expect("two IBANs without a subnumber, one of a subaccount", dialogs(listing(listed, MadeUpBank.sepa("", FIRST), MadeUpBank.sepa("", SECOND)), 3, true, numbers),
+				Collections.nCopies(3, orders + ", " + second + ", 202051/00 100.01 3 rows of 100.01 EUR, 202051/01 200.02 3 rows of 200.02 EUR"));
+			expect("an IBAN without a subnumber that is the one of another subaccount", dialogs(listing(listed, MadeUpBank.sepa("", "DE45120300000020205102")), 3, true, numbers), Collections.nCopies(3, both));
+		}
+		expect("an IBAN without a subnumber for two subaccounts of which none is the main account", dialogs(listing(entries("01", "02"), MadeUpBank.sepa("", FIRST)), 1, true),
+			List.of("202051/01 null, 202051/02 null"));
+		for (String zero : new String[] {"00", "0"}) {
+			String mixed = orders + ", " + second + ", 202051 100.01 3 rows of 100.01 EUR, 202051/01 200.02 3 rows of 200.02 EUR";
+			expect("the account data without a subnumber and the SEPA account data with " + zero, dialogs(listing(entries("", "01"), MadeUpBank.sepa(zero, FIRST), b), 3, true,
+				requested("202051", null), requested("202051/01", null)), Collections.nCopies(3, mixed));
+			expect("the SEPA account data without a subnumber and the account data with " + zero, dialogs(listing(entries(zero, "01"), MadeUpBank.sepa("", FIRST), b), 3, true,
+				requested("202051/" + zero, null)), Collections.nCopies(3, byIBAN(FIRST, "202051/" + zero, "100.01")));
+		}
+		expect("a subaccount that is not SEPA", dialogs(listing(entries("00", "01"), MadeUpBank.sepa("00", ""), b), 3, true, numbers),
+			Collections.nCopies(3, "HKSAL:6 202051:00" + national + ", " + second + ", 202051/00 100.01 no rows noIBAN, 202051/01 200.02 3 rows of 200.02 EUR"));
+		expect("the only listed subaccount is not SEPA", dialogs(listing(entries("00"), MadeUpBank.sepa("00", ""), b), 3, true, numbers[0]),
+			Collections.nCopies(3, byNumber("00", "202051/00", "100.01")));
+		expect("the only listed subaccount, and an IBAN for another one", dialogs(listing(entries("00"), b), 3, true, numbers[0]), Collections.nCopies(3, byNumber("00", "202051/00", "100.01")));
+		expect("one entry without a subnumber, and the IBANs of two subaccounts", dialogs(listing(entries(""), a, b), 3, true, requested("202051", null)),
+			Collections.nCopies(3, byIBAN(FIRST, "202051", "100.01")));
+		List<MadeUpBank.Entry> currencies = List.of(entry("00"), new MadeUpBank.Entry("00", "", "USD"));
+		expect("an account in one of two currencies that the app knows by its IBAN", dialogs(listing(currencies, a), 3, true, requested(FIRST, FIRST)),
+			Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+
+		// The subnumber can tell, also when the two lists write it differently.
+		expect("subnumbers with and without a leading zero", dialogs(listing(entries("0", "1"), a, b), 3, true, requested("202051/0", null), requested("202051/1", null)),
+			Collections.nCopies(3, orders + ", " + second + ", 202051/0 100.01 3 rows of 100.01 EUR, 202051/1 200.02 3 rows of 200.02 EUR"));
+		expect("both lists name the main account without a subnumber and the other one with it", dialogs(listing(entries("", "01"), MadeUpBank.sepa("", FIRST), b), 3, true,
+			requested("202051", null), requested("202051/01", null)), Collections.nCopies(3, orders + ", " + second + ", 202051 100.01 3 rows of 100.01 EUR, 202051/01 200.02 3 rows of 200.02 EUR"));
+		expect("only the main account without a subnumber in the SEPA account data", dialogs(listing(entries("", "01"), MadeUpBank.sepa("", FIRST)), 3, true, requested("202051", null)),
+			Collections.nCopies(3, byIBAN(FIRST, "202051", "100.01")));
+		for (String[] pair : new String[][] {{"", "00"}, {"00", ""}, {"0", "00"}, {"EUR", "00"}, {"00", "00"}}) {
+			String id = pair[0].isEmpty() ? "202051" : "202051/" + pair[0];
+			expect("the only entry keeps its IBAN, with the subnumbers " + List.of(pair), dialogs(listing(entries(pair[0]), MadeUpBank.sepa(pair[1], FIRST)), 3, true, requested(id, null)),
+				Collections.nCopies(3, byIBAN(FIRST, id, "100.01")));
+		}
+		expect("the only listed one of two subaccounts", dialogs(listing(entries("00"), a, b), 3, true, numbers[0]), Collections.nCopies(3, byIBAN(FIRST, "202051/00", "100.01")));
+
+		expect("one subaccount listed twice with one IBAN", dialogs(listing(entries("00", "01"), a, a), 3, true, numbers[0]), Collections.nCopies(3, byIBAN(FIRST, "202051/00", "100.01")));
+
+		// A securities account has no IBAN, so the IBAN belongs to the other account.
+		MadeUpBank.Entry depot = new MadeUpBank.Entry("", "", "EUR", "30");
+		for (boolean listed : new boolean[] {true, false}) {
+			for (String[] sepa : new String[][] {{MadeUpBank.sepa("", FIRST)}, {MadeUpBank.sepa("", FIRST), MadeUpBank.sepa("", "")}}) {
+				expect("a giro and a securities account with one number, " + (listed ? "the giro account first, " : "the securities account first, ") + sepa.length,
+					dialogs(listing(listed ? List.of(entry(""), depot) : List.of(depot, entry("")), sepa), 3, true, requested(FIRST, FIRST), requested("202051", null)),
+					Collections.nCopies(3, orders + ", HKWPD:5 202051:" + national + ", " + FIRST + " 100.01 3 rows of 100.01 EUR, 202051 1234.56 no rows"));
+			}
+		}
+
+		// The IBANs of the account data stay, whatever the SEPA account data says.
+		for (String[] sepa : new String[][] {{a, b}, {b, a}, {MadeUpBank.sepa("00", SECOND), MadeUpBank.sepa("01", FIRST)}, {MadeUpBank.sepa("", FIRST), MadeUpBank.sepa("", SECOND)}}) {
+			expect("the IBANs of the account data stay beside " + List.of(sepa), dialogs(listing(List.of(new MadeUpBank.Entry("00", FIRST, "EUR"), new MadeUpBank.Entry("01", SECOND, "EUR")), sepa),
+				3, true, requested(FIRST, FIRST), requested(SECOND, SECOND)), Collections.nCopies(3, orders + ", " + second + ", " + FIRST + " 100.01 3 rows of 100.01 EUR, " + SECOND + " 200.02 3 rows of 200.02 EUR"));
+			expect("the same by the numbers beside " + List.of(sepa), dialogs(listing(List.of(new MadeUpBank.Entry("00", FIRST, "EUR"), new MadeUpBank.Entry("01", SECOND, "EUR")), sepa),
+				3, true, numbers), Collections.nCopies(3, orders + ", " + second + ", 202051/00 100.01 3 rows of 100.01 EUR, 202051/01 200.02 3 rows of 200.02 EUR"));
+		}
+	}
+
+	/// Accounts in two currencies with one number and subnumber, whose only IBAN comes with the SEPA account data. The bank
+	/// decides which account it means with an order by the number, so the currency of its answer must be right.
+	static void accountsInTwoCurrencies() throws Exception {
+		String sepa00 = MadeUpBank.sepa("00", FIRST), sepa01 = MadeUpBank.sepa("01", SECOND);
+		expect("the only account with a number keeps its IBAN and its data, whatever currency the bank and the app give it",
+			dialogs(listing(List.of(new MadeUpBank.Entry("00", "", "USD")), sepa00), 3, true, inCurrency("CHF", "202051/00", null)), Collections.nCopies(3, byIBAN(FIRST, "202051/00", "100.01")));
+		expect("subaccounts in two currencies are no accounts with one number and subnumber", dialogs(listing(List.of(entry("00"), new MadeUpBank.Entry("01", "", "USD")), sepa00, sepa01), 3, true,
+			inCurrency("USD", "202051/01", null)), Collections.nCopies(3, byIBAN(SECOND, "202051/01", "200.02")));
+		expect("an IBAN that the bank no longer sends still names the account in euro", dialogs(listing(List.of(new MadeUpBank.Entry("00", "", "USD"), entry("00"))), 3, true,
+			inCurrency("EUR", FIRST, FIRST)), Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+		for (String subnumber : new String[] {"", "00"}) {
+			String id = subnumber.isEmpty() ? "202051" : "202051/00", number = "HKSAL:6 202051:" + subnumber + ":280:" + MadeUpBank.CODE;
+			String byIBAN = "HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC, ofEuro = FIRST + " 100.01 3 rows of 100.01 EUR", ofDollar = id + " 300.03 no rows noIBAN";
+			MadeUpBank.Entry euro = entry(subnumber), dollar = new MadeUpBank.Entry(subnumber, "", "USD"), franc = new MadeUpBank.Entry(subnumber, "", "CHF");
+			for (boolean listed : new boolean[] {true, false}) {
+				List<MadeUpBank.Entry> two = listed ? List.of(euro, dollar) : List.of(dollar, euro);
+				String name = " " + id + ", " + (listed ? "EUR" : "USD") + " listed first";
+				for (String[] sepa : new String[][] {{MadeUpBank.sepa(subnumber, FIRST)}, {MadeUpBank.sepa(subnumber, FIRST), MadeUpBank.sepa(subnumber, "")}}) {
+					MadeUpBank bank = inDollars(listing(two, sepa));
+					expect("the setup gives the IBAN to the account in euro," + name + ", " + sepa.length, dialogs(bank, 1, true),
+						List.of(both(listed, id + " " + FIRST, id + " null")));
+					for (boolean asked : new boolean[] {true, false}) {
+						expect("both accounts refresh after the setup," + name + ", asked " + asked, goOn(bank, 3, true,
+							either(asked, inCurrency("EUR", FIRST, FIRST), inCurrency("USD", id, null))), Collections.nCopies(3, both(asked, byIBAN, number) + ", " + both(asked, ofEuro, ofDollar)));
+					}
+				}
+				String sepa = MadeUpBank.sepa(subnumber, FIRST);
+				expect("an account in euro that the app knows by its number gets its own data," + name, dialogs(inDollars(listing(two, sepa)), 3, true, inCurrency("EUR", id, null)),
+					Collections.nCopies(3, byIBAN + ", " + id + " 100.01 3 rows of 100.01 EUR"));
+				expect("an account in dollars that the app holds with the IBAN never gets the data in euro," + name,
+					dialogs(inDollars(listing(two, sepa)), 1, true, inCurrency("USD", FIRST, FIRST)), List.of(FIRST + " fails: sameAccount"));
+				expect("a balance in euro never reaches the account in dollars," + name, dialogs(listing(two, sepa), 3, true, inCurrency("EUR", FIRST, FIRST), inCurrency("USD", id, null)),
+					Collections.nCopies(3, byIBAN + ", " + number + ", " + ofEuro + ", " + id + " fails: sameAccount"));
+				MadeUpBank statements = inDollars(listing(two, sepa));
+				statements.allowsMT940 = true;
+				statements.statementCurrency = "EUR";
+				expect("transactions in euro never reach the account in dollars," + name, dialogs(statements, 1, true, inCurrency("USD", id, null)).get(0).replaceAll(".*, ", ""), id + " fails: sameAccount");
+
+				// Two IBANs leave open which one is in euro. The first account gets the last one, as in hbci4java, so the
+				// accounts have different IDs, and the currency of the answer stops a wrong pair.
+				String first = listed ? "EUR" : "USD", other = listed ? "USD" : "EUR", ownIBAN = listed ? FIRST : DOLLARS, otherIBAN = listed ? DOLLARS : FIRST;
+				for (boolean fits : new boolean[] {true, false}) {
+					String last = fits ? ownIBAN : otherIBAN;
+					MadeUpBank bank = listing(two, MadeUpBank.sepa(subnumber, fits ? otherIBAN : ownIBAN), MadeUpBank.sepa(subnumber, last));
+					Map<String, String> own = new java.util.HashMap<>(Map.of(FIRST, "C:100,01", DOLLARS, "C:300,03:USD"));
+					own.put(id, other.equals("USD") ? "C:300,03:USD" : "C:100,01");
+					bank.balances = own;
+					expect("two IBANs for two currencies: the setup tells the accounts apart, " + fits + name, dialogs(bank, 1, true), List.of(id + " " + last + ", " + id + " null"));
+					String amount = first.equals("USD") ? "300.03" : "100.01", otherAmount = other.equals("USD") ? "300.03" : "100.01";
+					expect("two IBANs for two currencies: a wrong pair fails and gets no data, " + fits + name, goOn(bank, 3, true, inCurrency(first, last, last), inCurrency(other, id, null)),
+						Collections.nCopies(3, "HKSAL:8 " + last + BIC + ", HKCAZ:1 " + last + BIC + ", " + number + ", " + last
+							+ (fits ? " " + amount + " 3 rows of " + amount + " " + first : " fails: sameAccount") + ", " + id + " " + otherAmount + " no rows noIBAN"));
+				}
+			}
+			MadeUpBank foreign = listing(List.of(dollar, franc), MadeUpBank.sepa(subnumber, DOLLARS));
+			foreign.balances = Map.of(DOLLARS, "C:300,03:USD", id, "C:400,04:CHF");
+			expect("two accounts of which none is in euro, " + id, dialogs(foreign, 1, true), List.of(id + " " + DOLLARS + ", " + id + " null"));
+			expect("two accounts of which none is in euro refresh, " + id, goOn(foreign, 3, true, inCurrency("USD", DOLLARS, DOLLARS), inCurrency("CHF", id, null)), Collections.nCopies(3,
+				"HKSAL:8 " + DOLLARS + BIC + ", HKCAZ:1 " + DOLLARS + BIC + ", " + number + ", " + DOLLARS + " 300.03 3 rows of 300.03 USD, " + id + " 400.04 no rows noIBAN"));
+			MadeUpBank twice = listing(List.of(euro, euro), MadeUpBank.sepa(subnumber, FIRST));
+			expect("an account that the bank lists twice, " + id, dialogs(twice, 1, true), List.of(id + " " + FIRST + ", " + id + " null"));
+			expect("an account that the bank lists twice refreshes, " + id, goOn(twice, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, byIBAN + ", " + ofEuro));
+			for (boolean copied : new boolean[] {false, true}) {
+				// The earlier build gave the IBAN to the first entry.
+				MadeUpBank right = inDollars(misplaced(List.of(euro, dollar), copied, "0", MadeUpBank.sepa(subnumber, FIRST)));
+				expect("both accounts of an earlier build go on, " + id + ", copied " + copied, goOn(right, 3, true, inCurrency("EUR", FIRST, FIRST), inCurrency("USD", id, null)),
+					Collections.nCopies(3, byIBAN + ", " + number + ", " + ofEuro + ", " + ofDollar));
+				MadeUpBank wrong = inDollars(misplaced(List.of(dollar, euro), copied, "0", MadeUpBank.sepa(subnumber, FIRST)));
+				wrong.balances = Map.of(FIRST, "C:100,01", id, "C:100,01");
+				expect("an account in dollars that an earlier build added with the IBAN never gets data in euro, " + id + ", copied " + copied,
+					goOn(wrong, 3, true, inCurrency("USD", FIRST, FIRST), inCurrency("EUR", id, null)),
+					Collections.nCopies(3, byIBAN + ", " + number + ", " + FIRST + " fails: sameAccount, " + id + " 100.01 no rows noIBAN"));
+				MadeUpBank dollars = misplaced(List.of(dollar, euro), copied, "0", MadeUpBank.sepa(subnumber, DOLLARS));
+				dollars.balances = Map.of(DOLLARS, "C:300,03:USD", id, "C:100,01");
+				String own = "HKSAL:8 " + DOLLARS + BIC + ", HKCAZ:1 " + DOLLARS + BIC + ", " + number + ", " + DOLLARS + " 300.03 3 rows of 300.03 USD, " + id + " 100.01 no rows noIBAN";
+				expect("an account in dollars that has its own IBAN from an earlier build goes on, " + id + ", copied " + copied,
+					goOn(dollars, 3, true, inCurrency("USD", DOLLARS, DOLLARS), inCurrency("EUR", id, null)), Collections.nCopies(3, own));
+				expect("the setup keeps it, " + id + ", copied " + copied, goOn(dollars, 1, true), List.of(id + " " + DOLLARS + ", " + id + " null"));
+				expect("it goes on after the setup, " + id + ", copied " + copied, goOn(dollars, 3, true, inCurrency("USD", DOLLARS, DOLLARS), inCurrency("EUR", id, null)), Collections.nCopies(3, own));
+			}
+		}
+	}
+
+	/// A made-up bank that lists `entries`, and the state that an earlier build of the helper stored for it: hbci4java gave
+	/// each IBAN of the SEPA account data to the first entry with the number, and the last one stayed. With `copied` the next
+	/// login copied it to the other entries.
+	static MadeUpBank misplaced(List<MadeUpBank.Entry> entries, boolean copied, String userVersion, String... sepa) throws Exception {
+		MadeUpBank bank = listing(entries, sepa);
+		bank.userVersion = userVersion;
+		dialogs(bank, 1, true);
+		FinTSHelper.Passport.State stored = FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state));
+		java.util.Properties upd = stored.data().upd;
+		upd.keySet().removeIf(k -> k.toString().startsWith("_iban"));
+		upd.setProperty("_fetchedSepaInfo", "Thu Dec 17 10:15:59 CET 2026");
+		upd.setProperty("tanmedia.names", "Telefon");
+		String last = Stream.of(sepa).filter(s -> s.startsWith("J")).reduce((x, y) -> y).orElseThrow().split(":")[1];
+		for (int i = 0; i < entries.size(); i++) {
+			String info = "KInfo" + (i == 0 ? "" : "_" + (i + 1));
+			for (String key : new String[] {".iban", ".KTV.iban", ".KTV.bic"}) if (entries.get(i).iban().isEmpty() || !key.equals(".iban")) upd.remove(info + key);
+			if (i > 0 && !copied) continue;
+			if (!copied) upd.setProperty(info + ".iban", last);
+			upd.setProperty(info + ".KTV.iban", last);
+			upd.setProperty(info + ".KTV.bic", "BYLADEM1001");
+		}
+		state = Base64.getEncoder().encodeToString(FinTSHelper.Passport.serialize(stored.data(), stored.tanMedium()));
+		bank.sepaRequests = 0;
+		bank.logins = 0;
+		return bank;
+	}
+
+	/// An IBAN of the SEPA account data without a subnumber, for an account of an earlier build and for a new one, also at a
+	/// bank whose orders all need the IBAN.
+	static void ibansWithoutASubnumber() throws Exception {
+		for (List<Integer> versions : List.of(List.of(5, 6, 8), List.of(8))) {
+			for (String main : new String[] {"00", ""}) {
+				for (String sent : new String[] {"", "00"}) {
+					String id = main.isEmpty() ? "202051" : "202051/00", name = ", " + id + " and /01, HISPA with \"" + sent + "\", balance " + versions;
+					String listed = id + " " + FIRST + ", 202051/01 null";
+					MadeUpBank fresh = listing(entries(main, "01"), MadeUpBank.sepa(sent, FIRST));
+					fresh.balanceVersions = versions;
+					expect("the setup gives the IBAN to the main account" + name, dialogs(fresh, 1, true), List.of(listed));
+					expect("the main account refreshes after the setup" + name, goOn(fresh, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+					for (boolean copied : new boolean[] {false, true}) {
+						MadeUpBank bank = misplaced(entries(main, "01"), copied, "0", MadeUpBank.sepa(sent, FIRST));
+						bank.balanceVersions = versions;
+						expect("an account that an earlier build added with the IBAN goes on, copied " + copied + name, goOn(bank, 3, true, requested(FIRST, FIRST)),
+							Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+						expect("the setup lists it with the IBAN, copied " + copied + name, goOn(bank, 1, true), List.of(listed));
+						expect("it goes on after the setup, copied " + copied + name, goOn(bank, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+						expect("the helper asks for the SEPA account data once more, copied " + copied + name, bank.sepaRequests, 1);
+					}
+				}
+			}
+			for (boolean copied : new boolean[] {false, true}) {
+				// None of the subaccounts is the main account, so only the earlier build tells which one has the IBAN.
+				MadeUpBank open = misplaced(entries("01", "02"), copied, "0", MadeUpBank.sepa("", FIRST));
+				open.balanceVersions = versions;
+				open.answering = Map.of();
+				String name = ", copied " + copied + ", balance " + versions;
+				expect("an account of an earlier build keeps an IBAN that nothing gives to another one" + name, goOn(open, 3, true, requested(FIRST, FIRST)),
+					Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+				expect("the setup lists it with this IBAN" + name, goOn(open, 1, true), List.of("202051/01 " + FIRST + ", 202051/02 null"));
+				expect("it goes on after the setup" + name, goOn(open, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+				open.answering = Map.of(FIRST, "02");
+				expect("it gets no data when the answer of the bank names another subaccount" + name, goOn(open, 3, true, requested(FIRST, FIRST)),
+					Collections.nCopies(3, "HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC + ", " + FIRST + " fails: sameAccount"));
+				MadeUpBank refusing = misplaced(entries("00", "01"), copied, "0", MadeUpBank.sepa("00", FIRST));
+				refusing.balanceVersions = versions;
+				refusing.refusesSepaAccounts = true;
+				expect("a refused request for the SEPA account data takes no IBAN away" + name, goOn(refusing, 2, true, requested(FIRST, FIRST)), Collections.nCopies(2, byIBAN(FIRST, FIRST, "100.01")));
+				goOn(refusing, 1, true, requested(FIRST, FIRST));
+				expect("three refreshes ask for the refused SEPA account data once, with one more login" + name, refusing.sepaRequests + " " + refusing.logins, "1 4");
+				goOn(refusing, 1, true);
+				expect("a setup asks again" + name, refusing.sepaRequests + " " + refusing.logins, "2 5");
+				goOn(refusing, 2, true, requested(FIRST, FIRST));
+				expect("the refreshes after it do not" + name, refusing.sepaRequests + " " + refusing.logins, "2 7");
+				refusing.bankVersion = "79";
+				goOn(refusing, 4, true, requested(FIRST, FIRST));
+				expect("new bank parameters ask once more" + name, refusing.sepaRequests + " " + refusing.logins, "3 12");
+				refusing.refusesSepaAccounts = false;
+				expect("the setup lists the IBAN when the bank answers" + name, goOn(refusing, 1, true), List.of("202051/00 " + FIRST + ", 202051/01 null"));
+				expect("the account goes on after it" + name, goOn(refusing, 2, true, requested(FIRST, FIRST)), Collections.nCopies(2, byIBAN(FIRST, FIRST, "100.01")));
+				expect("the helper asks no more after the answer" + name, refusing.sepaRequests + " " + refusing.logins, "4 15");
+			}
+		}
+		// The account number in DOLLARS is another one than 202051, so only the other entries tell whose IBAN it is.
+		String open = MadeUpBank.sepa("", DOLLARS);
+		expect("an IBAN with another account number and no subnumber stays out", dialogs(listing(entries("00", "01"), open), 1, true), List.of("202051/00 null, 202051/01 null"));
+		expect("it goes to the only account that no other entry names", dialogs(listing(entries("00", "01"), MadeUpBank.sepa("", FIRST), open), 1, true),
+			List.of("202051/00 " + FIRST + ", 202051/01 " + DOLLARS));
+		expect("also when the other account is not SEPA", dialogs(listing(entries("00", "01"), MadeUpBank.sepa("00", ""), open), 1, true), List.of("202051/00 null, 202051/01 " + DOLLARS));
+		expect("an IBAN of a main account that the bank does not list goes the same way", dialogs(listing(entries("01", "02"), MadeUpBank.sepa("", FIRST), MadeUpBank.sepa("02", "")), 1, true),
+			List.of("202051/01 " + FIRST + ", 202051/02 null"));
+		expect("an IBAN of a main account that the bank does not list stays out", dialogs(listing(entries("01", "02"), MadeUpBank.sepa("", FIRST)), 1, true), List.of("202051/01 null, 202051/02 null"));
+		expect("two such IBANs stay out", dialogs(listing(entries("00", "01"), MadeUpBank.sepa("00", FIRST), open, MadeUpBank.sepa("", "DE91120300000000202098")), 1, true),
+			List.of("202051/00 " + FIRST + ", 202051/01 null"));
+		expect("the digits of an IBAN of another bank name no subaccount", dialogs(listing(entries("00", "01"), MadeUpBank.sepa("", "DE36100100100020205101")), 1, true), List.of("202051/00 null, 202051/01 null"));
+		expect("accounts with the subnumber 0 and without one stay apart", dialogs(listing(entries("", "00"), MadeUpBank.sepa("00", FIRST)), 1, true), List.of("202051 null, 202051/00 " + FIRST));
+		expect("two entries for one account, of which one is not SEPA", dialogs(listing(entries("00"), MadeUpBank.sepa("00", FIRST), MadeUpBank.sepa("00", "")), 1, true), List.of("202051/00 " + FIRST));
+		expect("two entries of which none names the only account", dialogs(listing(entries("EUR"), MadeUpBank.sepa("00", FIRST), MadeUpBank.sepa("01", SECOND)), 1, true), List.of("202051/EUR null"));
+		MadeUpBank.Entry securities = new MadeUpBank.Entry("", "", "EUR", "30");
+		expect("the IBAN of a main account, and only a securities account without a subnumber", dialogs(listing(List.of(securities, entry("01")), MadeUpBank.sepa("", FIRST)), 1, true),
+			List.of("202051 null, 202051/01 " + FIRST));
+		expect("an entry that is not SEPA can be the securities account", dialogs(listing(List.of(securities, entry("")), MadeUpBank.sepa("", ""), MadeUpBank.sepa("00", FIRST)), 1, true),
+			List.of("202051 null, 202051 " + FIRST));
+		expect("two currencies, and an entry that is not SEPA", dialogs(listing(List.of(entry("00"), new MadeUpBank.Entry("00", "", "USD")), MadeUpBank.sepa("00", ""), MadeUpBank.sepa("", FIRST)), 1, true),
+			List.of("202051/00 " + FIRST + ", 202051/00 null"));
+
+		for (boolean copied : new boolean[] {false, true}) {
+			String name = ", copied " + copied, none = SECOND + " fails: ibanNotConfirmed";
+			MadeUpBank twice = misplaced(entries("00", "01"), copied, "0", MadeUpBank.sepa("", FIRST));
+			expect("the setup" + name, goOn(twice, 1, true), List.of("202051/00 " + FIRST + ", 202051/01 null"));
+			expect("the account with its own IBAN comes first after the setup, before a second one by the number" + name, goOn(twice, 2, true, requested(FIRST, FIRST), requested("202051/00", null)),
+				Collections.nCopies(2, "HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC + ", 202051/00 fails: sameAccount, " + FIRST + " 100.01 3 rows of 100.01 EUR"));
+			MadeUpBank silent = misplaced(entries("00", "01"), copied, "0", MadeUpBank.sepa("01", SECOND));
+			silent.refusesSepaAccounts = true;
+			expect("an IBAN that names another subaccount does not come back" + name, goOn(silent, 2, true, requested(SECOND, SECOND)), Collections.nCopies(2, none));
+			MadeUpBank later = misplaced(entries("00", "01"), copied, "0", MadeUpBank.sepa("01", DOLLARS));
+			later.answering = Map.of();
+			later.refusesSepaAccounts = true;
+			expect("the setup while the bank refuses the SEPA account data" + name, goOn(later, 1, true), List.of("202051/00 " + DOLLARS + ", 202051/01 null"));
+			later.refusesSepaAccounts = false;
+			later.bankVersion = "79";
+			goOn(later, 1, true, requested("202051/01", null));
+			expect("a setup during the refusal confirms no IBAN" + name, goOn(later, 2, true, requested(DOLLARS, DOLLARS)), Collections.nCopies(2, DOLLARS + " fails: ibanNotConfirmed"));
+			expect("the names of the TAN media stay" + name, FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state)).data().upd.getProperty("tanmedia.names"), "Telefon");
+			// The account data has the IBAN of the account 00, and the SEPA account data does not.
+			MadeUpBank sent = misplaced(List.of(new MadeUpBank.Entry("00", FIRST, "EUR"), entry("01")), copied, "0", MadeUpBank.sepa("01", SECOND));
+			expect("the setup of an earlier state has the IBANs of both lists" + name, goOn(sent, 1, true), List.of("202051/00 " + FIRST + ", 202051/01 " + SECOND));
+			sent = misplaced(List.of(new MadeUpBank.Entry("00", FIRST, "EUR"), entry("01")), copied, "0", MadeUpBank.sepa("01", SECOND));
+			expect("the first refresh of an earlier state has the IBANs of both lists" + name, goOn(sent, 2, true, requested("202051/00", null)), Collections.nCopies(2, byIBAN(FIRST, "202051/00", "100.01")));
+		}
+
+		expect("an IBAN of two other subaccounts stays out", dialogs(listing(entries("00", "01"), MadeUpBank.sepa("01", FIRST), MadeUpBank.sepa("02", FIRST)), 1, true), List.of("202051/00 null, 202051/01 null"));
+		expect("an IBAN of a subaccount that the account data does not list", dialogs(listing(entries(""), MadeUpBank.sepa("02", DOLLARS)), 1, true), List.of("202051 null"));
+		MadeUpBank unlisted = listing(entries("00"), MadeUpBank.sepa("02", FIRST));
+		expect("an account that the app holds with such an IBAN gets no data", dialogs(unlisted, 2, true, requested(FIRST, FIRST)), Collections.nCopies(2, FIRST + " fails: unsupported"));
+		expect("an account that the app knows by its number does not use it", dialogs(unlisted, 2, true, requested("202051/00", FIRST)), Collections.nCopies(2, byNumber("00", "202051/00", "100.01")));
+		expect("also beside a securities account", dialogs(listing(List.of(securities, entry("")), MadeUpBank.sepa("02", DOLLARS)), 1, true), List.of("202051 null, 202051 null"));
+		expect("an IBAN of a subaccount for none of two currencies", dialogs(listing(List.of(new MadeUpBank.Entry("", "", "USD"), entry("")), MadeUpBank.sepa("02", DOLLARS)), 1, true), List.of("202051 null, 202051 null"));
+
+		// The answer to an order names the account, also for an order by the number.
+		String second = ", 202051/01 200.02 no rows noIBAN", orders = "HKSAL:6 202051:00:280:" + MadeUpBank.CODE + ", HKSAL:6 202051:01:280:" + MadeUpBank.CODE;
+		MadeUpBank other = listing(entries("00", "01"));
+		other.answering = Map.of("202051/00", "01", "202051/01", "01");
+		expect("a balance of another subaccount fails only its account", dialogs(other, 3, true, requested("202051/00", null), requested("202051/01", null)),
+			Collections.nCopies(3, orders + ", 202051/00 fails: sameAccount" + second));
+		MadeUpBank only = listing(entries("00"), MadeUpBank.sepa("00", FIRST));
+		only.answering = Map.of(FIRST, "01");
+		String refused = "HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC + ", " + FIRST + " fails: sameAccount";
+		expect("a balance of another subaccount fails the only account with a number", dialogs(only, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, refused));
+		only.entries = entries("");
+		expect("also the only account without a subnumber", dialogs(only, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, refused));
+		for (String[] pair : new String[][] {{"", "0"}, {"", "00"}, {"0", "00"}, {"00", "0"}, {"00", ""}, {"EUR", "00"}, {"1", "01"}, {"01", "1"}}) {
+			MadeUpBank written = listing(entries(pair[0]), MadeUpBank.sepa(pair[0], FIRST));
+			written.answering = Map.of(FIRST, pair[1]);
+			expect("a balance with the subnumber written differently, " + List.of(pair), dialogs(written, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+		}
+	}
+
+	/// A stored state with an IBAN at the wrong subaccount heals with the next refresh (issue #656).
+	static void statesWithMisplacedIBANs() throws Exception {
+		String a = MadeUpBank.sepa("00", FIRST), b = MadeUpBank.sepa("01", SECOND), wrong = " fails: ibanNotConfirmed";
+		for (boolean copied : new boolean[] {false, true}) {
+			for (String version : new String[] {"0", "7"}) {
+				String name = (copied ? ", copied to both" : "") + ", user parameters " + version;
+				MadeUpBank bank = misplaced(entries("00", "01"), copied, version, a, b);
+				expect("each subaccount gets its own data again" + name, goOn(bank, 3, true, requested("202051/00", null), requested("202051/01", null)), Collections.nCopies(3,
+					"HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC + ", HKSAL:8 " + SECOND + BIC + ", HKCAZ:1 " + SECOND + BIC + ", 202051/00 100.01 3 rows of 100.01 EUR, 202051/01 200.02 3 rows of 200.02 EUR"));
+				expect("the helper asks for the SEPA account data once more, with one more login" + name, bank.sepaRequests + " " + bank.logins, "1 4");
+
+				// The app added 00 with the IBAN of 01. Its name is the one of 00, so it must not go on with the data of 01.
+				bank = misplaced(entries("00", "01"), copied, version, a, b);
+				expect("an account that the app holds with the IBAN of another subaccount fails" + name, goOn(bank, 3, true, requested(SECOND, SECOND), requested("202051/01", null)),
+					Collections.nCopies(3, "HKSAL:8 " + SECOND + BIC + ", HKCAZ:1 " + SECOND + BIC + ", " + SECOND + wrong + ", 202051/01 200.02 3 rows of 200.02 EUR"));
+				expect("the setup lists both with their IBANs" + name, goOn(bank, 1, true), List.of("202051/00 " + FIRST + ", 202051/01 " + SECOND));
+				expect("an account that the app knows by its number keeps its data after it, also beside the one with the wrong IBAN" + name,
+					goOn(bank, 2, true, requested(SECOND, SECOND), requested("202051/01", null)), Collections.nCopies(2,
+						"HKSAL:8 " + SECOND + BIC + ", HKCAZ:1 " + SECOND + BIC + ", " + SECOND + " fails: sameAccount, 202051/01 200.02 3 rows of 200.02 EUR"));
+				expect("the accounts go on after it" + name, goOn(bank, 2, true, requested(FIRST, FIRST), requested(SECOND, SECOND)), Collections.nCopies(2,
+					"HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC + ", HKSAL:8 " + SECOND + BIC + ", HKCAZ:1 " + SECOND + BIC + ", " + FIRST + " 100.01 3 rows of 100.01 EUR, " + SECOND + " 200.02 3 rows of 200.02 EUR"));
+			}
+			MadeUpBank right = misplaced(entries("00", "01"), copied, "0", b, a);
+			expect("an account whose IBAN was right goes on", goOn(right, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+			MadeUpBank plain = misplaced(entries("00", "01"), copied, "0", MadeUpBank.sepa("00", ""), MadeUpBank.sepa("01", FIRST));
+			expect("an account with the IBAN of another subaccount never gets the data of its own subaccount into its history", goOn(plain, 3, true, requested(FIRST, FIRST)),
+				Collections.nCopies(3, FIRST + wrong));
+			MadeUpBank depot = misplaced(List.of(new MadeUpBank.Entry("", "", "EUR", "30"), entry("")), copied, "0", MadeUpBank.sepa("", FIRST));
+			String depotOrder = "HKWPD:5 202051::280:" + MadeUpBank.CODE, giroOrder = "HKSAL:6 202051::280:" + MadeUpBank.CODE;
+			for (int turn = 0; turn < 2; turn++) {
+				expect("a securities account that the app holds with the IBAN of the giro account goes on, and so does the giro account, " + turn,
+					goOn(depot, 3, true, requested(FIRST, FIRST), requested("202051", null)),
+					Collections.nCopies(3, depotOrder + ", " + giroOrder + ", " + FIRST + " 1234.56 no rows, 202051 1234.56 no rows noIBAN"));
+				if (turn == 0) expect("the setup keeps the IBAN of the securities account", goOn(depot, 1, true), List.of("202051 " + FIRST + ", 202051 null"));
+			}
+			MadeUpBank three = misplaced(List.of(new MadeUpBank.Entry("", "", "EUR", "30"), entry(""), entry("01")), copied, "0", b);
+			expect("a securities account that the app holds with the IBAN of a subaccount goes on", goOn(three, 2, true, requested(SECOND, SECOND), requested("202051", null), requested("202051/01", null)),
+				Collections.nCopies(2, depotOrder + ", " + giroOrder + ", HKSAL:6 202051:01:280:" + MadeUpBank.CODE + ", " + SECOND + " 1234.56 no rows, 202051 1234.56 no rows noIBAN, 202051/01 200.02 no rows noIBAN"));
+			String foreign = DOLLARS + wrong, ofNumber = "HKSAL:6 202051:00:280:" + MadeUpBank.CODE + ", 202051/00 100.01 no rows noIBAN";
+			MadeUpBank absent = misplaced(entries("00", "01"), copied, "0", MadeUpBank.sepa("02", DOLLARS));
+			absent.balances = Map.of(DOLLARS, "C:900,09", "202051/00", "C:100,01");
+			absent.answering = Map.of();
+			expect("an IBAN of a subaccount that the account data does not list never comes back, copied " + copied, goOn(absent, 3, true, requested(DOLLARS, DOLLARS)), Collections.nCopies(3, foreign));
+			absent.userVersion = "8";
+			expect("also not with the next account data, copied " + copied, goOn(absent, 2, true, requested(DOLLARS, DOLLARS)), Collections.nCopies(2, foreign));
+			expect("the helper asks for the SEPA account data once, copied " + copied, absent.sepaRequests, 1);
+			expect("the setup lists no account with it, copied " + copied, goOn(absent, 1, true), List.of("202051/00 null, 202051/01 null"));
+			expect("the account with this IBAN gets no data after it, copied " + copied, goOn(absent, 2, true, requested(DOLLARS, DOLLARS)), Collections.nCopies(2, foreign));
+			expect("the account goes on by its number, copied " + copied, goOn(absent, 2, true, requested("202051/00", DOLLARS)), Collections.nCopies(2, ofNumber));
+			// FIRST has the plain account number, so it fits the giro account.
+			MadeUpBank fitting = misplaced(List.of(entry("00"), new MadeUpBank.Entry("01", "", "EUR", "30")), copied, "0", MadeUpBank.sepa("02", FIRST));
+			fitting.balances = Map.of(FIRST, "C:900,09", "202051/00", "C:100,01");
+			fitting.answering = Map.of();
+			expect("also an IBAN that fits the account, copied " + copied, goOn(fitting, 2, true, requested(FIRST, FIRST)), Collections.nCopies(2, FIRST + wrong));
+			goOn(fitting, 1, true);
+			expect("an IBAN that fits the account gets no data after the setup, copied " + copied, goOn(fitting, 2, true, requested(FIRST, FIRST)), Collections.nCopies(2, FIRST + wrong));
+			expect("an IBAN that fits the account goes out for no other one, copied " + copied, goOn(fitting, 2, true, requested("202051/00", FIRST)), Collections.nCopies(2, ofNumber));
+			for (String number : new String[] {"4711223344", "4711223355"}) {
+				MadeUpBank elsewhere = misplaced(entries("00", "01"), copied, "0", "J:" + DOLLARS + ":BYLADEM1001:" + number + "::280:" + MadeUpBank.CODE);
+				elsewhere.answering = Map.of();
+				expect("also not an IBAN of an account with another number, which the account data " + (number.endsWith("44") ? "lists" : "does not list") + ", copied " + copied,
+					goOn(elsewhere, 2, true, requested(DOLLARS, DOLLARS)), Collections.nCopies(2, foreign));
+			}
+			// The securities account has the number of the giro account, which had the IBAN of 02.
+			MadeUpBank pair = misplaced(List.of(entry("00"), new MadeUpBank.Entry("00", "", "EUR", "30")), copied, "0", MadeUpBank.sepa("02", DOLLARS));
+			for (int turn = 0; turn < 2; turn++) {
+				expect("a securities account does not get the data of the giro account with its number, copied " + copied + ", " + turn, goOn(pair, 2, true, requested("202051/00", null), requested(DOLLARS, DOLLARS)),
+					Collections.nCopies(2, "HKWPD:5 202051:00:280:" + MadeUpBank.CODE + ", " + foreign + ", 202051/00 1234.56 no rows"));
+				goOn(pair, 1, true);
+			}
+			MadeUpBank gone = misplaced(entries("00", "01"), copied, "0", MadeUpBank.sepa("01", DOLLARS));
+			gone.answering = Map.of();
+			goOn(gone, 1, true, requested(DOLLARS, DOLLARS));
+			gone.entries = entries("00");
+			gone.userVersion = "8";
+			expect("an IBAN whose account the bank no longer lists does not come back, copied " + copied, goOn(gone, 3, true, requested(DOLLARS, DOLLARS)), Collections.nCopies(3, foreign));
+
+			// The account in dollars keeps its IBAN, and the bank answers for 01, also in dollars.
+			MadeUpBank dollars = misplaced(List.of(new MadeUpBank.Entry("00", "", "USD"), entry("00")), copied, "0", MadeUpBank.sepa("00", DOLLARS));
+			dollars.balances = Map.of(DOLLARS, "C:300,03:USD", "202051/00", "C:100,01");
+			String inDollars = "HKSAL:8 " + DOLLARS + BIC + ", HKCAZ:1 " + DOLLARS + BIC + ", " + DOLLARS;
+			dollars.answering = Map.of(DOLLARS, "01");
+			expect("a balance of another subaccount in the same currency fails the account, copied " + copied, goOn(dollars, 3, true, inCurrency("USD", DOLLARS, DOLLARS)),
+				Collections.nCopies(3, inDollars + " fails: sameAccount"));
+			for (String written : new String[] {"00", "0", ""}) {
+				dollars.answering = Map.of(DOLLARS, written);
+				expect("a balance with its own subnumber \"" + written + "\" does not, copied " + copied, goOn(dollars, 2, true, inCurrency("USD", DOLLARS, DOLLARS)),
+					Collections.nCopies(2, inDollars + " 300.03 3 rows of 300.03 USD"));
+			}
+
+			MadeUpBank late = misplaced(entries("00", "01"), copied, "0", MadeUpBank.sepa("00", ""), MadeUpBank.sepa("01", FIRST));
+			late.answering = Map.of();
+			late.refusesSepaAccounts = true;
+			goOn(late, 1, true, requested(FIRST, FIRST));
+			late.refusesSepaAccounts = false;
+			late.bankVersion = "79";
+			goOn(late, 1, true, requested("202051/01", null));
+			expect("the IBAN goes to its subaccount as soon as the bank answers", goOn(late, 2, true, requested(FIRST, FIRST), requested("202051/01", null)).stream().map(l -> l.replaceAll("^.*?, " + FIRST + " ", "")).toList(),
+				Collections.nCopies(2, "fails: ibanNotConfirmed, 202051/01 100.01 3 rows of 100.01 EUR"));
+			expect("the helper asks no more after the answer that new bank parameters brought", late.sepaRequests, 2);
+		}
+		MadeUpBank sent = misplaced(List.of(new MadeUpBank.Entry("00", FIRST, "EUR"), new MadeUpBank.Entry("01", SECOND, "EUR")), true, "7", MadeUpBank.sepa("", FIRST), MadeUpBank.sepa("", SECOND));
+		expect("the IBANs of the account data come back, also when its version is the same", goOn(sent, 3, true, requested("202051/00", null), requested("202051/01", null)), Collections.nCopies(3,
+			"HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC + ", HKSAL:8 " + SECOND + BIC + ", HKCAZ:1 " + SECOND + BIC + ", 202051/00 100.01 3 rows of 100.01 EUR, 202051/01 200.02 3 rows of 200.02 EUR"));
+
+		// A change of the TAN method starts a new dialog with the passport of the first one, which may not have asked yet.
+		misplaced(entries("00", "01"), false, "0", a, b);
+		Replay.start(new FinTSHelper.Callback(Map.of()));
+		try {
+			FinTSHelper.Passport.loaded = FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state)).data();
+			FinTSHelper.Passport.loaded = new FinTSHelper.Passport().data();
+			FinTSHelper.Passport next = new FinTSHelper.Passport();
+			expect("a second dialog still asks for the SEPA account data, and knows the account of the IBAN", next.getUPD().containsKey("_fetchedSepaInfo") + " " + next.listedFor.keySet(),
+				"false [" + SECOND + "]");
+		} finally {
+			FinTSHelper.Passport.loaded = null;
+			HBCIUtils.done();
+		}
+		MadeUpBank single = misplaced(entries("00"), false, "0", a);
+		expect("an access without subaccounts goes on", goOn(single, 3, true, requested(FIRST, FIRST)), Collections.nCopies(3, byIBAN(FIRST, FIRST, "100.01")));
+		expect("without another request for the SEPA account data, and with one login for each refresh", single.sepaRequests + " " + single.logins, "0 3");
+	}
+
+	/// The first refresh after the update from hbci4java 4.1.17 reads the bank parameters again. The IBANs of a state heal in
+	/// the same run, and both together take no more logins than the IBANs alone.
+	static void updateAndMisplacedIBANs() throws Exception {
+		String a = MadeUpBank.sepa("00", FIRST), b = MadeUpBank.sepa("01", SECOND);
+		Object[] accounts = {requested("202051/00", null), requested("202051/01", null)};
+		List<String> read = Collections.nCopies(3, "HKSAL:8 " + FIRST + BIC + ", HKCAZ:1 " + FIRST + BIC + ", HKSAL:8 " + SECOND + BIC + ", HKCAZ:1 " + SECOND + BIC
+			+ ", 202051/00 100.01 3 rows of 100.01 EUR, 202051/01 200.02 3 rows of 200.02 EUR");
+		for (boolean copied : new boolean[] {false, true}) {
+			for (boolean anonymous : new boolean[] {true, false}) {
+				String name = (copied ? ", copied to both" : "") + (anonymous ? "" : ", at a bank without anonymous dialogs");
+				for (String[] run : new String[][] {{"the IBANs alone", "2 3 4, 0 parameters, 1 HKSPA"}, {"the update alone", "1 2 3, 1 parameters, 0 HKSPA"}, {"both together", "2 3 4, 1 parameters, 1 HKSPA"}}) {
+					MadeUpBank bank;
+					if (run[0].equals("the update alone")) {
+						bank = listing(entries("00", "01"), a, b);
+						dialogs(bank, 1, true);
+						bank.sepaRequests = bank.logins = 0;
+					} else bank = misplaced(entries("00", "01"), copied, "0", a, b);
+					if (!run[0].equals("the IBANs alone")) {
+						lastState = state;
+						state = OrdersSelfTest.stateOf4_1_17();
+					}
+					bank.parameterRequests = 0;
+					bank.refusesAnonymous = !anonymous;
+					asked.clear();
+					List<String> results = new ArrayList<>(), logins = new ArrayList<>();
+					for (int i = 0; i < 3; i++) {
+						results.addAll(goOn(bank, 1, true, accounts));
+						logins.add("" + bank.logins);
+					}
+					expect("each subaccount gets its own data after " + run[0] + name, results, read);
+					expect("the logins after each refresh, " + run[0] + name, String.join(" ", logins) + ", " + bank.parameterRequests + " parameters, " + bank.sepaRequests + " HKSPA", run[1]);
+					expect("the user types no TAN, " + run[0] + name, asked.contains("tan"), false);
+				}
+			}
+		}
+		// The new parameters come before the request that the bank refuses, so they do not ask once more.
+		MadeUpBank refusing = misplaced(entries("00", "01"), false, "0", a, b);
+		lastState = state;
+		state = OrdersSelfTest.stateOf4_1_17();
+		refusing.bankVersion = "79";
+		refusing.refusesSepaAccounts = true;
+		goOn(refusing, 3, true, accounts);
+		expect("a refusal counts for the parameters that the same run read", refusing.sepaRequests + " " + refusing.logins, "1 4");
 	}
 
 	/// A made-up bank that sends the IBAN only with the account data, which lists `entries` in this order or in reverse.

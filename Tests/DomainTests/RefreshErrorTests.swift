@@ -17,7 +17,7 @@ struct RefreshErrorTests {
 		.notFetched, .bank(bank), .offline, .network("Connection reset by peer"), .unsupported("noJobs"), .notSaved("SQLite error 19"),
 		.nothingSent, .invalidLogin(extensionName: "Beispielbank"), .noAccountList(extensionName: "Beispielbank"),
 		.accountListedTwice(extensionName: "Beispielbank", accountNumber: "123", currency: "EUR"), .hostNotAllowed("evil.example"),
-		.ibanNotSent, .orderNotBuilt,
+		.ibanNotSent, .orderNotBuilt, .ibanNotConfirmed,
 	])
 	func roundTrip(failure: SyncFailure) throws {
 		let error = RefreshError(failure: failure, date: Self.date, notices: ["Wartung am 14.11.2026"], waitsForUser: failure.waitsForUser,
@@ -87,9 +87,11 @@ struct RefreshErrorTests {
 		#expect(error.code == nil)
 	}
 
-	@Test("An order that the app could not build is stored as its reason alone, and shows in the language of the app", arguments: [
+	@Test("An order that the app could not build, or an IBAN that the bank does not confirm, is stored as its reason alone, and shows in the language of the app", arguments: [
 		(SyncFailure.ibanNotSent, "ibanNotSent", "The bank did not send the IBAN of this account, and its FinTS server needs the IBAN for this request."),
 		(.orderNotBuilt, "orderNotBuilt", "Moneten could not build the request for this account from the data that the bank sent."),
+		(.ibanNotConfirmed, "ibanNotConfirmed",
+			"The bank does not confirm that this account has this IBAN. Choose “Look for New Accounts...” to see the accounts that the bank lists."),
 	])
 	func orderNotBuilt(failure: SyncFailure, reason: String, english: String) throws {
 		#expect(failure.message == english)

@@ -11755,6 +11755,17 @@
         }
       }
     },
+    "The bank does not confirm that this account has this IBAN. Choose “Look for New Accounts...” to see the accounts that the bank lists." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Bank bestätigt nicht, dass dieses Konto diese IBAN hat. Wählen Sie „Nach neuen Konten suchen...“, um die Konten zu sehen, die die Bank auflistet."
+          }
+        }
+      }
+    },
     "The bank does not know Moneten yet. Banks take some weeks to accept a new app. Try again later." : {
       "localizations" : {
         "de" : {
