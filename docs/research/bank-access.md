@@ -83,11 +83,11 @@ scripts/fints-probe-java.sh --anonymous --bank-code 12030000 --record ~/fints-re
 scripts/fints-probe-java.sh --bank-code 12030000 --url https://... --user <login name> --record ~/fints-recordings
 ```
 
-With a login, the probe asks for the PIN in the terminal and sends the orders of a refresh of the app. The folder must lie outside every git checkout, and only you can read the file. The probe keeps the raw messages in memory only. It replaces every value that it does not know to be safe with a placeholder of the same length, such as names, accounts, purposes, amounts, days, the PIN, and the TAN. What stays is the shape of the dialog: the segments, the return codes, the bank parameters, the currencies, the number of transactions, and the length of each value, also of the PIN and of a name.
+With a login, the probe asks for the PIN in the terminal and sends the orders of a refresh of the app. The folder must lie outside every git checkout, and only you can read the file. The probe keeps the raw messages in memory only. It replaces every value that it does not know to be safe with a placeholder, such as names, accounts, purposes, amounts, days, the PIN, and the TAN. What stays is the shape of the dialog: the segments, the return codes, the bank parameters, the currencies, the number of transactions, and the length of a value, such as a name, a purpose, or an ID. The PIN and the TAN are the exception: each becomes 8 X, whatever its length, and the lengths around it follow, so a recording does not tell how long they are.
 
 A recording enters the public repository only in this order:
 
-1. The person who recorded it reads the complete file. A value other than X, 1, a code, or a bank parameter must not be there. Report one in issue #650, without the value.
+1. The person who recorded it reads the complete file. A value other than X, 1, a code, or a bank parameter must not be there. Report one in issue #650, without the value. A name, a purpose, or an ID keeps its length, so its row of X tells how long it is. In a segment `HNSHA`, the PIN and the TAN must be exactly 8 X each.
 2. That person agrees that the file becomes public.
 3. The file goes to `Tools/FinTSProbeJava/Dialogs/<bank>.txt`. `scripts/fints-probe-java.sh --build-only` replays it through the FinTS helper, writes the lines that the helper reads into `<bank>.lines`, and fails once. Read these lines too, and commit both files. From then on, CI fails when the helper reads the dialog in another way.
 

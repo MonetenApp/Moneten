@@ -1,9 +1,12 @@
-// Replaces every value of a FinTS message that is not known to be safe with a placeholder of the same length, so that
-// a recorded dialog can become test data (issue #650). It is an allow list: SEGMENTS, SWIFT, and XML_CODES below name
+// Replaces every value of a FinTS message that is not known to be safe with a placeholder, so that a recorded dialog can
+// become test data (issue #650). It is an allow list: SEGMENTS, SWIFT, and XML_CODES below name
 // everything that stays, and a segment, a field, or a value that they do not name is masked.
 //
-// Every length stays, so the size of a message in HNHBK and the lengths of binary data stay valid. A placeholder of
-// digits is made of 1, because 111111 and 1111 are also days that hbci4java reads. Every other placeholder is made of X.
+// The PIN and the TAN get a placeholder of one fixed length, because a recording is public and must not tell how long
+// they are. So does the reference of a signature, a random number whose length differs from run to run, and a text that
+// does not read as a message, which could hold a PIN. The length of the envelope HNVSD and the size of the message in
+// HNHBK follow, so the message stays valid. The placeholder of every other value keeps its length. There, digits become
+// 1, because 111111 and 1111 are also days that hbci4java reads, and other text becomes X.
 //
 // The message is a string with one character per byte (ISO 8859-1), as hbci4java hands it to HBCICallback.status.
 
@@ -118,8 +121,9 @@ final class Anonymizer {
 
 	/// The fields of each segment after its head: fields are separated by " + ", and the components of a field by a
 	/// space. A letter is a kind of KINDS, "=A|B" keeps exactly the values A and B, "." is masked, "a" is an account of the
-	/// login, "R" a parameter of a return code, and M, C, W, and N are binary data with MT940, CAMT, MT535, and segments. "*"
-	/// repeats a component or a field up to the end. A key with a version comes before the one without. Everything after the
+	/// login, "S" a PIN or a TAN and "F" the reference of a signature, both with a placeholder of a fixed length, "R" a
+	/// parameter of a return code, and M, C, W, and N are binary data with MT940, CAMT, MT535, and segments. "*" repeats a
+	/// component or a field up to the end. A key with a version comes before the one without. Everything after the
 	/// last field named here is masked too.
 	static final Map<String, String> SEGMENTS = new HashMap<>();
 	static {
@@ -128,7 +132,8 @@ final class Anonymizer {
 		SEGMENTS.put("HNHBS", "n");
 		SEGMENTS.put("HNVSK", security + " + n + n + n . =0 + n . . + n n n . n n . + o . . =S|V|D n n + n");
 		SEGMENTS.put("HNVSD", "N");
-		SEGMENTS.put("HNSHK", security + " + n + . + n + n + n . =0 + . + n . . + n n n . + n n n + o . . =S|V|D n n");
+		SEGMENTS.put("HNSHA", "F + S* *");
+		SEGMENTS.put("HNSHK", security + " + n + F + n + n + n . =0 + . + n . . + n n n . + n n n + o . . =S|V|D n n");
 		SEGMENTS.put("HIRMG", "r v . R* *");
 		SEGMENTS.put("HIRMS", "r v . R* *");
 		SEGMENTS.put("HKIDN", "o . + =9999999999 + =0 + n");
@@ -249,6 +254,10 @@ final class Anonymizer {
 		return text.replaceAll("\\d", "1");
 	}
 
+	/// The placeholders of a fixed length: a PIN, a TAN, or a text that does not read, and the reference of a signature.
+	static final String SECRET = "XXXXXXXX", REFERENCE = "1111111111";
+	static final Pattern SIZE = Pattern.compile("\\A(HNHBK:\\d{1,4}:\\d{1,4}\\+)(\\d{12})(?=\\+)");
+
 	/// The message with every value that is not known to be safe replaced. A text that does not read as a message goes
 	/// completely.
 	String message(String text) {
@@ -256,14 +265,17 @@ final class Anonymizer {
 		Message message;
 		try {
 			message = parse(text);
-			if (message.segments().isEmpty()) return "X".repeat(text.length());
+			if (message.segments().isEmpty()) return SECRET;
 			for (List<List<String>> segment : message.segments()) out.append(segment(segment)).append('\'');
 		} catch (RuntimeException | StackOverflowError e) {
-			return "X".repeat(text.length());
+			return SECRET;
 		}
 		// The padding of an envelope: zeros and its length.
 		String rest = message.rest();
-		return out.append(rest.matches("\\x00{0,15}[\\x01-\\x10]?") ? rest : "X".repeat(rest.length())).toString();
+		String masked = out.append(rest.matches("\\x00{0,15}[\\x01-\\x10]?") ? rest : "X".repeat(rest.length())).toString();
+		// The size follows the placeholders of a fixed length. A size that the bank got wrong stays wrong by the same amount.
+		Matcher size = SIZE.matcher(masked);
+		return !size.find() ? masked : size.group(1) + String.format("%012d", Long.parseLong(size.group(2)) + masked.length() - text.length()) + masked.substring(size.end());
 	}
 
 	private String segment(List<List<String>> segment) {
@@ -295,13 +307,18 @@ final class Anonymizer {
 
 	private String component(String value, String kind, String first) {
 		if (value.isEmpty()) return value;
+		if (kind.equals("S")) return SECRET;
+		if (kind.equals("F")) return REFERENCE;
 		int start = binary(value);
 		if (start >= 0) {
 			String content = value.substring(start);
+			if (kind.equals("N")) {
+				String inner = message(content);
+				return "@" + inner.length() + "@" + inner;
+			}
 			return value.substring(0, start) + switch (kind) {
 				case "M", "W" -> swift(content);
 				case "C" -> xml(content);
-				case "N" -> message(content);
 				default -> "X".repeat(content.length());
 			};
 		}

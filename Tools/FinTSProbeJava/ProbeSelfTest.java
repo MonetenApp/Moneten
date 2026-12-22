@@ -42,6 +42,7 @@ final class ProbeSelfTest {
 		recordingFile();
 		Replay.install();
 		recordedLogin();
+		lengthOfSecrets();
 		anonymousDialog();
 		options();
 		replays(dialogs);
@@ -55,6 +56,11 @@ final class ProbeSelfTest {
 		String masked = new Anonymizer().message(text);
 		expect("the length stays", masked.length(), text.length());
 		return masked;
+	}
+
+	/// `text` after the anonymizer, for a text whose placeholders have a length of their own.
+	static String resized(String text) {
+		return new Anonymizer().message(text);
 	}
 
 	static String binary(String text) {
@@ -72,7 +78,11 @@ final class ProbeSelfTest {
 		expect("return codes stay, and the texts and parameters of the bank go, but not the TAN methods of 3920",
 			masked("HIRMS:3:2:4+0020::Hallo Erika Mustermann+3920::Zugelassene Verfahren:921:999:DE02+3040::Weitere Daten:921+9050:5,2:Fehler'"),
 			"HIRMS:3:2:4+0020::XXXXXXXXXXXXXXXXXXXXXX+3920::XXXXXXXXXXXXXXXXXXXXX:921:999:XXXX+3040::XXXXXXXXXXXXX:111+9050:5,2:XXXXXX'");
-		expect("PIN and TAN of a signature go", masked("HNSHA:5:2+4711815++geheim42:123456'"), "HNSHA:5:2+1111111++XXXXXXXX:111111'");
+		expect("PIN and TAN of a signature go", resized("HNSHA:5:2+4711815++geheim42:123456'"), "HNSHA:5:2+1111111111++XXXXXXXX:XXXXXXXX'");
+		expect("the length of a PIN and a TAN goes, also with escapes, as binary data, and in an unknown version",
+			resized("HNSHA:5:2+1++a?+?:b:1'HNSHA:6:2+123456789012++1'HNSHA:7:9+1++@5@a'+:b:@1@2:3+4'"),
+			"HNSHA:5:2+1111111111++XXXXXXXX:XXXXXXXX'HNSHA:6:2+1111111111++XXXXXXXX'HNSHA:7:9+1111111111++XXXXXXXX:XXXXXXXX:XXXXXXXX+XXXXXXXX'");
+		expect("the size of the message follows", resized("HNHBK:1:3+000000000050+300+0+1'HNSHA:2:2+1++12345'"), "HNHBK:1:3+000000000062+300+0+1'HNSHA:2:2+1111111111++XXXXXXXX'");
 		expect("bank parameters: the versions stay, and the name goes", masked("HIBPA:5:3:3+78+280:12030000+Musterbank eG+1+1:2+300:220+400'"),
 			"HIBPA:5:3:3+78+280:11111111+XXXXXXXXXXXXX+1+1:2+300:220+400'");
 		expect("parameters of the orders stay, and an unknown value goes",
@@ -92,8 +102,8 @@ final class ProbeSelfTest {
 		expect("a challenge goes, and the marks of an exempt login stay", masked("HITAN:5:6:4+4++noref+nochallenge'HITAN:5:6:4+4++3711-08-1509+Bitte Konto 202051 freigeben+@4@1234++Erikas Handy'"),
 			"HITAN:5:6:4+4++noref+nochallenge'HITAN:5:6:4+4++XXXXXXXXXXXX+XXXXXXXXXXXXXXXXXXXXXXXXXXXX+@4@XXXX++XXXXXXXXXXXX'");
 		expect("a segment that the tool does not know keeps only its head", masked("HIABC:9:1:3+J+1+EUR+280'ERIKA:1:1+J'"), "HIABC:9:1:3+X+1+XXX+111'XXXXX:1:1+X'");
-		expect("a text that is no FinTS message goes completely", masked("<html>Erika</html>") + " " + masked("HIRMG:2:2+0010::a+@99@abc'"),
-			"XXXXXXXXXXXXXXXXXX " + "X".repeat(26));
+		expect("a text that is no FinTS message goes completely", resized("<html>Erika</html>") + " " + resized("HIRMG:2:2+0010::a+@99@abc'"),
+			"XXXXXXXX XXXXXXXX");
 		expect("a delimiter in a name or a binary value ends no field", masked("HIUPA:6:4:3+erika?'77+0+0+Erika ?+ Max'HISYN:7:4:3+a?:b+@3@+:''"),
 			"HIUPA:6:4:3+XXXXXXXXX+0+0+XXXXXXXXXXXX'HISYN:7:4:3+XXXX+@3@XXX'");
 	}
@@ -140,10 +150,10 @@ final class ProbeSelfTest {
 
 	static void envelope() {
 		String inner = "HNSHK:2:4+PIN:2+921+4711815+1+1+1::SYS4711+1+1:20261112:101500+1:999:1+6:10:16+280:12030000:erika77:S:0:0'HKEND:3:1+DLG1'HNSHA:4:2+4711815++geheim42'";
-		String maskedInner = "HNSHK:2:4+PIN:2+921+1111111+1+1+1::XXXXXXX+1+1:20111111:111111+1:999:1+6:10:16+280:11111111:XXXXXXX:S:0:0'HKEND:3:1+XXXX'HNSHA:4:2+1111111++XXXXXXXX'";
-		expect("the content of the envelope HNVSD is read as segments, with its padding", masked("HNVSD:999:1+" + binary(inner + "\0\0\3") + "'"),
+		String maskedInner = "HNSHK:2:4+PIN:2+921+1111111111+1+1+1::XXXXXXX+1+1:20111111:111111+1:999:1+6:10:16+280:11111111:XXXXXXX:S:0:0'HKEND:3:1+XXXX'HNSHA:4:2+1111111111++XXXXXXXX'";
+		expect("the content of the envelope HNVSD is read as segments, with its padding", resized("HNVSD:999:1+" + binary(inner + "\0\0\3") + "'"),
 			"HNVSD:999:1+" + binary(maskedInner + "\0\0\3") + "'");
-		expect("an envelope that does not read as segments goes completely", masked("HNVSD:999:1+@8@verwuerf'"), "HNVSD:999:1+@8@XXXXXXXX'");
+		expect("an envelope that does not read as segments goes completely", resized("HNVSD:999:1+@11@verwuerfelt'"), "HNVSD:999:1+@8@XXXXXXXX'");
 	}
 
 	/// What `run` prints to System.out.
@@ -220,6 +230,10 @@ final class ProbeSelfTest {
 
 	/// Runs the probe with a login against the made-up bank.
 	static List<Recorder.Message> recordLogin(List<String> raw, StringBuilder printed) throws Exception {
+		return recordLogin(raw, printed, MadeUpBank.PIN, MadeUpBank.TAN);
+	}
+
+	static List<Recorder.Message> recordLogin(List<String> raw, StringBuilder printed, String pin, String tan) throws Exception {
 		MadeUpBank bank = new MadeUpBank(MadeUpBank.Mode.ANSWERS);
 		Replay.bank = request -> {
 			String answer = bank.answer(request);
@@ -229,10 +243,27 @@ final class ProbeSelfTest {
 		};
 		Recorder recorder = new Recorder();
 		printed.append(printed(() -> {
-			FinTSProbeJava.login(login(), MadeUpBank.PRODUCT, MadeUpBank.PIN, question -> MadeUpBank.TAN, recorder);
+			FinTSProbeJava.login(login(), MadeUpBank.PRODUCT, pin, question -> tan, recorder);
 			return null;
 		}));
 		return recorder.messages();
+	}
+
+	/// Nothing of a recording tells the length of the PIN or the TAN: not a placeholder, not the length of an envelope, not
+	/// the size of a message, and not the output of the probe.
+	static void lengthOfSecrets() throws Exception {
+		StringBuilder shortOutput = new StringBuilder(), longOutput = new StringBuilder();
+		List<String> shortRaw = new ArrayList<>(), longRaw = new ArrayList<>();
+		String shortLogin = Recorder.write(Recorder.NOTE, recordLogin(shortRaw, shortOutput, "7?+a2", "8362")),
+			longLogin = Recorder.write(Recorder.NOTE, recordLogin(longRaw, longOutput, "a long made-up PIN: 'with' @ and + and ?", "8362548362"));
+		expect("the two dialogs differ in their size", String.join("", shortRaw).length() < String.join("", longRaw).length() - 500, true);
+		expect("a longer PIN and TAN give the same recording", longLogin.equals(shortLogin), true);
+		expect("a longer PIN and TAN give the same output", clients(longOutput), clients(shortOutput));
+	}
+
+	/// The output without the number that hbci4java counts its clients with.
+	static String clients(StringBuilder output) {
+		return output.toString().replaceAll("client-id: \\d+", "client-id");
 	}
 
 	static String sizes(String message) {
@@ -257,7 +288,9 @@ final class ProbeSelfTest {
 			}
 		}
 		for (int i = 0; i < messages.size(); i++) {
-			expect("the length of message " + (i + 1), messages.get(i).text().length() + " " + sizes(messages.get(i).text()), raw.get(i).length() + " valid");
+			expect("the size of message " + (i + 1), sizes(messages.get(i).text()), "valid");
+			// Only a request holds a PIN and the reference of its signature.
+			if (!messages.get(i).request()) expect("the length of message " + (i + 1), messages.get(i).text().length(), raw.get(i).length());
 			// Reading the message to its end also proves the length of every binary value.
 			expect("the segments of message " + (i + 1), Replay.codes(messages.get(i).text()), Replay.codes(raw.get(i)));
 		}
