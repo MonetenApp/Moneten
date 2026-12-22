@@ -13,7 +13,7 @@ enum BankData {
 
 	/// The version of hbci4java whose jar the helper of this build carries, as
 	/// `Tools/FinTSProbeJava/dependencies.lock` pins it. A test fails when the two differ.
-	static let bundledHBCI4Java = "4.1.17"
+	static let bundledHBCI4Java = "4.1.19"
 
 	/// Whether `publicKey`, the 32 bytes of an Ed25519 key, made `signature` for exactly the bytes of `file`.
 	static func verify(file: Data, signature: Data, publicKey: Data) -> Bool {
@@ -30,7 +30,7 @@ enum BankData {
 
 	/// The comment lines that `scripts/bank-data.py build` puts at the top of a published bank list, inside
 	/// the signed bytes: `# serial=20261117084700`, the time of the publication in UTC, which only grows, and
-	/// `# hbci4java=4.1.17`, the version of the jar that the list comes from.
+	/// `# hbci4java=4.1.19`, the version of the jar that the list comes from.
 	struct Header: Equatable {
 		let serial: Int
 		let hbci4java: [Int]
@@ -62,7 +62,7 @@ enum BankData {
 			hbci4java = version
 		}
 
-		/// "4.1.17" as [4, 1, 17], which compare in order, or nil for anything else.
+		/// "4.1.19" as [4, 1, 17], which compare in order, or nil for anything else.
 		static func version(_ text: String) -> [Int]? {
 			let parts = text.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
 			guard !parts.isEmpty, parts.allSatisfy({ $0 != nil }) else { return nil }

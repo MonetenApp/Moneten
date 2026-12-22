@@ -16,7 +16,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "bank-data.py"
 ENTRY = "12030000=Musterbank|Berlin|BYLADEM1001|00||https://fints.example.com/fints|300|300|"
-HEADER = "# Bank list of Moneten, signed with the update key.\r\n# serial=20261117084700\r\n# hbci4java=4.1.17\r\n"
+HEADER = "# Bank list of Moneten, signed with the update key.\r\n# serial=20261117084700\r\n# hbci4java=4.1.19\r\n"
 
 
 def run(*args):
@@ -39,7 +39,7 @@ class BankDataTests(unittest.TestCase):
 		jar = self.dir / "core.jar"
 		jar.write_bytes(data.getvalue())
 		lock = self.dir / "dependencies.lock"
-		lock.write_text("# comment\ncom.github.hbci4j:hbci4j-core:4.1.17 %s\n" % hashlib.sha256(jar.read_bytes()).hexdigest())
+		lock.write_text("# comment\ncom.github.hbci4j:hbci4j-core:4.1.19 %s\n" % hashlib.sha256(jar.read_bytes()).hexdigest())
 		return jar, lock
 
 	def build(self, bank_list, corrections=None):
@@ -66,7 +66,7 @@ class BankDataTests(unittest.TestCase):
 			[moved, "76030080=Beispielbank|Nürnberg|CSDBDE71XXX|00||https://fints.example.org/fints|300|300|", added, ""])
 
 	def test_project_corrections_give_flatexdegiro_its_current_address(self):
-		"""The entries of the jar of hbci4java 4.1.17 near the Bankleitzahlen of flatexDEGIRO Bank (#234)."""
+		"""The entries of the jar of hbci4java 4.1.19 near the Bankleitzahlen of flatexDEGIRO Bank (#234)."""
 		neighbor = "10130600=Isbank AG|Berlin|ISBKDEFXBER|06||https://www.bv-activebanking.de/hbciTunnel/hbciTransfer.jsp||300|"
 		jar_list = "\r\n".join([
 			neighbor,
@@ -93,12 +93,12 @@ class BankDataTests(unittest.TestCase):
 		self.assertEqual(run("build", "--out", str(out), "--jar", str(jar), "--lock", str(lock)).returncode, 0)
 		lines = (out / "blz.properties").read_bytes().decode().split("\r\n")
 		self.assertRegex(lines[1], r"^# serial=20[0-9]{12}$")
-		self.assertEqual(lines[2], "# hbci4java=4.1.17")
+		self.assertEqual(lines[2], "# hbci4java=4.1.19")
 		self.assertNotEqual(run("build", "--out", str(out), "--jar", str(jar), "--lock", str(lock), "--serial", "2026").returncode, 0)
 
 	def test_build_refuses_a_jar_that_the_lock_does_not_pin(self):
 		jar, lock = self.jar(ENTRY.encode())
-		lock.write_text("com.github.hbci4j:hbci4j-core:4.1.17 %s\n" % ("0" * 64))
+		lock.write_text("com.github.hbci4j:hbci4j-core:4.1.19 %s\n" % ("0" * 64))
 		result = run("build", "--out", str(self.dir / "out"), "--jar", str(jar), "--lock", str(lock))
 		self.assertNotEqual(result.returncode, 0)
 		self.assertIn("SHA-256", result.stderr)
@@ -112,16 +112,16 @@ class BankDataTests(unittest.TestCase):
 		for name, data in (("empty", b""), ("comment only", b"# x\n"), ("short code", ENTRY[1:].encode()),
 				("few fields", b"12030000=Musterbank|Berlin|BYLADEM1001\n"), ("backslash", ENTRY.replace("Muster", "Muster\\u0062").encode()),
 				("not UTF-8", b"\xff\xfe"), ("no header", (ENTRY + "\n").encode()),
-				("serial after the first entry", (ENTRY + "\n# serial=20261117084700\n# hbci4java=4.1.17\n").encode()),
-				("two serials", ("# serial=20261117084700\n# serial=20261118084700\n# hbci4java=4.1.17\n" + ENTRY + "\n").encode()),
-				("short serial", ("# serial=2026111708470\n# hbci4java=4.1.17\n" + ENTRY + "\n").encode()),
-				("two versions", ("# serial=20261117084700\n! hbci4java=4.1.17\n# hbci4java=4.1.18\n" + ENTRY + "\n").encode())):
+				("serial after the first entry", (ENTRY + "\n# serial=20261117084700\n# hbci4java=4.1.19\n").encode()),
+				("two serials", ("# serial=20261117084700\n# serial=20261118084700\n# hbci4java=4.1.19\n" + ENTRY + "\n").encode()),
+				("short serial", ("# serial=2026111708470\n# hbci4java=4.1.19\n" + ENTRY + "\n").encode()),
+				("two versions", ("# serial=20261117084700\n! hbci4java=4.1.19\n# hbci4java=4.1.20\n" + ENTRY + "\n").encode())):
 			path = self.dir / "list"
 			path.write_bytes(data)
 			self.assertNotEqual(run("check", str(path)).returncode, 0, name)
 		path.write_bytes((HEADER + ENTRY + "\n").encode())
 		self.assertEqual(run("check", str(path)).returncode, 0)
-		path.write_bytes(("! serial=20261117084700\n!hbci4java=4.1.17\n" + ENTRY + "\n").encode())
+		path.write_bytes(("! serial=20261117084700\n!hbci4java=4.1.19\n" + ENTRY + "\n").encode())
 		self.assertEqual(run("check", str(path)).returncode, 0)
 
 	def test_sign_and_verify_with_a_throwaway_key(self):

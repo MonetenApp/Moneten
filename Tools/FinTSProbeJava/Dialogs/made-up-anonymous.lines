@@ -5,6 +5,8 @@ Versions of the orders:
   transactions, MT940 (HKKAZ): 5
   transactions, CAMT (HKCAZ): 1
   card statement (DKKKU): not offered
+  card statement (HKKKU): not offered
+  card balance (HKKKS): not offered
   holdings (HKWPD): 5
   account statements (HKEKA): not offered
   account statements, PDF (HKEKP): not offered

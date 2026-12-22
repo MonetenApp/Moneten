@@ -420,6 +420,8 @@ public class FinTSProbeJava {
 		ORDERS.put("HIKAZS", "transactions, MT940 (HKKAZ)");
 		ORDERS.put("HICAZS", "transactions, CAMT (HKCAZ)");
 		ORDERS.put("DIKKUS", "card statement (DKKKU)");
+		ORDERS.put("HIKKUS", "card statement (HKKKU)");
+		ORDERS.put("HIKKSS", "card balance (HKKKS)");
 		ORDERS.put("HIWPDS", "holdings (HKWPD)");
 		ORDERS.put("HIEKAS", "account statements (HKEKA)");
 		ORDERS.put("HIEKPS", "account statements, PDF (HKEKP)");
@@ -557,9 +559,9 @@ public class FinTSProbeJava {
 					FinTSHelper.prepare(job, name, account, from);
 					job.addToQueue();
 					switch (name) {
-						case "SaldoReq" -> balance = job;
+						case "SaldoReq", "KreditkartenSaldoHK" -> balance = job;
 						case "WPDepotList" -> depot = job;
-						case "KreditkartenUmsatz" -> card = job;
+						case "KreditkartenUmsatzDK", "KreditkartenUmsatzHK" -> card = job;
 						default -> statements = job;
 					}
 				}
@@ -577,10 +579,9 @@ public class FinTSProbeJava {
 				System.out.println("  " + masked(account.iban != null ? account.iban : account.number));
 				if (jobs.balance() != null) {
 					GVRSaldoReq result = (GVRSaldoReq) jobs.balance().getJobResult();
-					if (result.isOK() && result.getEntries().length > 0) {
-						GVRSaldoReq.Info info = result.getEntries()[0];
-						System.out.println("    balance: " + (options.showValues ? info.ready.value.toString() : info.ready.value.getCurr())
-							+ ", " + day(info.ready.timestamp));
+					Map<String, Object> read = FinTSHelper.balance(result);
+					if (read != null) {
+						System.out.println("    balance: " + (options.showValues ? read.get("amount") + " " : "") + read.get("currency") + ", " + read.get("date"));
 					} else {
 						System.out.println("    balance: not available");
 						printProblem(result);

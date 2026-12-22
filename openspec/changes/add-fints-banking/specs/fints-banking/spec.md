@@ -234,13 +234,37 @@ The app SHALL fetch the balance and the transactions of an account without a kno
 
 ### Requirement: MT940 for an account without an IBAN
 
-The app SHALL prefer MT940 over CAMT for an account without a known IBAN when the bank offers MT940 in a version that names the account by its account number, because CAMT needs the IBAN.
+The app SHALL prefer MT940 over CAMT for an account without a known IBAN when the bank offers MT940 in a version that names the account by its account number, because CAMT needs the IBAN at most banks.
 
 #### Scenario: Bank offers both without an IBAN
 
 - **GIVEN** the bank offers CAMT, and MT940 in the version 5, and neither the bank nor the app knows the IBAN of "Savings"
 - **WHEN** the user refreshes "Savings"
 - **THEN** the app requests the transactions in MT940
+
+### Requirement: Account number alone in an order that has a place for the IBAN
+
+The app SHALL name an account without a known IBAN by its account number alone, without the BIC, in an order that has a place for the IBAN, when the SEPA parameters of the bank allow the account number and the bank offers no version of the order that needs no IBAN.
+
+#### Scenario: Bank allows the account number
+
+- **GIVEN** the bank offers the balance only in the version 8 and the transactions only in CAMT, and its parameters allow the account number
+- **AND** neither the bank nor the app knows the IBAN of "Savings" with the account number 202051
+- **WHEN** the user refreshes "Savings"
+- **THEN** both orders name the account 202051 and hold no IBAN and no BIC
+- **AND** "Savings" shows its new balance and transactions
+
+#### Scenario: Bank forbids the account number
+
+- **GIVEN** the same bank, whose parameters do not allow the account number
+- **WHEN** the user refreshes "Savings"
+- **THEN** "Savings" fails with the error that the bank did not send the IBAN
+
+#### Scenario: The app knows the IBAN
+
+- **GIVEN** the same bank, whose parameters allow the account number, and the app holds the IBAN DE02120300000000202051 for "Savings"
+- **WHEN** the user refreshes "Savings"
+- **THEN** both orders hold the IBAN DE02120300000000202051
 
 ### Requirement: An order that the app cannot build fails alone
 
@@ -833,6 +857,61 @@ The app SHALL fetch the transactions and the balance of a credit card from its c
 - **THEN** "Visa" fails with "The bank sent a card transaction that does not read, so nothing of this card was stored." and keeps its transactions
 - **AND** "Giro" gets its balance and its transactions
 
+### Requirement: Fetch a credit card through the common card orders
+
+The app SHALL fetch the transactions of a credit card through the common card statement of FinTS (HKKKU) when the bank allows it for the card, and neither a transaction list nor the card statement DKKKU.
+
+#### Scenario: Card with the common card statement
+
+- **GIVEN** the bank allows only HKKKU and the card balance HKKKS for the credit card "Mastercard" with the card number 1234567890123456
+- **AND** the first part of the statement reports the debit 19,90 with the mark "D", booked on 09.11.2026 with the value date 08.11.2026, the description "Streaming Beispiel" with the addition "Musterstadt", and the merchant text "RE 4711", and the second part reports a debit of 3,69
+- **WHEN** the user refreshes "Mastercard" from 01.10.2026
+- **THEN** the app asks the bank for the card statement of the card number 1234567890123456 from 01.10.2026
+- **AND** the list shows -19,90 € with the name "Streaming Beispiel" and the purpose "RE 4711 / Streaming Beispiel / Musterstadt", booked on 09.11.2026 with the value date 08.11.2026
+- **AND** the list shows -3,69 €
+
+#### Scenario: Card with both card statements
+
+- **GIVEN** the bank allows DKKKU, HKKKU, and HKKKS for "Visa", and "Visa" has transactions from DKKKU
+- **WHEN** the user refreshes "Visa"
+- **THEN** the app asks only for DKKKU, so no transaction appears twice
+
+#### Scenario: Sign of an amount
+
+- **WHEN** the common card statement reports the amount 25,00 with the mark "C" and the amount -5,00 with the mark "D"
+- **THEN** the list shows +25,00 € and -5,00 €
+
+#### Scenario: Row that no bill holds yet
+
+- **WHEN** the common card statement reports the debit 150,00 as not billed
+- **THEN** the list shows -150,00 € as a booked transaction
+
+#### Scenario: Original amount in another currency
+
+- **WHEN** the common card statement reports the debit 3,69 € with the original amount 1,234 Kuwaiti dinar
+- **THEN** the list shows the payment with -3,69 €
+
+### Requirement: Balance of a credit card from the card balance
+
+The app SHALL fetch the balance of a credit card through the card balance of FinTS (HKKKS) when the bank allows it for the card, and neither a transaction list nor the card statement DKKKU.
+
+#### Scenario: Balance of the card
+
+- **WHEN** the card balance of "Mastercard" reports 1.234,56 with the mark "D" on 12.11.2026, and its card statement the balance 987,65 with the mark "D" on 31.10.2026
+- **THEN** "Mastercard" shows the balance -1.234,56 € on 12.11.2026
+
+#### Scenario: Bank refuses the card balance
+
+- **GIVEN** the card statement of "Mastercard" reports the balance 987,65 with the mark "D" on 31.10.2026
+- **WHEN** the bank refuses the card balance with the code 9010
+- **THEN** "Mastercard" shows its transactions, the balance -987,65 €, and the error with the code 9010
+
+#### Scenario: Card with only the card balance
+
+- **GIVEN** the bank allows only HKKKS for "Mastercard"
+- **WHEN** the user refreshes "Mastercard"
+- **THEN** "Mastercard" shows its new balance
+
 ### Requirement: Name the DKB card that the bank offers no statement for
 
 The app SHALL name the card number, DKB, and the DKB support in the error of a DKB credit card whose account data allow no job that the app knows, so that the user can quote the error to the DKB support. A DKB access has the Bankleitzahl 12030000 or a FinTS address on a host that ends in ".dkb.de", and a DKB card has the 16 digit card number as its account number.
@@ -1114,6 +1193,49 @@ The app SHALL show the text and the return code that the bank sends when the ban
 - **WHEN** the bank delivers the transactions together with a warning text
 - **THEN** the transactions are stored
 - **AND** the log contains the warning
+
+### Requirement: Send an order again that needs an approval after all
+
+The app SHALL send an order of a refresh a second time, once, with a request for a TAN (HKTAN) when the bank parameters say that the order needs no TAN and the bank refuses it with the code 9075.
+
+#### Scenario: Bank needs no approval for the second request
+
+- **GIVEN** the bank parameters say that the balance needs no TAN
+- **WHEN** the bank refuses the balance of "Giro" with the code 9075, and answers the second request with the note 3076 that it needs no approval
+- **THEN** "Giro" shows its new balance and transactions, and the user approves nothing
+
+#### Scenario: Bank asks for an approval
+
+- **WHEN** the bank refuses the balance of "Giro" with the code 9075 and asks for a TAN for the second request
+- **THEN** the user approves the balance once
+- **AND** "Giro" shows its new balance
+
+#### Scenario: Bank refuses the second request
+
+- **WHEN** the bank refuses the balance of "Giro" with the code 9075 twice
+- **THEN** the app sends the balance no third time
+- **AND** the error of "Giro" shows the code 9075, and "Giro" shows its new transactions
+
+#### Scenario: Bank ended the dialog
+
+- **WHEN** the bank refuses the balance of "Giro" with the code 9075 and ends the dialog with the code 9800
+- **THEN** the app sends the balance no second time
+
+#### Scenario: comdirect asks for the request again
+
+- **WHEN** comdirect refuses the balance with the code 9075 and answers the second request with "Bitte senden Sie die Anfrage erneut."
+- **THEN** the app sends the balance no third time
+
+### Requirement: Read the bank parameters again after an update
+
+The app SHALL read the bank parameters again in the first refresh with another version of its FinTS library, because the stored parameters have the names of the version that read them.
+
+#### Scenario: Refresh of a card after an update
+
+- **GIVEN** the last refresh of "Visa" stored the bank parameters with the version 4.1.17 of the library
+- **WHEN** the user refreshes "Visa" with the version 4.1.19
+- **THEN** the app asks the bank for its parameters, and "Visa" shows its new balance and transactions
+- **AND** the next refresh uses the stored parameters
 
 ### Requirement: Send a request to comdirect again when comdirect asks for it
 

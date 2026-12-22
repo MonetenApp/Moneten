@@ -197,6 +197,11 @@ final class Anonymizer {
 		rules("DKKKU", "2", account + " + a + . + . + . + n + .");
 		// The card statement: the amounts with their currencies and marks, and the mark of a final booking.
 		rules("DIKKU", "2", "a + . + =C|D m c . . + . + . + a . . . m c =C|D m m c =C|D . . . . . . . . . j . . . . . *");
+		rules("HKKKU", "1", iban + " + a + . + . + . + n + .");
+		// The same for the common card statement, with the mark of a row that a bill holds.
+		rules("HIKKU", "1", "a + . + =C|D m c . . + . + . + a . . . . m c =C|D m m c =C|D . . . . . . . . . . . j . . . . . *");
+		rules("HKKKS", "1", iban + " + a + .");
+		rules("HIKKS", "1", "a + . + =C|D m c . . + m c =C|D + m c + m c + .");
 		parameters();
 	}
 
@@ -426,6 +431,11 @@ final class Anonymizer {
 		out.add(String.join(":", numbers));
 		for (int i = 1; i < segment.size(); i++) {
 			List<String> kinds = rules.kinds(i - 1), components = segment.get(i), masked = new ArrayList<>();
+			// A row of HIKKU without an original amount has one empty component in its place.
+			if (code.equals("HIKKU") && kinds.size() > 8 && components.size() > 5 && components.get(5).isEmpty()) {
+				kinds = new ArrayList<>(kinds);
+				kinds.subList(6, 8).clear();
+			}
 			for (int j = 0; j < components.size(); j++) masked.add(j < kinds.size() ? component(components.get(j), kinds.get(j), components.get(0)) : unknown(components.get(j)));
 			out.add(String.join(":", masked));
 		}

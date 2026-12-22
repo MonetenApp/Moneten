@@ -20,7 +20,7 @@
 		{
 			"id": "maven:com.github.hbci4j:hbci4j-core",
 			"name": "hbci4java",
-			"version": "4.1.17",
+			"version": "4.1.19",
 			"license": "LGPL-2.1-or-later",
 			"copyright": [
 				"Copyright (c) 2001-2008 Stefan Palme",
@@ -29,8 +29,11 @@
 				"Copyright (c) 2018 Olaf Willuhn",
 				"Copyright (c) 2019 Olaf Willuhn",
 				"Copyright (c) 2022 Olaf Willuhn",
+				"Copyright (c) 2024 Olaf Willuhn",
 				"Copyright (c) 2026 Olaf Willuhn",
-				"Copyright (c) 2026 Franz Bettag"
+				"Copyright (c) 2026 Franz Bettag",
+				"Copyright (c) 2026 René Marth",
+				"Copyright (c) 2026 HBCI4Java contributors"
 			],
 			"texts": [
 				"Licenses/hbci4java-LGPL-2.1.txt"
@@ -42,7 +45,7 @@
 			"source": {
 				"url": "https://github.com/hbci4j/hbci4java/archive/refs/tags/hbci4j-core-{version}.tar.gz",
 				"file": "hbci4java-{version}-source.tar.gz",
-				"sha256": "8e2d40e0c3be2f0892ac5b1ab8ba8bb3cac4cb9d1143fe1c88db3065369112d7"
+				"sha256": "e901772f92f1832b8735733400423700917bed661debf05110d10bda6bc17242"
 			}
 		},
 		{
