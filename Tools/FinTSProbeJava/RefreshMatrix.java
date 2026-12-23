@@ -251,10 +251,10 @@ final class RefreshMatrix {
 			l.bank.unlisted = "1";
 			for (Kind k : ALL) if (k.orders.contains("HKSAL")) l.entries.get(k).put(Field.ORDERS, "HKSAL:1");
 			l.entries.get(Kind.CARD_HK).put(Field.ORDERS, "HKKKS:1");
-		}).known("100.01 no rows", INCOMPLETE, Kind.GIRO).known("400.04 no rows", INCOMPLETE, Kind.SAVINGS).known("300.03 no rows", INCOMPLETE, Kind.DOLLARS)
-			.known("200.02 no rows", INCOMPLETE, Kind.SUBACCOUNT).known("-1234.56 no rows", INCOMPLETE, Kind.CARD_HK));
+		}));
 		fields(all);
 		cardsWithoutAList(all);
+		incompleteLists(all);
 
 		// The account number in the orders with an IBAN, at a bank whose orders all have a place for the IBAN.
 		for (Number number : List.of(Number.REQUIRED, Number.FORBIDDEN)) {
@@ -363,9 +363,24 @@ final class RefreshMatrix {
 		});
 	}
 
+	/// A list that leaves out the transactions (issue #682), which only the usage 1 opens. `UnlistedOrdersSelfTest` has the later refreshes.
+	private static void incompleteLists(List<Case> all) {
+		all.add(new Case("the list of allowed orders is complete (UPA usage 0), and it leaves out the transactions").bank(l -> balanceAlone(l, "0"))
+			.gets("100.01 no rows", Kind.GIRO).gets("400.04 no rows", Kind.SAVINGS).gets("300.03 no rows", Kind.DOLLARS).gets("200.02 no rows", Kind.SUBACCOUNT));
+		all.add(new Case("the transactions that the list leaves out need HKTAN (9075) and no TAN").bank(l -> balanceAlone(l, "1")).later(l -> l.bank.needTAN = Set.of("HKCAZ", "HKKAZ")).asks("nothing"));
+		all.add(new Case("the transactions that the list leaves out need a TAN").bank(l -> balanceAlone(l, "1")).later(l -> {
+			l.bank.needTAN = Set.of("HKCAZ", "HKKAZ");
+			l.bank.asksTANForOrders = true;
+		}).gets("100.01 no rows", Kind.GIRO).gets("400.04 no rows", Kind.SAVINGS).gets("300.03 no rows", Kind.DOLLARS).gets("200.02 no rows", Kind.SUBACCOUNT).asks("nothing"));
+	}
+
+	private static void balanceAlone(Login l, String usage) {
+		l.bank.unlisted = usage;
+		for (Kind k : ALL) if (k.orders.contains("HKSAL")) l.entries.get(k).put(Field.ORDERS, "HKSAL:1");
+	}
+
 	static final Set<String> TWO_PARTS = Set.of("HKKAZ", "HKKKU");
 	static final String UNLISTED = "not listed", ONE_ID = "one ID for two accounts", REFUSED = "no balance no rows 9010 9010", ONE_REFUSED = "no balance no rows 9010";
-	static final String INCOMPLETE = "the helper never asks for an order that the list leaves out (#682).";
 	static final String RECEIVED = "0030::Auftrag empfangen", OTHER_CHANNEL = "3955::Freigabe in der App", RECEIVED_AND_OPEN = "0010::Auftrag entgegengenommen+3956::Freigabe steht noch aus";
 	static final String BOOKED = "<BookgDt><Dt>2026-11-03</Dt></BookgDt>", VALUE = "<ValDt><Dt>2026-11-03</Dt></ValDt>";
 

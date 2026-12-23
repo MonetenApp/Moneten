@@ -466,6 +466,11 @@ public class FinTSHelper {
 		static final String REFUSED = "_ibansRefused";
 		private String refused;
 
+		/// What the bank answered to the orders for transactions that the list of an account leaves out (`UnlistedOrders`), by the
+		/// order and the account.
+		static final String UNLISTED = "_unlisted.";
+		final Map<String, String> unlisted = new HashMap<>();
+
 		/// The state of an earlier build waits for the SEPA account data, and the bank sent it.
 		private boolean healing, answered;
 
@@ -481,6 +486,7 @@ public class FinTSHelper {
 			for (String name : upd.stringPropertyNames()) {
 				if (name.startsWith(PLACED + ".")) listedFor.put(name.substring(PLACED.length() + 1), upd.getProperty(name));
 				if (name.startsWith(OWNERS)) owners.put(name.substring(OWNERS.length()), upd.getProperty(name));
+				if (name.startsWith(UNLISTED)) unlisted.put(name.substring(UNLISTED.length()), upd.getProperty(name));
 			}
 			refused = upd.getProperty(REFUSED);
 			if (!getBPDVersion().equals(refused)) askAgain();
@@ -854,6 +860,8 @@ public class FinTSHelper {
 				if (w != null) block = new Failure(kind(w.code, w.text), w.code, Out.withoutSecrets(w.text));
 			}
 			if (block != null) throw block;
+			// Before hbci4java adds HKTAN to the orders of the queue.
+			if (event == DialogEvent.JOBS_CREATED && callback != null) UnlistedOrders.goOn(ctx, callback);
 			super.onDialogEvent(event, ctx);
 			if (event == DialogEvent.MSG_SENT) dropEndedChallenge(ctx);
 			if (event == DialogEvent.JOBS_CREATED && callback != null) {
@@ -916,6 +924,7 @@ public class FinTSHelper {
 				getUPD().setProperty(PLACED, "true");
 				listedFor.forEach((iban, account) -> getUPD().setProperty(PLACED + "." + iban, account));
 				owners.forEach((iban, accounts) -> getUPD().setProperty(OWNERS + iban, accounts));
+				unlisted.forEach((order, answer) -> getUPD().setProperty(UNLISTED + order, answer));
 				// hbci4java notes the request also when the bank refused it. The login can have read new bank parameters before it.
 				if (healing && !answered) refused = getBPDVersion();
 				if (refused != null) getUPD().setProperty(REFUSED, refused);
@@ -991,6 +1000,8 @@ public class FinTSHelper {
 		final Set<HBCIJob> sentOrders = Collections.newSetFromMap(new IdentityHashMap<>()), repeatedOrders = Collections.newSetFromMap(new IdentityHashMap<>());
 		/// The orders that wait for their TAN or their approval, as they were before the last message of the dialog.
 		List<HBCIJob> waitingOrders = List.of();
+		/// The questions for transactions that the list of an account leaves out, while the first dialog runs.
+		final List<UnlistedOrders.Question> questions = new ArrayList<>();
 		/// The order of the last challenge that may be for older transactions.
 		HBCIJob historyOrder;
 		/// The user canceled the challenge for older transactions. Every request after it ends the dialog.
@@ -1094,6 +1105,7 @@ public class FinTSHelper {
 			sentOrders.clear();
 			repeatedOrders.clear();
 			waitingOrders = List.of();
+			questions.clear();
 			historyOrder = null;
 			lastOrder = null;
 			lastApproval = null;
@@ -2032,6 +2044,10 @@ public class FinTSHelper {
 	interface Orders {
 		Konto[] accounts();
 		List<String> jobs(Konto k);
+		/// The jobs for the transactions that the list of the account leaves out and that the refresh asks for (`UnlistedOrders`).
+		default List<String> unlisted(Konto k) {
+			return List.of();
+		}
 		HBCIJob newJob(String name, Konto k);
 		HBCIExecStatus execute();
 		void close();
@@ -2049,7 +2065,13 @@ public class FinTSHelper {
 		}
 
 		public List<String> jobs(Konto k) {
-			return FinTSHelper.jobs(handle, k);
+			List<String> jobs = FinTSHelper.jobs(handle, k);
+			return passport instanceof Passport p ? java.util.stream.Stream.concat(jobs.stream(), UnlistedOrders.given(handle, p, k).stream()).toList() : jobs;
+		}
+
+		@Override
+		public List<String> unlisted(Konto k) {
+			return passport instanceof Passport p ? UnlistedOrders.open(handle, p, k) : List.of();
 		}
 
 		/// An account without an IBAN or a BIC gets the newest version of the order that names it by its account number.
@@ -2501,6 +2523,18 @@ public class FinTSHelper {
 		return message("accountFailed", "account", id, "kind", "noJobs", "text", "The FinTS server of the bank offers neither the balance nor the transactions of this account.");
 	}
 
+	/// The failure of an account without an order: hbci4java could build none, or the bank allows none.
+	private static Map<String, Object> nothingSent(Jobs jobs) {
+		if (jobs.unbuilt().isEmpty()) {
+			diagnostic(withoutJobs(jobs.account()));
+			return nothingAllowed(jobs.id(), jobs.account());
+		}
+		Map<String, Object> failed = jobs.unbuilt().get(0);
+		failed.put("type", "accountFailed");
+		failed.put("account", jobs.id());
+		return failed;
+	}
+
 	/// The jobs of one account: the balance and the transactions, the card statement with or without a balance of its own,
 	/// or the holdings of a securities account. `unbuilt` holds the error of each order that hbci4java could not
 	/// build, which has no job here. The first day that the bank offers counts from `today`, the day of the refresh, both in
@@ -2600,23 +2634,16 @@ public class FinTSHelper {
 			// in two currencies.
 			if (!present(k.iban) && fits(electronic(id), k)) k.iban = electronic(id);
 			if (!ownedByOther(string(request, "iban"), k, owners)) useKnownIBAN(accounts, k, string(request, "iban"));
-			if (handle.jobs(k).isEmpty()) {
-				diagnostic(withoutJobs(k));
-				send(nothingAllowed(id, k));
-				continue;
-			}
 			Jobs jobs = queue(handle, k, id, from, callback, all.size());
-			if (!jobs.isEmpty()) {
-				all.add(jobs);
-				continue;
-			}
-			Map<String, Object> failed = jobs.unbuilt().get(0);
-			failed.put("type", "accountFailed");
-			failed.put("account", id);
-			send(failed);
+			if (!jobs.isEmpty() || !handle.unlisted(k).isEmpty()) all.add(jobs);
+			else send(nothingSent(jobs));
 		}
 		callback.jobCount = all.size();
-		if (all.isEmpty()) return;
+		if (passport instanceof Passport p) UnlistedOrders.ask(handle, p, all, callback);
+		if (callback.jobs.isEmpty()) {
+			for (Jobs jobs : all) send(nothingSent(jobs));
+			return;
+		}
 		callback.lastProgress = 0;
 		send(message("progress", "done", 0, "of", all.size()));
 		HBCIExecStatus status = handle.execute();
@@ -2624,8 +2651,15 @@ public class FinTSHelper {
 		callback.withdrawApproval();
 		callback.checkSwitch();
 		requireLogin(status);
+		List<UnlistedOrders.Question> questions = List.copyOf(callback.questions);
+		callback.questions.clear();
 		all = SecondDialog.run(handle, passport, all, callback, status);
+		if (passport instanceof Passport p) all = UnlistedOrders.settle(p, all, questions);
 		for (Jobs jobs : all) {
+			if (jobs.isEmpty()) {
+				send(nothingSent(jobs));
+				continue;
+			}
 			HBCIJob statements = jobs.statements(), card = jobs.card(), holdings = jobs.holdings();
 			if (card != null) {
 				send(alone(jobs.id(), () -> {
