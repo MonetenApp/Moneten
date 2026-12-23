@@ -267,7 +267,8 @@ final class OrdersSelfTest {
 			shorter.days = "30";
 			shorter.bankVersion = "79";
 			shorter.refusesAnonymous = true;
-			expect(order + " at a bank that offers fewer days than the stored parameters", days(shorter, account, 74), "order 30 from 30");
+			// Such a bank gives new parameters only in the login, after the order was built.
+			expect(order + " covers no more days than new parameters offer", days(shorter, account, 74), "order 74 from 30");
 		}
 	}
 

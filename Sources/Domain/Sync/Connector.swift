@@ -186,8 +186,8 @@ public struct RefreshResult: Sendable {
 	/// stored positions stay.
 	public let holdings: [Holding]?
 	/// This answer may miss older transactions of the account: it starts after the last successful fetch, because a
-	/// normal refresh asks for no more than 90 days, or because the user canceled the second factor for older
-	/// transactions. The merge turns it into `Account.missesOlderTransactions`, which stays until a full history.
+	/// normal refresh asks for no more than 90 days or the bank offers fewer, or because the user canceled the second
+	/// factor for older transactions. The merge turns it into `Account.missesOlderTransactions`, which stays until a full history.
 	public let missesOlder: Bool
 	/// The balances in other currencies than `balance`, one per currency in the order of the source, without a zero, such
 	/// as the dollars of a wallet in euros.
@@ -272,7 +272,8 @@ public struct FetchedTransactions: Sendable {
 	/// without a time zone, so a booking on 9 November stays on 9 November.
 	public let rows: [Transaction]
 	/// The first day that the answer covers, which can be later than the day the app asked for. Nil
-	/// when the answer holds everything that the bank keeps. A stored pending transaction of a covered
+	/// when the answer covers every day. An answer with everything that the bank keeps (`RefreshResult.isComplete`)
+	/// has a first day too when the bank offers only the last days. A stored pending transaction of a covered
 	/// day that the answer lacks was dropped by the bank.
 	public let from: Day?
 	/// The most days by which the source may move a booked transaction to another day between two refreshes, in either

@@ -2277,16 +2277,43 @@ public class FinTSHelper {
 		return jobs;
 	}
 
+	/// The first day that the bank offers for the order `job`, by the days in the bank parameters of its version, or null
+	/// without a number of days. The specification wants more than 0 days, so 0 sets no limit.
+	static String offeredFrom(HBCIJob job) {
+		String days = job instanceof HBCIJobImpl<?> order ? order.getJobRestrictions().getProperty("timerange", "") : "";
+		return days.matches("[1-9][0-9]{0,3}") ? LocalDate.now().minusDays(Long.parseLong(days)).toString() : null;
+	}
+
+	/// The later one of two days, each of which can be null.
+	private static String later(String a, String b) {
+		return a == null || b != null && b.compareTo(a) > 0 ? b : a;
+	}
+
+	/// Puts the first day that the answer to `job` covers into its transactions: the one that the order asked for, or the
+	/// one that the bank offers when that is later, because the login can bring new parameters after the order was built.
+	/// For the full history, which has no first day `from`, it is `covers`, so that the app takes the answer as everything
+	/// that the bank keeps, and still removes no pending transaction from before that day. hbci4java itself gives CAMT a
+	/// first day for the full history, which is today at a bank that offers 0 days.
+	private static Map<String, Object> covering(Map<String, Object> result, String from, HBCIJob job) {
+		if (!(result.get("transactions") instanceof Map<?, ?> transactions)) return result;
+		String asked = job instanceof HBCIJobImpl<?> order ? text(order.getLowlevelParam(order.getName() + ".startdate")) : from;
+		Map<String, Object> covered = new LinkedHashMap<>();
+		transactions.forEach((key, value) -> covered.put((String) key, value));
+		covered.put(from == null ? "covers" : "from", later(asked, offeredFrom(job)));
+		result.put("transactions", covered);
+		return result;
+	}
+
 	/// Sets the parameters of the job `name` for the account `k`: the account, the start day `from` of the
-	/// transactions, and the card number of an order for a card, which is the account number of the card. The common
-	/// orders for a card take the subnumber with it, when the bank lists one. A BIC without an IBAN names no account,
+	/// transactions, but no day before the first one that the bank offers, and the card number of an order for a
+	/// card, which is the account number of the card. The common orders for a card take the subnumber with it, when the bank lists one. A BIC without an IBAN names no account,
 	/// and a bank may refuse it (9160), so an account that the order names by its number has none.
 	static void prepare(HBCIJob job, String name, Konto k, String from) {
 		if (!present(k.iban)) k.bic = null;
 		job.setParam("my", k);
 		if (name.startsWith("Kreditkarten")) job.setParam("cardnumber", k.number);
 		if (name.startsWith("Kreditkarten") && name.endsWith("HK") && present(k.subnumber)) job.setParam("cardsubnumber", k.subnumber);
-		if (from != null && (name.startsWith("KUmsAll") || name.startsWith("KreditkartenUmsatz"))) job.setParam("startdate", date(from));
+		if (from != null && (name.startsWith("KUmsAll") || name.startsWith("KreditkartenUmsatz"))) job.setParam("startdate", date(later(from, offeredFrom(job))));
 	}
 
 	/// The card statement DKKKU without the rows that hbci4java reads from its answer. hbci4java 4.1.19 drops the
@@ -2468,7 +2495,7 @@ public class FinTSHelper {
 				send(alone(jobs.id(), () -> {
 					Map<String, Object> result;
 					try {
-						result = card(jobs.id(), jobs.from(), card.getJobResult(), incomplete(card), jobs.currency());
+						result = covering(card(jobs.id(), jobs.from(), card.getJobResult(), incomplete(card), jobs.currency()), jobs.from(), card);
 					} catch (RuntimeException e) {
 						// The balance of an order of its own stays when the rows do not read.
 						if (incomplete(card) || jobs.balance() == null || !reads(jobs.balance().getJobResult())) throw e;
@@ -2489,7 +2516,7 @@ public class FinTSHelper {
 				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
 					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && incomplete(statements));
 				addErrors(result, jobs.unbuilt());
-				return checkAccount(result, jobs.balance(), jobs.account(), accounts);
+				return checkAccount(covering(result, jobs.from(), statements), jobs.balance(), jobs.account(), accounts);
 			}));
 		}
 	}
