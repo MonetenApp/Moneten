@@ -468,6 +468,7 @@ final class SelfTest {
 			fixture.add(FinTSHelper.Json.write(FinTSHelper.result("DE02120300000000202051", "2026-10-01", TODAY, balance("1096.20", "2026-11-03"), mt940(), false)));
 			fixture.add(FinTSHelper.Json.write(FinTSHelper.result("1234567890", null, TODAY, null, camt(), false)));
 			undatedCamt();
+			batchCamt();
 			GVRKUms undated = new GVRKUms();
 			undated.jobStatus.addRetVal(new HBCIRetVal(null, null, null, "0020", "ok", null));
 			GVRKUms.BTag day = new GVRKUms.BTag();
@@ -738,6 +739,15 @@ final class SelfTest {
 		fixture.add(line);
 		expect("day of a pending CAMT entry without a date", line,
 			"{\"type\":\"result\",\"account\":\"1234567899\",\"transactions\":{\"type\":\"transactions\",\"rows\":[{\"type\":\"row\",\"booked\":\"2026-11-15\",\"amount\":\"-8.5\",\"currency\":\"EUR\",\"name\":\"Bäckerei Muster\",\"iban\":\"DE02120300000000202051\",\"purpose\":\"Kartenzahlung Bäckerei\",\"mandate\":\"M-1\",\"pending\":true,\"undated\":true}]},\"errors\":[]}");
+	}
+
+	/// A collective booking of which the bank sends only the batch. FinTSConnectorTests compares it with the row of a file.
+	static void batchCamt() {
+		String batch = report("BOOK", "2026-11-04", "300.00", "DBIT", "", "NOTPROVIDED", "").replaceAll("(?s)<NtryDtls>.*</NtryDtls>", "<NtryDtls><Btch><NbOfTxs>3</NbOfTxs></Btch></NtryDtls><AddtlNtryInf>Sammelauftrag</AddtlNtryInf>");
+		String line = FinTSHelper.Json.write(FinTSHelper.result("1234567898", null, TODAY, null, camtStatements(List.of(batch), null), false));
+		fixture.add(line);
+		expect("CAMT entry with a batch alone", line,
+			"{\"type\":\"result\",\"account\":\"1234567898\",\"transactions\":{\"type\":\"transactions\",\"rows\":[{\"type\":\"row\",\"booked\":\"2026-11-04\",\"value\":\"2026-11-04\",\"amount\":\"-300\",\"currency\":\"EUR\",\"purpose\":\"\",\"bookingText\":\"Sammelauftrag\",\"pending\":false}]},\"errors\":[]}");
 	}
 
 	static GVRKUms camt() {

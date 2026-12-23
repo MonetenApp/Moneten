@@ -2,6 +2,7 @@
 // pending entry without a booking date and without a value date (issue #684). ProbeSelfTest runs them, and no message leaves
 // the process.
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +49,8 @@ final class CamtRowsSelfTest {
 		return new ArrayList<>(OrdersSelfTest.result().get("transactions") instanceof Map<?, ?> t ? (List<?>) t.get("rows") : List.of());
 	}
 
+	/// The text of the entry is its booking text, as in a file, and an entry without details has it as the purpose too, as the
+	/// app stored it before.
 	private static void withoutTransactions() throws Exception {
 		List<Object> usual = rows(b -> { });
 		for (String details : List.of(BATCH, EMPTY, "", BATCH + EMPTY)) {
@@ -56,12 +59,19 @@ final class CamtRowsSelfTest {
 				String name = "an entry (" + status + ") with the details \"" + details + "\"";
 				List<Object> rows = rows(with(status, entry(status, details)));
 				Object row = rows.size() == 4 ? rows.remove(pending ? 3 : 1) : null;
-				expect(name + " is one transaction at its place", row, "{type=row, booked=2026-11-04, value=2026-11-05, amount=-300, currency=EUR, purpose=Sammelauftrag, bookingText=Sammelauftrag, pending=" + pending + "}");
+				expect(name + " is one transaction at its place", row, "{type=row, booked=2026-11-04, value=2026-11-05, amount=-300, currency=EUR, purpose=" + (details.isEmpty() ? "Sammelauftrag" : "")
+					+ ", bookingText=Sammelauftrag, pending=" + pending + "}");
 				expect(name + " leaves the others as they are", rows, usual);
 			}
 		}
 		// Two of them count twice, because both are real.
 		expect("two equal entries without transactions", OrdersSelfTest.broken(OrdersSelfTest.usual(), with("BOOK", entry("BOOK", BATCH) + entry("BOOK", BATCH)), GIRO), GIRO + " 1234.56 5 rows" + ONE_LOGIN);
+		// The made-up bank sends each character as one byte, so the text goes out as the bytes of UTF-8.
+		String text = new String("Sammelauftrag 3 Posten\n  M\u00fcller &amp; S\u00f6hne".getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
+		rows(with("BOOK", entry("BOOK", BATCH).replace("Sammelauftrag", text)));
+		expect("a long text of such an entry is whole", OrdersSelfTest.rows("bookingText").toString(), "[Gutschrift, Sammelauftrag 3 Posten\n  M\u00fcller & S\u00f6hne, Gutschrift, Gutschrift]");
+		String latin = FinTSHelper.CamtJob.withTransactions("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>" + entry("BOOK", BATCH).replace("Sammelauftrag", "M\u00fcller"));
+		expect("the text of a document in ISO 8859-1", FinTSHelper.path(FinTSHelper.xml(latin).getDocumentElement(), "AddtlNtryInf").getTextContent(), "M\u00fcller");
 		rows(with("BOOK", entry("BOOK", "<AmtDtls><InstdAmt><Amt Ccy=\"USD\">330.00</Amt></InstdAmt></AmtDtls>" + BATCH)));
 		expect("the original amount of such an entry", OrdersSelfTest.rows("originalAmount"), "[null, 330.00, null, null]");
 		expect("an amount of such an entry that does not read", OrdersSelfTest.broken(OrdersSelfTest.usual(), with("BOOK", entry("BOOK", BATCH).replace("300.00", "abc")), GIRO), UNREAD);

@@ -1187,7 +1187,13 @@ The app SHALL store a CAMT entry of the bank that holds no transaction detail, s
 
 - **GIVEN** the bank sends a CAMT document for "Giro" with -46,12 €, -300,00 €, and 1.234,56 € in this order, and the entry of -300,00 € has the text "Sammelauftrag", the number of its 3 payments, and no transaction detail
 - **WHEN** the refresh ends
-- **THEN** "Giro" shows 3 new transactions, the second one of -300,00 € with the booking text and the purpose "Sammelauftrag"
+- **THEN** "Giro" shows 3 new transactions, the second one of -300,00 € with the booking text "Sammelauftrag" and no purpose
+
+#### Scenario: Collective booking from a file and from the bank
+
+- **GIVEN** a camt.053 file and the bank both have the entry of -300,00 € with the text "Sammelauftrag", the number of its 3 payments, and no transaction detail
+- **WHEN** the user imports the file and refreshes "Giro", in either order
+- **THEN** "Giro" shows one transaction of -300,00 €
 
 #### Scenario: Collective booking with transaction details
 

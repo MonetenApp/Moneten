@@ -1651,9 +1651,10 @@ public class FinTSHelper {
 	}
 
 	/// The transactions in CAMT. hbci4java makes no row of an entry whose first details (NtryDtls) hold no transaction
-	/// (TxDtls), as of a collective booking with its batch (Btch) alone, and does not say so (issue #688). An entry without
-	/// details becomes a row with its own text. So hbci4java reads the answer without such details, which say nothing about a
-	/// transaction, and an answer without any of them as the bank sent it.
+	/// (TxDtls), as of a collective booking with its batch (Btch) alone, and does not say so (issue #688). So it reads the
+	/// answer without such details, and an entry that has no others gets an empty transaction. Its row then has the text of the
+	/// entry as the booking text and no purpose, as the file import reads it, so the same booking from a file is the same row.
+	/// An entry without any details stays as it is: hbci4java gives it the text as the purpose too, and the app stored it so.
 	static final class CamtJob extends org.kapott.hbci.GV.GVKUmsAllCamt {
 		CamtJob(HBCIHandler handle) {
 			super(handle);
@@ -1663,24 +1664,34 @@ public class FinTSHelper {
 		protected void extractResults(HBCIMsgStatus status, String header, int index) {
 			Properties data = status.getData();
 			for (String key : data.stringPropertyNames()) {
-				if (key.startsWith(header + ".booked.") || key.equals(header + ".notbooked")) data.setProperty(key, withoutEmptyDetails(data.getProperty(key)));
+				if (key.startsWith(header + ".booked.") || key.equals(header + ".notbooked")) data.setProperty(key, withTransactions(data.getProperty(key)));
 			}
 			super.extractResults(status, header, index);
 		}
 
-		/// A document that does not read stays as it is, so that hbci4java reports it.
-		static String withoutEmptyDetails(String document) {
+		/// An answer without such an entry stays as the bank sent it, and a document that does not read too, so that hbci4java
+		/// reports it.
+		static String withTransactions(String document) {
 			try {
 				org.w3c.dom.Document xml = xml(document);
-				org.w3c.dom.NodeList details = xml.getElementsByTagNameNS("*", "NtryDtls");
-				List<org.w3c.dom.Node> empty = new ArrayList<>();
-				for (int i = 0; i < details.getLength(); i++) if (children((org.w3c.dom.Element) details.item(i), "TxDtls").isEmpty()) empty.add(details.item(i));
-				if (empty.isEmpty()) return document;
-				for (org.w3c.dom.Node e : empty) e.getParentNode().removeChild(e);
+				org.w3c.dom.NodeList entries = xml.getElementsByTagNameNS("*", "Ntry");
+				boolean changed = false;
+				for (int i = 0; i < entries.getLength(); i++) {
+					List<org.w3c.dom.Element> details = children((org.w3c.dom.Element) entries.item(i), "NtryDtls");
+					List<org.w3c.dom.Element> empty = details.stream().filter(d -> children(d, "TxDtls").isEmpty()).toList();
+					if (empty.isEmpty()) continue;
+					changed = true;
+					if (empty.size() == details.size()) {
+						org.w3c.dom.Element first = empty.get(0);
+						first.appendChild(xml.createElementNS(first.getNamespaceURI(), first.getPrefix() == null ? "TxDtls" : first.getPrefix() + ":TxDtls"));
+					} else {
+						for (org.w3c.dom.Element d : empty) d.getParentNode().removeChild(d);
+					}
+				}
+				if (!changed) return document;
 				java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-				javax.xml.transform.Transformer writer = javax.xml.transform.TransformerFactory.newInstance().newTransformer();
-				writer.setOutputProperty(javax.xml.transform.OutputKeys.ENCODING, "UTF-8");
-				writer.transform(new javax.xml.transform.dom.DOMSource(xml), new javax.xml.transform.stream.StreamResult(out));
+				javax.xml.transform.TransformerFactory.newInstance().newTransformer()
+					.transform(new javax.xml.transform.dom.DOMSource(xml), new javax.xml.transform.stream.StreamResult(out));
 				return out.toString(Comm.ENCODING);
 			} catch (Exception e) {
 				return document;

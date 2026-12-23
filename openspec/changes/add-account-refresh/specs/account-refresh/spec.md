@@ -491,6 +491,13 @@ The app SHALL keep the date of a pending transaction from the first refresh that
 - **WHEN** the refreshes on 11.11.2026 and on 30.11.2026 deliver it again without a date
 - **THEN** the list shows one pending transaction of -500,00 € with the date 10.11.2026 and the comment "Trip"
 
+#### Scenario: Another payment to the same counterparty
+
+- **GIVEN** the refresh on 01.11.2026 stored a pending transaction of -3,20 € to "Café Beispiel" with the purpose "Kartenzahlung 1", without a date of the bank, and it has the comment "with Max"
+- **WHEN** the refresh on 28.11.2026 delivers its booking from 03.11.2026 and a pending transaction of -3,20 € to "Café Beispiel" with the purpose "Kartenzahlung 2" without a date
+- **THEN** the booked transaction has the comment "with Max"
+- **AND** the pending transaction has the date 28.11.2026 and no comment
+
 #### Scenario: Booking after a pending transaction without a date
 
 - **GIVEN** the refresh on 10.11.2026 stored a pending transaction of -500,00 € to "Hotel Beispiel" without a date of the bank, and it has the comment "Trip"

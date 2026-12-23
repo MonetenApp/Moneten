@@ -175,6 +175,11 @@ final class AmountsSelfTest {
 		for (List<String> c : List.of(List.of("1234,56", "1.234,56", "1234.56 3 rows"), List.of("1.234,56", "1234,56", "no balance 3 rows unreadable")))
 			refresh("the balance " + c.get(0) + " before the balance " + c.get(1), b -> b.sends = (code, fields) -> code.equals("HISAL")
 				? fields.replace("1234,56", c.get(0)) + "'HISAL:9:6:3+" + fields.replace("1234,56", c.get(1)) : fields, Map.of(GIRO, " " + c.get(2)));
+		// hbci4java sends one order in a message. An answer to two of them would hold the first balance of each.
+		String first = "HISAL:5:6:3+202051::280:12030000+Giro+EUR+C:1234,56:EUR:20261103'", second = "HISAL:6:6:4+4711223344::280:12030000+Spar+EUR+C:46,12:EUR:20261103'";
+		for (List<Object> c : List.<List<Object>>of(List.of(first + second, true), List.of(first + second.replace("46,12", "1.046,12"), false), List.of(first.replace("1234,56", "1.234,56") + second, false),
+			List.of(first + first.replace("1234,56", "1.234,56") + second, true)))
+			expect("whether the balances read in " + c.get(0), UnreadableAnswer.readsBalance((String) c.get(0)), c.get(1));
 		MadeUpBank asks = ProbeSelfTest.bankOf(b -> b.needTAN = java.util.Set.of("HKSAL"));
 		expect("a balance that needs a TAN and does not read", OrdersSelfTest.broken(asks, segment("HISAL", "1234,56", "1.234,56").andThen(b -> b.asksTANForOrders = true), ALL),
 			OrdersSelfTest.results(ALL, Map.of(GIRO, " no balance 3 rows unreadable")) + " | logins 1 approvals 2");

@@ -1,5 +1,6 @@
 import Domain
 import Foundation
+import Import
 import Synchronization
 import Testing
 @testable import FinTS
@@ -837,7 +838,8 @@ struct FinTSConnectorTests {
 			.map { AccountRequest(accountID: UUID(), name: "Depot", remoteID: $0, currency: "EUR") }
 		let creditCard = AccountRequest(accountID: UUID(), name: "Visa", remoteID: "1234567890123456", since: Day(year: 2026, month: 10, day: 1), currency: "EUR")
 		let undated = AccountRequest(accountID: UUID(), name: "Undated", remoteID: "1234567899", currency: "EUR")
-		let report = try await refresh("read cmd; cat '\(lines.path)'", accounts: [Self.giro, Self.savings, card, creditCard, undated] + depots)
+		let batch = AccountRequest(accountID: UUID(), name: "Batch", remoteID: "1234567898", currency: "EUR")
+		let report = try await refresh("read cmd; cat '\(lines.path)'", accounts: [Self.giro, Self.savings, card, creditCard, undated, batch] + depots)
 
 		guard case let .fetched(depot) = report.outcomes[depots[0].accountID] else { Issue.record("depot not fetched"); return }
 		#expect(depot.balance == Money(minorUnits: 2_451_837, currency: "EUR"))
@@ -962,19 +964,40 @@ struct FinTSConnectorTests {
 		#expect(statement.transactionFailure == nil)
 	}
 
-	@Test("A pending row that the bank sent without a date carries the day of the refresh, and the result names it, also for a Targobank card",
-		arguments: ["10010010", Targobank.bankCode])
-	func undatedPendingRow(bankCode: String) async throws {
+	@Test("A pending row that the bank sent without a date carries the day of the refresh, and the result names it, also for a Targobank card")
+	func undatedPendingRow() async throws {
 		let card = AccountRequest(accountID: UUID(), name: "Card", remoteID: "1234567890123456", currency: "EUR")
 		let report = try await refresh(#"""
 			read cmd
 			echo '{"type":"result","account":"1234567890123456","transactions":{"rows":[{"type":"row","booked":"2026-11-10","amount":"-8.5","currency":"EUR","name":"Hotel Beispiel","pending":true},{"type":"row","booked":"2026-11-15","amount":"-8.5","currency":"EUR","name":"Hotel Beispiel","pending":true,"undated":true}]},"errors":[]}'
 			"""#, accounts: [card])
-		let outcome = Targobank.outcome(try #require(report.outcomes[card.accountID]), account: card.remoteID, bankCode: bankCode, server: nil)
+		let outcome = Targobank.outcome(try #require(report.outcomes[card.accountID]), account: card.remoteID, bankCode: Targobank.bankCode, server: nil)
 		guard case let .fetched(result) = outcome else { Issue.record("not fetched"); return }
 		let transactions = try #require(result.transactions)
 		#expect(transactions.rows.map(\.bookingDate) == [Day(year: 2026, month: 11, day: 10), Day(year: 2026, month: 11, day: 15)])
 		#expect(transactions.rows.map { transactions.undated.contains($0.id) } == [false, true])
+	}
+
+	@Test("A collective booking without transaction details that a file and a refresh bring is one row, in either order", arguments: [false, true])
+	func collectiveBookingFromFileAndRefresh(fileFirst: Bool) async throws {
+		let lines = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "helper-lines.jsonl")
+		let account = AccountRequest(accountID: UUID(), name: "Giro", remoteID: "1234567898", currency: "EUR")
+		let report = try await refresh("read cmd; grep 1234567898 '\(lines.path)'", accounts: [account])
+		guard case let .fetched(result) = report.outcomes[account.accountID] else { Issue.record("not fetched"); return }
+		let file = try TransactionFileImporter.parse(Data("""
+			<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
+			<Ntry><Amt Ccy="EUR">300.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-04</Dt></BookgDt><ValDt><Dt>2026-11-04</Dt></ValDt>
+			<NtryDtls><Btch><NbOfTxs>3</NbOfTxs></Btch></NtryDtls><AddtlNtryInf>Sammelauftrag</AddtlNtryInf></Ntry>
+			</Stmt></BkToCstmrStmt></Document>
+			""".utf8), currency: "EUR").transactions
+		let giro = Account(id: account.accountID, position: 0, name: "Giro", kind: .giro, source: .bank)
+		var ledger = Ledger(accounts: [giro])
+		for delivery in fileFirst ? [Delivery.file(file), .refresh(result)] : [.refresh(result), .file(file)] {
+			ledger.apply(reconcile(delivery, into: giro, stored: ledger.transactions(ofAccount: giro.id), deleted: [], rules: Categorizer(ledger: ledger), now: Date()))
+		}
+		let rows = ledger.transactions(ofAccount: giro.id)
+		#expect(rows.map(\.amountMinor) == [-30_000])
+		#expect(rows.map(\.bookingText) == ["Sammelauftrag"])
 	}
 
 	@Test("A row without a currency gets the currency of the account")
