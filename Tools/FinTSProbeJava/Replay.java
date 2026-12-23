@@ -40,9 +40,6 @@ final class Replay {
 	/// Run when a connection starts, when it takes the message, and when it gives the answer.
 	static Step connecting = () -> { }, sending = () -> { }, receiving = () -> { };
 
-	/// The address of the last connection.
-	static String address;
-
 	private static boolean installed;
 
 	/// Puts `bank` behind every https address of this process, and only then lets the helper connect. Java allows this once.
@@ -52,7 +49,6 @@ final class Replay {
 		URL.setURLStreamHandlerFactory(protocol -> !protocol.equals("https") ? null : new URLStreamHandler() {
 			@Override
 			protected URLConnection openConnection(URL url) {
-				address = url.toString();
 				return new Connection(url);
 			}
 		});

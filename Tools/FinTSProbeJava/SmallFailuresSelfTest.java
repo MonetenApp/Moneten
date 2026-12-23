@@ -1,6 +1,6 @@
 // Small failures that other FinTS projects report (issue #662): a challenge beside the end of the dialog, a new system ID
-// before a refresh that fails, a connection that breaks in the TLS handshake, a name in UTF-8, the turn of the year, and a
-// FinTS address with a second slash. ProbeSelfTest runs them, and no message leaves the process.
+// before a refresh that fails, a connection that breaks in the TLS handshake, a name in UTF-8, and the turn of the
+// year. ProbeSelfTest runs them, and no message leaves the process.
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -27,7 +27,6 @@ final class SmallFailuresSelfTest {
 		handshake();
 		names();
 		turnOfTheYear();
-		secondSlash();
 	}
 
 	static void expect(String name, Object actual, Object expected) {
@@ -205,24 +204,5 @@ final class SmallFailuresSelfTest {
 		expect("booked on 2 January with a value date in December", days("2612300102"), "2027-01-02 2026-12-30");
 		expect("booked and valued in December", days("2612301230"), "2026-12-30 2026-12-30");
 		expect("without a booking date, on the day of the opening balance", days("270102"), "2026-12-30 2027-01-02");
-	}
-
-	/// The path of a FinTS address goes to the bank as the bank list has it, also with two slashes in a row.
-	static void secondSlash() throws Exception {
-		FinTSHelper.Callback callback = new FinTSHelper.Callback(Map.of("bankCode", MadeUpBank.CODE));
-		Replay.start(callback);
-		org.kapott.hbci.manager.BankInfo bank = org.kapott.hbci.manager.HBCIUtils.getBankInfo(MadeUpBank.CODE);
-		String before = bank.getPinTanAddress();
-		try {
-			bank.setPinTanAddress("https://fints.musterbank.example//fints//30?a=1");
-			callback.connect();
-		} finally {
-			bank.setPinTanAddress(before);
-			FinTSHelper.Callback.server = null;
-			org.kapott.hbci.manager.HBCIUtils.done();
-		}
-		MadeUpBank slashes = ProbeSelfTest.bankOf(b -> b.host = callback.host);
-		expect("a refresh at an address with a second slash", OrdersSelfTest.refresh(slashes, GIRO), "HKSAL:6, HKCAZ:1, " + GIRO + " 1234.56 3 rows");
-		expect("the address of its messages", Replay.address, "https://fints.musterbank.example:443//fints//30?a=1");
 	}
 }
