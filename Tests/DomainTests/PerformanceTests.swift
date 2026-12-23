@@ -253,9 +253,9 @@ struct PerformanceTests {
 		var result = Reconciliation()
 		let elapsed = fastest { result = reconcile(.file(rows), into: account, stored: stored, deleted: [], rules: rules, now: Date()) }
 		#expect(result.added.count == 10_000 && result.marked.count == 20)
-		print("file import of 10,000 rows beside 20 old pending rows \(elapsed), budget \(budget(.milliseconds(1_000)))")
+		print("file import of 10,000 rows beside 20 old pending rows \(elapsed), budget \(budget(.milliseconds(500)))")
 		#if !DEBUG
-		#expect(elapsed < budget(.milliseconds(1_000)))
+		#expect(elapsed < budget(.milliseconds(500)))
 		#endif
 	}
 
