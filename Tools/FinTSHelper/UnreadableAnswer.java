@@ -80,8 +80,11 @@ final class UnreadableAnswer {
 		mark(order.getJobResult(), "unreadable", null, TEXT);
 		FinTSHelper.diagnostic(diagnostic(order, causes, raw));
 		if (status.getData().containsKey(PARSED)) return;
-		String subnumber = subnumber(raw);
-		if (subnumber != null && order.getJobResult() instanceof HBCIJobResultImpl r) r.storeResult(FinTSHelper.SUBNUMBER, subnumber);
+		List<String> account = account(raw);
+		if (account != null && order.getJobResult() instanceof HBCIJobResultImpl r) {
+			r.storeResult(FinTSHelper.NUMBER, account.get(0));
+			r.storeResult(FinTSHelper.SUBNUMBER, account.get(1));
+		}
 		HBCIStatus message = new HBCIStatus(), segments = new HBCIStatus();
 		for (HBCIRetVal r : returned(raw)) (r.segref == null ? message : segments).addRetVal(r);
 		if (message.hasErrors() || SecondDialog.refused(message, segments)) for (Exception e : errors) message.addException(e);
@@ -195,14 +198,14 @@ final class UnreadableAnswer {
 		return all;
 	}
 
-	/// The subnumber of the account that a balance (HISAL) names, or null, so that `FinTSHelper.checkAccount` also fails an
+	/// The number and the subnumber of the account that a balance (HISAL) names, or null, so that `FinTSHelper.checkAccount` also fails an
 	/// account whose balance does not read and names another subaccount. From version 7 on, the IBAN and the BIC come first.
-	private static String subnumber(String raw) {
+	private static List<String> account(String raw) {
 		for (List<List<String>> segment : segments(raw)) {
 			List<String> head = segment.get(0);
 			if (!head.get(0).equals("HISAL") || head.size() < 3 || segment.size() < 2) continue;
 			int place = head.get(2).matches("[1-6]") ? 1 : 3;
-			if (segment.get(1).size() > place) return segment.get(1).get(place);
+			if (segment.get(1).size() > place) return segment.get(1).subList(place - 1, place + 1);
 		}
 		return null;
 	}

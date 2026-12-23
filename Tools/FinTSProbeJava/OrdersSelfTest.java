@@ -258,7 +258,7 @@ final class OrdersSelfTest {
 			expect(order + " for the full history covers the days that the bank offers without an older booking", days(offering.apply("9000"), account, null),
 				(camt ? "order 9000" : "order null") + " covers 9000");
 			expect(order + " answered after midnight covers the day that it asked for", overMidnight(offering.apply("30"), account), "order 30 from 30");
-			expect(order + " for the full history at a bank that offers 0 days", days(offering.apply("0"), account, null), camt ? "order 0 covers " + oldest : "order null");
+			expect(order + " for the full history at a bank that offers 0 days", days(offering.apply("0"), account, null), "order null");
 
 			MadeUpBank warning = offering.apply("30");
 			// The return codes of FinTS have none for a shorter range, so the parameters decide and not the warning.
@@ -846,6 +846,32 @@ final class OrdersSelfTest {
 			expect("a balance without its date that names another subaccount" + name, broken(wrong, other.andThen(undated), first, second),
 				first + " 100.01 3 rows of 100.01 EUR, " + second + " fails: sameAccount | logins 1 approvals 0");
 		}
+		String wrong = " fails: sameAccount | logins 1 approvals 0", whole = " 200.02 3 rows of 200.02 EUR | logins 1 approvals 0";
+		// The number and the subnumber of the account in one, as in an IBAN. Only the IBAN says where the subnumber starts.
+		for (String[] listed : new String[][] {{"20205101:02", "20205101/02"}, {"20205101:", "20205101"}, {"2020:", "2020"}}) {
+			expect("the bank lists " + listed[1] + " without an IBAN and answers for 202051/01", broken(entry(listed[0], ""), b -> b.sends = (code, fields) ->
+				code.equals("HISAL") ? fields.replaceFirst("^[0-9]+:[0-9]*:", "202051:01:") : fields, listed[1]), listed[1] + wrong);
+		}
+		for (String named : new String[] {"01", "1"}) {
+			expect("the bank lists an account by its IBAN alone and answers with the subnumber " + named, broken(entry("", second), b -> b.answering = Map.of(second, named), second), second + whole);
+		}
+		for (String named : new String[] {"00", "0", "02"}) {
+			expect("the bank lists an account by its IBAN alone and answers for 202051/" + named, broken(entry("", second), b -> b.answering = Map.of(second, named), second), second + wrong);
+		}
+		for (String listed : new String[] {"20205101:02", "202051:00", "202051:02", "202051:"}) {
+			expect("the bank lists " + listed + " with the IBAN of 202051/01 and answers for that one", broken(entry(listed, second), b -> { }, second), second + wrong);
+		}
+		Consumer<MadeUpBank> undated = b -> b.sends = (code, fields) -> code.equals("HISAL") ? fields.replace(":20261103:101559", "") : fields;
+		expect("a balance without its date for an account by its IBAN alone", broken(entry("", second), undated, second), second + " no balance 3 rows of 200.02 EUR unreadable | logins 1 approvals 0");
+		expect("a balance without its date for another subaccount of its number", broken(entry("", second), undated.andThen(b -> b.answering = Map.of(second, "02")), second), second + wrong);
+	}
+
+	/// A bank that lists one account: `account` is its number and its subnumber, or empty.
+	private static MadeUpBank entry(String account, String iban) {
+		MadeUpBank bank = ProbeSelfTest.listing(List.of());
+		bank.listed = List.of((account.isEmpty() ? "" : account + ":280:" + MadeUpBank.CODE) + "+" + iban + "+" + MadeUpBank.escaped(MadeUpBank.USER)
+			+ "+1+EUR+Erika Mustermann++Privatkonto++HKSAL:1+HKCAZ:1+HKSPA:1");
+		return bank;
 	}
 
 	/// The subaccounts 00 and 01 of one number, each with its IBAN and its own amounts.

@@ -78,6 +78,72 @@ The app SHALL read from the bank all accounts that belong to a login, each with 
 - **WHEN** the app lists the accounts of the login
 - **THEN** it reports three accounts with the types "Giro account", "Savings account", and "Credit card"
 
+### Requirement: Account that the bank lists without an account number
+
+The app SHALL take the bank code and the account number of an account from its German IBAN when the bank lists the account without an account number.
+
+#### Scenario: IBAN alone
+
+- **GIVEN** the bank lists "Giro" with the IBAN DE02120300000000202051 and without an account number, and then "Savings" with the account number 4711223344
+- **WHEN** the user adds both accounts and refreshes them
+- **THEN** "Giro" has the account number 202051
+- **AND** both accounts show their new balance and transactions
+
+#### Scenario: Subnumber in the IBAN
+
+- **GIVEN** the bank lists an account with the IBAN DE72120300000020205101 and without an account number, and its balance names 202051/01
+- **WHEN** the user refreshes the account
+- **THEN** the account shows its new balance and transactions
+
+#### Scenario: Another subaccount than the one of the IBAN
+
+- **GIVEN** the bank lists an account with the IBAN DE72120300000020205101 and without an account number, and its balance names 202051/00
+- **WHEN** the user refreshes the account
+- **THEN** the account keeps its balance and its transactions and shows an error
+
+### Requirement: Entry of the account list for no account
+
+The app SHALL leave out an entry of the account list that has neither an account number nor a German IBAN, and SHALL list every account behind it.
+
+#### Scenario: Entry for orders without an account
+
+- **GIVEN** the bank lists an entry without an account number and without an IBAN, and then "Giro"
+- **WHEN** the user adds the login
+- **THEN** the setup lists "Giro" and no other account
+
+### Requirement: Account that the bank lists without a bank code
+
+The app SHALL use the bank code of the access for an account that the bank lists with an account number, but without a bank code and without an IBAN.
+
+#### Scenario: Loan without a bank code
+
+- **GIVEN** the bank with the Bankleitzahl 12030000 lists "Loan" with the account number 8877665544 and without a bank code
+- **WHEN** the user refreshes "Loan"
+- **THEN** the order for the balance names the account 8877665544 at the bank 12030000
+- **AND** "Loan" shows its new balance
+
+### Requirement: BIC of the bank of the account
+
+The app SHALL take a BIC that the bank does not send from the bank list by the bank code in the German IBAN of the account. When there is no such IBAN or the bank list does not have its bank code, the bank code that the bank lists for the account counts, and then the one of the access.
+
+#### Scenario: Account of a partner bank
+
+- **GIVEN** the login at the bank with the Bankleitzahl 12030000 lists an account with the bank code 30330800 and without a BIC
+- **WHEN** the user refreshes the account
+- **THEN** its orders hold the BIC `BIWBDE33303`
+
+#### Scenario: Bank code that differs from the IBAN
+
+- **GIVEN** the bank lists an account with the bank code 30330800 and the IBAN DE02120300000000202051, and without a BIC
+- **WHEN** the user refreshes the account
+- **THEN** its orders hold the BIC `BYLADEM1001`
+
+#### Scenario: Account with the bank code of a merged bank
+
+- **GIVEN** the login at the bank with the Bankleitzahl 12030000 lists an account with the bank code 12030001, which the bank list does not have
+- **WHEN** the user refreshes the account
+- **THEN** its orders hold the BIC `BYLADEM1001`
+
 ### Requirement: Correct a BIC that the bank no longer uses
 
 The app SHALL store the BIC `GENODEF1ETK` for an account of a login at the Bankleitzahl 83094495 when the bank sends the old BIC `GENODEF1ESN` for it. Any other BIC stays as the bank sends it.
@@ -278,6 +344,12 @@ The app SHALL store nothing for an account when the balance that the bank sends 
 - **WHEN** the user refreshes both accounts
 - **THEN** 202051/01 shows its new balance
 - **AND** 202051/00 keeps its balance and its transactions and shows an error
+
+#### Scenario: Number that holds the digits of another subaccount
+
+- **GIVEN** the bank lists the account 20205101/02 without an IBAN, and answers the order for its balance with a balance that names 202051/01
+- **WHEN** the user refreshes the account
+- **THEN** the account keeps its balance and its transactions and shows an error
 
 #### Scenario: Balance of another subaccount without its date
 
@@ -627,6 +699,12 @@ The app SHALL ask in a refresh for no transactions from before the first day tha
 - **WHEN** a normal refresh runs
 - **THEN** the app asks for the last 74 days
 - **AND** the account view says nothing about missing older transactions
+
+#### Scenario: Full history without a number of days
+
+- **GIVEN** the bank parameters offer 0 days of transactions in CAMT
+- **WHEN** the first refresh of "Giro" runs
+- **THEN** the app asks for the transactions without a first day
 
 ### Requirement: Keep the pending transactions of days that the bank does not offer
 
