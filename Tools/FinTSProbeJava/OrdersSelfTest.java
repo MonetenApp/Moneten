@@ -506,6 +506,7 @@ final class OrdersSelfTest {
 		expect("no order goes twice after it", sent(other), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKKAZ:5");
 		endOfTheBankThatReads();
 		blockThatReads();
+		refusedTAN();
 	}
 
 	/// The same in an answer that reads (issue #669). The order of that answer fails with the words of the bank, as before,
@@ -569,10 +570,10 @@ final class OrdersSelfTest {
 	}
 
 	/// The bank blocks the access in an answer that reads (issue #675), so nothing more goes out and no second login starts.
-	/// The codes are the ones of an answer that does not read (`SecondDialog.refused`).
+	/// A refused TAN is an error of its order alone (`refusedTAN`).
 	static void blockThatReads() throws Exception {
 		String login = "HKIDN HKVVB HKTAN", after = ", " + SAVINGS + " no balance no rows notAsked notAsked, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 0";
-		for (String refusal : new String[] {BLOCKED, "9931::Zugang gesperrt", "9942::PIN falsch", "9941::TAN falsch"}) {
+		for (String refusal : new String[] {BLOCKED, "9933::Zugang gesperrt", "9931::Zugang gesperrt", "9942::PIN falsch", "9340::Signatur falsch"}) {
 			String code = refusal.substring(0, 4);
 			MadeUpBank first = usual();
 			expect("the code " + code + " in the first answer", broken(first, b -> b.refusals.put("HKSAL", List.of(refusal)), GIRO, SAVINGS, HOLDINGS),
@@ -603,6 +604,35 @@ final class OrdersSelfTest {
 			b.sends = (code, fields) -> code.equals("HIRMG") && b.messages.size() == 2 ? "9050::Teilweise fehlerhaft" : fields;
 		}, GIRO, SAVINGS, HOLDINGS), results(PLACES[0], Map.of(GIRO, " no balance 3 rows 9010")) + " | logins 1 approvals 0");
 		expect("sends every order after an error of one order", sent(order), ORDERS.get(GIRO));
+	}
+
+	/// The bank refuses the approval or the typed TAN of the first account in an answer that reads. The other accounts still
+	/// get their data, also the one that needs an approval of its own. A block in the same answer ends the dialog.
+	static void refusedTAN() throws Exception {
+		for (Integer approvals : new Integer[] {3, null}) {
+			String kind = approvals == null ? "typed TAN" : "approval";
+			for (String code : List.of("9941", "9943", "9948", "9951")) {
+				MadeUpBank bank = withTANs(approvals);
+				expect("the code " + code + " for the " + kind + " of the first account", broken(bank, b -> {
+					b.asksTANForOrders = true;
+					b.refusesTAN = code + "::TAN abgelehnt";
+				}, GIRO, SAVINGS, HOLDINGS), results(PLACES[0], Map.of(GIRO, " 1234.56 no rows " + (approvals == null ? code : "approvalDeclined"))) + " | logins 1 approvals 3");
+			}
+			MadeUpBank blocked = withTANs(approvals);
+			expect("a block beside the refused " + kind, broken(blocked, b -> {
+				b.asksTANForOrders = true;
+				b.refusesTAN = "9941::TAN abgelehnt+" + BLOCKED;
+			}, GIRO, SAVINGS, HOLDINGS), GIRO + " 1234.56 no rows 9930, " + SAVINGS + " -46.12 no rows notAsked, " + HOLDINGS + WHOLE.get(HOLDINGS) + " | logins 1 approvals 1");
+			expect("sends nothing after the block", blocked.messages, List.of("HKIDN HKVVB HKTAN", "HKSAL", "HKCAZ", "HKSAL", "HKKAZ", "HKWPD", "HKCAZ HKTAN", "HKTAN", "HKEND"));
+		}
+	}
+
+	/// A bank that wants a TAN for the transactions of each account.
+	private static MadeUpBank withTANs(Integer approvalRequests) {
+		return ProbeSelfTest.bankOf(b -> {
+			b.approvalRequests = approvalRequests;
+			b.needTAN = Set.of("HKCAZ", "HKKAZ");
+		});
 	}
 
 	/// The return codes of an answer that does not parse, by the rules of FinTS for "?" and for binary data.

@@ -89,13 +89,13 @@ final class UnreadableAnswer {
 		status.segStatus = segments;
 	}
 
-	/// The bank ended the dialog (9800, issue #669) or refused the access or a TAN (issue #675) in an answer that reads.
-	/// hbci4java would still send the later orders, so an error in the status ends the loop, as after such an answer that does
-	/// not read. The order fails with the words of the bank, also when the answer asks for its next part. An error of the
-	/// order alone, such as 9010, is none of these codes, and the dialog goes on. The answer to the end of a dialog (HKEND)
-	/// never comes here, so a bank may send 9800 in it.
+	/// The bank ended the dialog (9800, issue #669), blocked the access, or refused the PIN (issue #675) in an answer that
+	/// reads. hbci4java would still send the later orders, so an error in the status ends the loop, as after such an answer
+	/// that does not read. The order fails with the words of the bank, also when the answer asks for its next part. An error
+	/// of the order alone, such as 9010 or a refused TAN, is none of these codes, and the dialog goes on. The answer to the end
+	/// of a dialog (HKEND) never comes here, so a bank may send 9800 in it.
 	private static void endOfDialog(HBCIJob order, HBCIMsgStatus status) {
-		HBCIRetVal end = FinTSHelper.relevant(SecondDialog.refusals(status.globStatus, status.segStatus));
+		HBCIRetVal end = FinTSHelper.relevant(FinTSHelper.errors(status.globStatus, status.segStatus).stream().filter(SecondDialog::endsDialog).toList());
 		if (end == null) return;
 		mark(order.getJobResult(), FinTSHelper.kind(end.code, end.text), end.code, Out.withoutSecrets(end.text));
 		status.addException(new HBCI_Exception("the bank ended the dialog or refused the access"));

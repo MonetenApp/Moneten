@@ -272,15 +272,17 @@ final class SecondDialog {
 			|| t instanceof FinTSHelper.SwitchMethod || t instanceof FinTSHelper.SkipHistory);
 	}
 
-	/// Whether the bank refused the access or a TAN, so that the user must act first, or ended the dialog (9800).
-	static boolean refused(HBCIStatus... statuses) {
-		return !refusals(statuses).isEmpty();
+	/// Whether no other order may go out in the dialog after an answer that reads: the bank ended it (9800), blocked the
+	/// access, or refused the PIN. A refused TAN is an error of its order alone, so the other accounts go on.
+	static boolean endsDialog(HBCIRetVal r) {
+		return "9800".equals(r.code) || FinTSHelper.ACCESS_REFUSED.contains(r.code) || FinTSHelper.blocking(r) || SavingsBanks.appBlocked(FinTSHelper.Callback.server, r.text);
 	}
 
-	/// The errors of `refused`.
-	static List<HBCIRetVal> refusals(HBCIStatus... statuses) {
-		return FinTSHelper.errors(statuses).stream()
-			.filter(r -> "9800".equals(r.code) || FinTSHelper.URGENT.contains(r.code) || FinTSHelper.blocking(r) || FinTSHelper.kind(r.code, r.text) != null).toList();
+	/// Whether the user must act first, so that no second login may follow, and no other order after an answer that does not
+	/// read: an end of the dialog (`endsDialog`), or any other urgent error, such as a refused TAN. A new login could ask for
+	/// one more TAN, and an answer that does not read leaves open what else the bank refused.
+	static boolean refused(HBCIStatus... statuses) {
+		return FinTSHelper.errors(statuses).stream().anyMatch(r -> endsDialog(r) || FinTSHelper.URGENT.contains(r.code));
 	}
 
 	/// The name of the job in `slot` of FinTSHelper.Jobs (the balance, the transactions, the card statement, the holdings)

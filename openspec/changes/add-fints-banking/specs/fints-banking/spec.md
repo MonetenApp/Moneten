@@ -1483,7 +1483,7 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 
 ### Requirement: Send nothing more after the bank ended the dialog
 
-The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, blocks the access, or refuses the PIN or a TAN.
+The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, blocks the access, or refuses the PIN.
 
 #### Scenario: Transactions with the end of the dialog
 
@@ -1537,6 +1537,17 @@ The app SHALL send no further order of a refresh and not log in again after an a
 - **GIVEN** a refresh of "Giro" and "Holiday" in one dialog
 - **WHEN** the bank answers the balance request of "Giro" with a balance without its date, the code 9050 with the text "Fehler?", and the code 9930 with the text "Zugang gesperrt"
 - **THEN** the bank gets no other order, and "Giro" shows that the bank blocked the access
+
+### Requirement: Go on after a refused TAN
+
+The app SHALL send the other orders of a refresh after an answer that reads and in which the bank refuses the TAN or the approval of one order.
+
+#### Scenario: Declined approval
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot", in which the bank asks for an approval of the transactions of "Giro" and of "Savings"
+- **WHEN** the user declines the approval for "Giro", and the bank answers with the code 9941
+- **THEN** "Giro" shows its new balance and that the user did not approve
+- **AND** the app asks for the approval for "Savings", and "Savings" and "Depot" show their new data
 
 ### Requirement: Keep the part of an account that reads
 

@@ -1774,18 +1774,22 @@ public class FinTSHelper {
 			"deviatingParty", deviating, "pending", pending);
 	}
 
+	/// The codes with which the bank refuses the access as a whole: a block, and then a wrong PIN. After one of them no order
+	/// goes out in the dialog (`SecondDialog.endsDialog`).
+	static final List<String> ACCESS_REFUSED = List.of("9930", "9933", "3938", "9931", "9942", "9340");
+
+	/// The codes of a TAN that the bank refused, or that came too late. After an approval in the app they mean that the
+	/// approval did not happen.
+	static final List<String> TAN_REFUSED = List.of("9941", "9943", "9948", "9951");
+
 	/// The errors that the user must act on, in this order: a blocked access, a wrong PIN, an app that
 	/// the bank does not know, no TAN method, and a TAN that the bank refused. They come first, whatever
 	/// their place in the answer. HelperError in Sources/FinTS/HelperProtocol.swift names the meaning of each code.
-	static final List<String> URGENT = List.of("9930", "9933", "3938", "9931", "9942", "9340", "9078", "9955", "9941", "9943", "9948", "9951");
+	static final List<String> URGENT = java.util.stream.Stream.of(ACCESS_REFUSED, List.of("9078", "9955"), TAN_REFUSED).flatMap(List::stream).toList();
 
 	/// The warning that blocks the access until the PIN block is lifted, which the helper treats as an error.
 	/// 3931 stays a warning, because it also names a TAN generator that needs a synchronization.
 	static final Set<String> BLOCKING_WARNINGS = Set.of("3938");
-
-	/// The codes of a TAN that the bank refused. After an approval in the app they mean that the approval
-	/// did not happen.
-	static final Set<String> TAN_REFUSED = Set.of("9941", "9943", "9948", "9951");
 
 	/// The error of the bank that the app shows: an app that the user blocked at a savings bank, a login of the Deutsche
 	/// Bank group that a new login replaced, the first urgent one, or else the first one.

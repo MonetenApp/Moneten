@@ -101,6 +101,8 @@ final class MadeUpBank {
 	final List<String> loginMethods = new ArrayList<>();
 	/// The connection breaks after this many questions for the approval.
 	int breaksAfter = Integer.MAX_VALUE;
+	/// The return codes with which the bank refuses the next TAN or approval of an order.
+	String refusesTAN = "";
 	/// The bank refuses the login with this number (9800).
 	int closesLogins;
 	/// How often the bank was asked whether the user approved.
@@ -359,6 +361,12 @@ final class MadeUpBank {
 			return;
 		}
 		String reference = typed && segment.size() > 5 ? segment.get(5).get(0) : "";
+		if (waiting.containsKey(reference) && !refusesTAN.isEmpty()) {
+			waiting.remove(reference);
+			a.add("HIRMS", 2, to, refusesTAN);
+			refusesTAN = "";
+			return;
+		}
 		if (waiting.containsKey(reference)) {
 			a.add("HIRMS", 2, to, "0020::TAN g\u00fcltig");
 			a.add("HITAN", version, to, segment.get(1).get(0) + "++" + reference);
