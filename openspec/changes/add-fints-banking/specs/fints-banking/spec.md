@@ -561,7 +561,7 @@ The app SHALL write the cause of an order that it cannot build to the log withou
 
 ### Requirement: A normal refresh asks for at most 90 days
 
-The app SHALL ask in a normal refresh for the transactions since the last successful fetch of the account with an overlap of 14 days, or from its oldest pending transaction when that is earlier, and for no more than the last 90 days. The bank then needs no TAN for older transactions, and the refresh can remove a pending transaction that the bank dropped. Only when the 90 days start after the day of the last successful fetch does the account view say that older transactions may be missing.
+The app SHALL ask in a normal refresh for the transactions since the last successful fetch of the account with an overlap of 14 days, or from its oldest pending transaction when that is earlier, and for no more than the last 90 days. The bank then needs no TAN for older transactions, and the refresh can remove a pending transaction that the bank dropped. Only when the answer starts after the day of the last successful fetch does the account view say that older transactions may be missing.
 
 #### Scenario: Daily use
 
@@ -596,6 +596,62 @@ The app SHALL ask in a normal refresh for the transactions since the last succes
 - **THEN** the app asks for the last 90 days
 - **AND** the account view says nothing about missing older transactions
 
+### Requirement: Ask for no more days than the bank offers
+
+The app SHALL ask in a refresh for no transactions from before the first day that the bank parameters offer for the order. The number of days can differ for each order, such as the transactions in MT940, the transactions in CAMT, and a card statement. Bank parameters without this number, or with the number 0, set no limit.
+
+#### Scenario: Bank offers fewer days than the pause
+
+- **GIVEN** the bank parameters offer 30 days of transactions, and the last successful fetch of "Giro" was 60 days ago
+- **WHEN** a normal refresh runs
+- **THEN** the app asks for the last 30 days
+- **AND** the account view says that older transactions may be missing
+
+#### Scenario: Bank offers more days than the pause
+
+- **GIVEN** the bank parameters offer 30 days of transactions, and the last successful fetch of "Giro" was 10 days ago
+- **WHEN** a normal refresh runs
+- **THEN** the app asks for the last 24 days
+- **AND** the account view says nothing about missing older transactions
+
+#### Scenario: Card statement of 30 days
+
+- **GIVEN** the bank parameters offer 30 days of the card statement and 360 days of transactions, and the last successful fetch of "Kreditkarte" was 60 days ago
+- **WHEN** a normal refresh runs
+- **THEN** the app asks for the last 30 days of "Kreditkarte"
+- **AND** the account view says that older transactions may be missing
+
+#### Scenario: Bank parameters without a number of days
+
+- **GIVEN** the bank parameters offer 0 days of transactions, and the last successful fetch of "Giro" was 60 days ago
+- **WHEN** a normal refresh runs
+- **THEN** the app asks for the last 74 days
+- **AND** the account view says nothing about missing older transactions
+
+### Requirement: Keep the pending transactions of days that the bank does not offer
+
+The app SHALL keep a pending transaction from before the first day that the answer of the bank covers, also after a refresh of the full history. The answer covers no day before the first one that the order asked for, and none before the first one that the bank parameters offer on the day of the order. When the order asks for the full history and the answer has an older booked transaction, the answer covers the days from the oldest booked transaction on.
+
+#### Scenario: Enforced refresh at a bank that offers 30 days
+
+- **GIVEN** the bank parameters offer 30 days of transactions, and "Giro" has a pending transaction of -500,00 € from 40 days ago and one of -20,00 € from 10 days ago
+- **WHEN** an enforced refresh delivers neither of them and no booked transaction for them
+- **THEN** the pending transaction of -500,00 € stays in the list
+- **AND** the pending transaction of -20,00 € is gone from the list
+
+#### Scenario: Full history with more days than the bank offers
+
+- **GIVEN** the bank parameters offer 30 days of transactions, and "Giro" has pending transactions of -500,00 € from 60 days ago and of -20,00 € from 40 days ago
+- **WHEN** an enforced refresh delivers neither of them, a pending transaction from 70 days ago, and booked transactions from the last 50 days, none of them for the two
+- **THEN** the pending transaction of -500,00 € stays in the list
+- **AND** the pending transaction of -20,00 € is gone from the list
+
+#### Scenario: Midnight between the order and the answer
+
+- **GIVEN** the bank parameters offer 30 days of transactions, and the last successful fetch of "Giro" was 60 days ago
+- **WHEN** the app builds the order on 22.12.2026 and the answer comes on 23.12.2026
+- **THEN** the app asks for the transactions from 22.11.2026 on, and the answer covers the days from 22.11.2026 on
+
 ### Requirement: The first refresh asks for the full history
 
 The app SHALL ask in the first refresh of a new account for all transactions that the bank keeps. When the bank asks for a TAN or a confirmation for transactions older than 90 days and the user cancels it, the app fetches the last 90 days. The account view then says that older transactions may be missing, until a refresh brings the full history of the account. The note stays with the account.
@@ -605,6 +661,13 @@ The app SHALL ask in the first refresh of a new account for all transactions tha
 - **GIVEN** the bank keeps 450 days of transactions and needs no extra TAN after the login
 - **WHEN** the first refresh of "Giro" ends
 - **THEN** the list of "Giro" starts 450 days ago
+
+#### Scenario: Bank keeps only 30 days
+
+- **GIVEN** the bank parameters offer 30 days of transactions
+- **WHEN** the first refresh of "Giro" ends
+- **THEN** the list of "Giro" contains the last 30 days
+- **AND** the account view says nothing about missing older transactions, because the bank keeps none
 
 #### Scenario: TAN for older transactions canceled
 

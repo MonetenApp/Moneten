@@ -560,7 +560,7 @@ public class FinTSProbeJava {
 				boolean camt = allowed.contains("HKCAZ");
 				for (String name : recorder != null ? orders.jobs(account) : jobs(allowed)) {
 					HBCIJob job = orders.newJob(name, account);
-					FinTSHelper.prepare(job, name, account, from);
+					FinTSHelper.prepare(job, name, account, from, LocalDate.now());
 					job.addToQueue();
 					switch (name) {
 						case "SaldoReq", "KreditkartenSaldoHK" -> balance = job;

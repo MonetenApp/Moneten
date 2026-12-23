@@ -186,6 +186,8 @@ final class Replay {
 			}));
 			lines.removeIf(l -> l.equals("{\"type\":\"alive\"}"));
 			lines.replaceAll(l -> l.startsWith("{\"type\":\"state\"") ? "{\"type\":\"state\"}" : l);
+			// The bank offers the last days before today, so the first day of an answer differs each day.
+			lines.replaceAll(l -> l.replaceFirst("(\"type\":\"transactions\",\"from\":)\"[0-9-]+\"", "$1\"2011-01-01\""));
 			lines.addAll(differences);
 			return lines;
 		} finally {

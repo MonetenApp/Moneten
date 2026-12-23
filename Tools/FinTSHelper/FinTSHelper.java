@@ -2277,16 +2277,51 @@ public class FinTSHelper {
 		return jobs;
 	}
 
+	/// The first day that the bank offers on the day `today` for the order `job`, by the days in the bank parameters of its
+	/// version, or null without a number of days. The specification wants more than 0 days, so 0 sets no limit.
+	static String offeredFrom(HBCIJob job, LocalDate today) {
+		String days = job instanceof HBCIJobImpl<?> order ? order.getJobRestrictions().getProperty("timerange", "") : "";
+		return days.matches("[1-9][0-9]{0,3}") ? today.minusDays(Long.parseLong(days)).toString() : null;
+	}
+
+	/// The later one of two days, each of which can be null.
+	private static String later(String a, String b) {
+		return a == null || b != null && b.compareTo(a) > 0 ? b : a;
+	}
+
+	/// Puts the first day that the answer to `job` covers into its transactions: the one that the order asked for, or the
+	/// one that the bank offers when that is later, because the login can bring new parameters after the order was built.
+	/// For the full history, which has no first day `from`, it is `covers`, so that the app takes the answer as everything
+	/// that the bank keeps, and still removes no pending transaction from before that day. hbci4java itself gives CAMT a
+	/// first day for the full history, which is today at a bank that offers 0 days.
+	///
+	/// A bank can send more than it offers for the full history. The answer then covers the days from its oldest booked row
+	/// on. A pending row proves nothing, because a bank can send an old one without the bookings after it.
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> covering(Map<String, Object> result, Jobs jobs, HBCIJob job) {
+		if (!(result.get("transactions") instanceof Map<?, ?> transactions)) return result;
+		String asked = job instanceof HBCIJobImpl<?> order ? text(order.getLowlevelParam(order.getName() + ".startdate")) : jobs.from();
+		String covers = later(asked, offeredFrom(job, jobs.today()));
+		if (covers != null && jobs.from() == null) {
+			for (Object o : (List<?>) transactions.get("rows")) {
+				Map<?, ?> row = (Map<?, ?>) o;
+				if (!Boolean.TRUE.equals(row.get("pending")) && row.get("booked") instanceof String day && day.compareTo(covers) < 0) covers = day;
+			}
+		}
+		((Map<String, Object>) transactions).put(jobs.from() == null ? "covers" : "from", covers);
+		return result;
+	}
+
 	/// Sets the parameters of the job `name` for the account `k`: the account, the start day `from` of the
-	/// transactions, and the card number of an order for a card, which is the account number of the card. The common
-	/// orders for a card take the subnumber with it, when the bank lists one. A BIC without an IBAN names no account,
+	/// transactions, but no day before the first one that the bank offers, and the card number of an order for a
+	/// card, which is the account number of the card. The common orders for a card take the subnumber with it, when the bank lists one. A BIC without an IBAN names no account,
 	/// and a bank may refuse it (9160), so an account that the order names by its number has none.
-	static void prepare(HBCIJob job, String name, Konto k, String from) {
+	static void prepare(HBCIJob job, String name, Konto k, String from, LocalDate today) {
 		if (!present(k.iban)) k.bic = null;
 		job.setParam("my", k);
 		if (name.startsWith("Kreditkarten")) job.setParam("cardnumber", k.number);
 		if (name.startsWith("Kreditkarten") && name.endsWith("HK") && present(k.subnumber)) job.setParam("cardsubnumber", k.subnumber);
-		if (from != null && (name.startsWith("KUmsAll") || name.startsWith("KreditkartenUmsatz"))) job.setParam("startdate", date(from));
+		if (from != null && (name.startsWith("KUmsAll") || name.startsWith("KreditkartenUmsatz"))) job.setParam("startdate", date(later(from, offeredFrom(job, today))));
 	}
 
 	/// The card statement DKKKU without the rows that hbci4java reads from its answer. hbci4java 4.1.19 drops the
@@ -2342,8 +2377,9 @@ public class FinTSHelper {
 
 	/// The jobs of one account: the balance and the transactions, the card statement with or without a balance of its own,
 	/// or the holdings of a securities account. `unbuilt` holds the error of each order that hbci4java could not
-	/// build, which has no job here.
-	record Jobs(String id, Konto account, String from, HBCIJob balance, HBCIJob statements, HBCIJob card, HBCIJob holdings,
+	/// build, which has no job here. The first day that the bank offers counts from `today`, the day of the refresh, both in
+	/// the order and in the answer, which can come after midnight.
+	record Jobs(String id, Konto account, String from, LocalDate today, HBCIJob balance, HBCIJob statements, HBCIJob card, HBCIJob holdings,
 		List<Map<String, Object>> unbuilt) {
 		boolean isEmpty() {
 			return balance == null && statements == null && card == null && holdings == null;
@@ -2386,13 +2422,14 @@ public class FinTSHelper {
 	/// Queues the jobs of the account `k` for the next dialog, as the account at `index` of the refresh. An order that
 	/// hbci4java cannot build leaves the other orders.
 	static Jobs queue(Orders handle, Konto k, String id, String from, Callback callback, int index) {
+		LocalDate today = LocalDate.now();
 		HBCIJob balance = null, statements = null, card = null, holdings = null;
 		List<Map<String, Object>> unbuilt = new ArrayList<>();
 		for (String name : handle.jobs(k)) {
 			HBCIJob job;
 			try {
 				job = handle.newJob(name, k);
-				prepare(job, name, k, from);
+				prepare(job, name, k, from, today);
 				job.addToQueue();
 			} catch (RuntimeException e) {
 				unbuilt.add(unbuilt(k, e));
@@ -2409,7 +2446,7 @@ public class FinTSHelper {
 			}
 			callback.jobs.put(job, index);
 		}
-		return new Jobs(id, k, from, balance, statements, card, holdings, unbuilt);
+		return new Jobs(id, k, from, today, balance, statements, card, holdings, unbuilt);
 	}
 
 	static void refresh(Orders handle, HBCIPassport passport, Konto[] accounts, List<?> requested, Callback callback) {
@@ -2468,7 +2505,7 @@ public class FinTSHelper {
 				send(alone(jobs.id(), () -> {
 					Map<String, Object> result;
 					try {
-						result = card(jobs.id(), jobs.from(), card.getJobResult(), incomplete(card), jobs.currency());
+						result = covering(card(jobs.id(), jobs.from(), card.getJobResult(), incomplete(card), jobs.currency()), jobs, card);
 					} catch (RuntimeException e) {
 						// The balance of an order of its own stays when the rows do not read.
 						if (incomplete(card) || jobs.balance() == null || !reads(jobs.balance().getJobResult())) throw e;
@@ -2489,7 +2526,7 @@ public class FinTSHelper {
 				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
 					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && incomplete(statements));
 				addErrors(result, jobs.unbuilt());
-				return checkAccount(result, jobs.balance(), jobs.account(), accounts);
+				return checkAccount(covering(result, jobs, statements), jobs.balance(), jobs.account(), accounts);
 			}));
 		}
 	}

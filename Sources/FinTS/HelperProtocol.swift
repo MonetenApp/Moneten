@@ -339,7 +339,10 @@ struct AccountResult: Decodable {
 	}
 
 	struct Transactions: Decodable {
+		/// The first day that the answer covers, nil for everything that the bank keeps.
 		let from: String?
+		/// The first day that everything covers, when the bank offers only the last days.
+		let covers: String?
 		let rows: [Row]
 	}
 
@@ -381,16 +384,17 @@ struct AccountResult: Decodable {
 		}
 		let money = try balance.map { try Self.money($0.amount, try Self.currency($0.currency, String(localized: "balance currency")) ?? account.currency) }
 		let fetched = try transactions.map { t in
-			FetchedTransactions(rows: try t.rows.map { try $0.transaction(of: account) }, from: try t.from.map(Self.day))
+			FetchedTransactions(rows: try t.rows.map { try $0.transaction(of: account) }, from: try (t.from ?? t.covers).map(Self.day))
 		}
 		let transactionFailure = shownError?.failure
 		// Older transactions may be missing when the answer starts after the last successful fetch: the 90 days of a
-		// normal refresh after a long pause, or a canceled challenge for older transactions. The start that the
-		// request asked for is no measure, because it reaches 14 days or a pending row back. A mark from before
-		// is the account's own, and the merge keeps it until a full history.
-		let missesOlder = fetched?.from.map { from in account.lastFetched.map { $0 < from } ?? true } ?? false
+		// normal refresh, or the fewer days that the bank offers, after a long pause, or a canceled
+		// challenge for older transactions. The start that the request asked for is no measure, because it reaches 14 days or a pending row back. A mark from before
+		// is the account's own, and the merge keeps it until a full history, which misses nothing that the bank still has.
+		let isComplete = transactions != nil && transactions?.from == nil
+		let missesOlder = !isComplete && fetched?.from.map { from in account.lastFetched.map { $0 < from } ?? true } ?? false
 		let result = RefreshResult(balance: money, balanceDate: try balance?.date.map { try Self.day($0).date() }, transactions: fetched,
-			isComplete: transactions != nil && transactions?.from == nil, transactionFailure: transactionFailure, isPortfolio: securities == true,
+			isComplete: isComplete, transactionFailure: transactionFailure, isPortfolio: securities == true,
 			holdings: try holdings?.map { try $0.holding(of: account, server: server) }, missesOlder: missesOlder)
 		let notices = errors.map { BankMessage(code: $0.code, text: $0.shownText, accountName: account.name) }
 		return (.fetched(result), transactionFailure == nil ? notices : [])

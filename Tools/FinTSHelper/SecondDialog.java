@@ -4,7 +4,6 @@
 // of comdirect.
 
 import java.io.IOException;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -144,16 +143,16 @@ final class SecondDialog {
 					continue;
 				}
 				boolean older = full.contains(slots[slot]);
-				if (narrowed && (older || slot == CARD)) from = FinTSHelper.from(jobs.from(), true, LocalDate.now());
+				if (narrowed && (older || slot == CARD)) from = FinTSHelper.from(jobs.from(), true, jobs.today());
 				HBCIJob job = handle.newJob(name, k);
-				FinTSHelper.prepare(job, name, k, from);
+				FinTSHelper.prepare(job, name, k, from, jobs.today());
 				job.addToQueue();
 				callback.jobs.put(job, i);
 				if (older && !narrowed) callback.fullHistory.add(job);
 				if (callback.repeatedOrders.contains(slots[slot])) callback.repeatedOrders.add(job);
 				slots[slot] = job;
 			}
-			result.add(new FinTSHelper.Jobs(jobs.id(), k, from, slots[0], slots[1], slots[2], slots[3], jobs.unbuilt()));
+			result.add(new FinTSHelper.Jobs(jobs.id(), k, from, jobs.today(), slots[0], slots[1], slots[2], slots[3], jobs.unbuilt()));
 		}
 		return result;
 	}

@@ -83,6 +83,12 @@ final class MadeUpBank {
 	String misnumbers = "";
 	/// The bank ends the dialog (9800) with the next answer to an order with this code.
 	String closes = "";
+	/// How many days of transactions and of card statements the bank offers by its parameters.
+	String days = "360";
+	/// The warning that comes with each answer to an order, by the code of the order.
+	Map<String, String> warnings = Map.of();
+	/// Runs when the bank gets an order, before it answers.
+	Runnable onOrder = () -> { };
 	/// The transactions in CAMT come in parts, and this answer is not the last one.
 	boolean moreCAMT;
 	/// The user approves in the banking app: the bank offers the method 922 of HKTAN 7 and allows this many questions for the
@@ -207,6 +213,7 @@ final class MadeUpBank {
 		if (asked.stream().anyMatch(s -> ORDERS.contains(Anonymizer.Message.code(s)))) {
 			orders.add(String.join(" & ", asked.stream().filter(s -> ORDERS.contains(Anonymizer.Message.code(s)) || Anonymizer.Message.code(s).equals("HKTAN"))
 				.map(s -> Anonymizer.Message.code(s) + ":" + s.get(0).get(2) + "+" + String.join("+", s.stream().skip(1).map(f -> String.join(":", f)).toList())).toList()));
+			onOrder.run();
 			if (gone && orders.get(orders.size() - 1).contains("HKTAN")) throw new ConnectException("Connection refused");
 		}
 		for (List<List<String>> segment : asked) if (!refused(a, segment, asked)) answer(a, segment, asked, anonymous);
@@ -239,7 +246,8 @@ final class MadeUpBank {
 	}
 
 	private void answer(Answer a, List<List<String>> segment, List<List<List<String>>> asked, boolean anonymous) throws IOException {
-		String to = segment.get(0).get(1);
+		String to = segment.get(0).get(1), warning = warnings.get(Anonymizer.Message.code(segment));
+		if (warning != null) a.add("HIRMS", 2, to, warning);
 		switch (Anonymizer.Message.code(segment)) {
 			case "HKVVB" -> {
 				a.add("HIRMS", 2, to, "0020::Auftrag ausgef\u00fchrt" + (anonymous ? "" : "+3920::Zugelassene Verfahren f\u00fcr Erika Mustermann:" + (approvalRequests == null ? "921" : "922")));
@@ -366,8 +374,8 @@ final class MadeUpBank {
 		a.add("HIBPA", 3, to, bankVersion + "+280:" + CODE + "+Musterbank eG+3+1+300+9999");
 		a.add("HISHV", 3, to, "J+PIN:1:2");
 		for (int version : balanceVersions) a.add("HISALS", version, to, version == 5 ? "1+1" : version < 8 ? "1+1+1" : "1+1+1+N");
-		a.add("HIKAZS", 5, to, "1+1+360:J:N");
-		a.add("HICAZS", 1, to, "1+1+1+360:N:N:" + CAMT_FORMAT);
+		a.add("HIKAZS", 5, to, "1+1+" + days + ":J:N");
+		a.add("HICAZS", 1, to, "1+1+1+" + days + ":N:N:" + CAMT_FORMAT);
 		a.add("HIWPDS", 5, to, "1+1+J:N:N");
 		if (offersSepaAccounts) a.add("HISPAS", 1, to, "1+1+1+J:" + (allowsNationalNumber ? "J" : "N") + ":N:sepade?:xsd?:pain.001.001.03.xsd");
 		a.add("HITABS", 4, to, "1+1+1");
@@ -377,8 +385,8 @@ final class MadeUpBank {
 		for (String order : saysTAN) needtan = needtan.replace(order + ":N", order + ":J");
 		a.add("HIPINS", 1, to, "1+1+1+5:20:6:Benutzername:Kundennummer:" + needtan);
 		if (cardOrders == null) return;
-		if (cardOrders.contains("DKKKU")) a.add("DIKKUS", 2, to, "1+1+1+360:N:N");
-		if (cardOrders.contains("HKKKU")) a.add("HIKKUS", 1, to, "1+1+1+360:N:N:J");
+		if (cardOrders.contains("DKKKU")) a.add("DIKKUS", 2, to, "1+1+1+" + days + ":N:N");
+		if (cardOrders.contains("HKKKU")) a.add("HIKKUS", 1, to, "1+1+1+" + days + ":N:N:J");
 		if (cardOrders.contains("HKKKS")) a.add("HIKKSS", 1, to, "1+1+1+J");
 	}
 

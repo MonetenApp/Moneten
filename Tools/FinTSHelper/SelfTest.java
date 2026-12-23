@@ -1368,7 +1368,7 @@ final class SelfTest {
 			if (method.getName().equals("setParam")) set.add(args[0] + "=" + (args[1] instanceof Konto a ? a.number : args[1] instanceof java.util.Date d ? FinTSHelper.day(d) : args[1]));
 			return null;
 		});
-		FinTSHelper.prepare(job, name, k, from);
+		FinTSHelper.prepare(job, name, k, from, java.time.LocalDate.now());
 		return String.join(" ", set);
 	}
 

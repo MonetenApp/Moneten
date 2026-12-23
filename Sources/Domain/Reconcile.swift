@@ -145,8 +145,12 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 	})
 	let released = stored.indices.filter { stored[$0].isPending && !taken.contains($0) }
 	let fresh = rows.indices.filter { partners[$0] == nil && !rows[$0].isPending }
-	let bookings = try Bookings(pending: released.map { ($0, stored[$0]) }, booked: fresh.map { ($0, rows[$0]) }, checkpoint: { try checkpoint(0) })
+	var bookings = try Bookings(pending: released.map { ($0, stored[$0]) }, booked: fresh.map { ($0, rows[$0]) }, checkpoint: { try checkpoint(0) })
 	let moved = MovedBookings(delivery, rows: rows, stored: stored, partners: partners, fresh: Set(fresh.filter { bookings.ofBooked[$0] == nil }))
+	if fetched {
+		bookings.addLate(pending: released.filter { stored[$0].isFetched && !delivery.covers(stored[$0].sourceBookingDate) },
+			booked: fresh.filter { moved.ofDelivered[$0] == nil }, stored: stored, rows: rows)
+	}
 	// An edited row counts by the day of its source, as the pairing and the drop below read it.
 	let future = Set(released.filter { !stored[$0].isFetched && stored[$0].sourceBookingDate >= today && stored[$0].review == nil })
 
@@ -834,6 +838,34 @@ struct Bookings {
 			}
 		}
 	}
+
+	/// Decides the fetched pending rows whose day a refresh does not cover, which the refresh does not drop, and the new
+	/// booked rows of any later day, as far as neither has an outcome. Without a limit of days a name proves nothing,
+	/// because a rent has the same one each month. So only a reference that no other row of the account has pairs two rows,
+	/// and all other rows that could belong together are marked, so that the amount counts once and no row disappears.
+	mutating func addLate(pending: [Int], booked: [Int], stored: [Transaction], rows: [Transaction]) {
+		let open = pending.filter { ofPending[$0] == nil }.map { (index: $0, match: PendingMatch(stored[$0])) }
+		guard !open.isEmpty else { return }
+		let amounts = Set(open.map(\.match.amount.minorUnits))
+		let new = booked.filter { ofBooked[$0] == nil && amounts.contains(rows[$0].amountMinor) }.map { (index: $0, match: PendingMatch(rows[$0])) }
+		for p in open {
+			guard let reference = p.match.identity.endToEnd,
+				let b = new.first(where: { $0.match.identity.endToEnd == reference && p.match.canBookLate($0.match) }),
+				p.match.identity.agrees(with: b.match.identity),
+				stored.count(where: { $0.endToEndReference == reference }) == 1, rows.count(where: { $0.endToEndReference == reference }) == 1
+			else { continue }
+			ofPending[p.index] = .pair(b.index)
+			ofBooked[b.index] = .pair(p.index)
+		}
+		// A row that is already under review counts in no sum, so it needs no second mark.
+		for p in open where ofPending[p.index] == nil && stored[p.index].review == nil {
+			for b in new where p.match.canBookLate(b.match) {
+				if case .pair = ofBooked[b.index] { continue }
+				ofPending[p.index] = .review
+				ofBooked[b.index] = .review
+			}
+		}
+	}
 }
 
 struct PendingMatch {
@@ -895,6 +927,12 @@ struct PendingMatch {
 	func fitsByAmountAlone(_ other: PendingMatch) -> Bool {
 		identity.agrees(with: other.identity) && amount == other.amount && abs(day - other.day) <= Self.maxDaysApart
 			&& namesNoCounterparty(against: other)
+	}
+
+	/// Whether `booked` can be the booked version of this pending row on any later day. A row without a counterparty fits
+	/// every one, as the name of a pending card debit of Targobank does.
+	func canBookLate(_ booked: PendingMatch) -> Bool {
+		booked.day > day && amount == booked.amount && (namesNoCounterparty(against: booked) || !counterpartyConflicts(with: booked))
 	}
 
 	private func namesNoCounterparty(against other: PendingMatch) -> Bool {
