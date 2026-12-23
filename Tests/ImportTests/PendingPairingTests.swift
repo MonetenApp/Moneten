@@ -22,6 +22,39 @@ extension MoneyMoneyMigrationTests {
 		#expect(account.initialBalanceMinor == 5_000)
 		#expect(after.balance(of: account).minorUnits == 4_000)
 	}
+
+	@Test("A migrated booking 39 days after a fetched pending row counts once with a mark, or books the row with the only equal reference, on the first and the second run",
+		arguments: [nil, "RES-4711"])
+	func migratedLateBooking(reference: String?) throws {
+		// The plan reads the clock of the Mac, so the days are far enough in the past on any run.
+		let giro = Account(position: 0, name: "Giro", kind: .giro, source: .bank, iban: "DE02120300000000202051")
+		let pending = Transaction(accountID: giro.id, bookingDate: Day(year: 2025, month: 11, day: 13), amountMinor: -50_000, name: "Hotel Beispiel",
+			purpose: "Reservierung", endToEndReference: reference, comment: "Trip", isPending: true, isFetched: true)
+		func migrate(into ledger: Ledger) throws -> MoneyMoneyMigration.Plan {
+			let accounts: [[String: Any]] = [["uuid": "A1", "name": "Giro", "group": false, "indentation": 0, "type": "Giro account", "currency": "EUR",
+				"portfolio": false, "accountNumber": "DE02120300000000202051", "balance": [[-500.0, "EUR"]], "attributes": [String: String]()]]
+			var row: [String: Any] = ["id": 1, "accountUuid": "A1", "bookingDate": date(2025, 12, 22), "amount": -500.0, "currency": "EUR",
+				"name": "Hotel Beispiel", "purpose": "Aufenthalt", "booked": true]
+			row["endToEndReference"] = reference
+			return try MoneyMoneyMigration(calendar: calendar).plan(accounts: plist(accounts), categories: plist([[String: Any]]()),
+				transactions: plist(["transactions": [row]]), into: ledger)
+		}
+		let ledger = Ledger(accounts: [giro], transactions: [pending])
+		let after = applying(try migrate(into: ledger), to: ledger)
+		#expect(after.accounts.count == 1)
+		#expect(after.balance(of: giro).minorUnits == -50_000)
+		let row = try #require(after.transaction(pending.id))
+		#expect(row.comment == "Trip")
+		if reference == nil {
+			#expect(after.transactions.count == 2)
+			#expect(after.transactions.allSatisfy { $0.review == .unclearBooking })
+		} else {
+			#expect(after.transactions.count == 1)
+			#expect(!row.isPending && row.review == nil)
+		}
+		let second = try migrate(into: after)
+		#expect(second.transactions.isEmpty && second.updatedTransactions.isEmpty)
+	}
 }
 
 extension FileImportTests {

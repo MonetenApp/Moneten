@@ -999,6 +999,54 @@ Booked rows without file identity keep the existing booked-only rule.
 - **THEN** the exact booked fingerprint pairs first and the pending form uses the pending row
 - **AND** one pending and one booked row remain
 
+### Requirement: Imported booking of an old pending transaction
+
+The app SHALL treat a new booked transaction of a file or a migration like a new booked transaction of a refresh that does not cover the day of a fetched pending transaction, when the source dated the pending transaction more than 30 days before the day of the import: with the only equal end-to-end reference the booked transaction replaces the pending one, and otherwise the app marks both for review.
+
+#### Scenario: Booking in a file 39 days later
+
+- **GIVEN** "Giro" has an initial balance of 1.000,00 € and one transaction, a fetched pending one of -500,00 € to "Hotel Beispiel" from 13.11.2026 without an end-to-end reference
+- **WHEN** the user imports on 23.12.2026 a file with a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026
+- **THEN** the list shows both transactions, each marked for review
+- **AND** the computed balance of "Giro" is 500,00 €
+
+#### Scenario: Booking of a migration 39 days later
+
+- **GIVEN** the account of the scenario "Booking in a file 39 days later"
+- **WHEN** a migration on 23.12.2026 brings a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026
+- **THEN** the list shows both transactions, each marked for review
+
+#### Scenario: Booking in a file with the same reference
+
+- **GIVEN** a fetched pending transaction of -500,00 € to "Hotel Beispiel" from 13.11.2026 with the end-to-end reference "RES-4711", the comment "Trip", and a checkmark
+- **WHEN** the user imports on 23.12.2026 a file with a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026 with the reference "RES-4711"
+- **THEN** the list shows one booked transaction of -500,00 € from 22.12.2026 with the comment "Trip" and the checkmark
+
+#### Scenario: Import and refresh again
+
+- **GIVEN** the user deleted the pending transaction of the scenario "Booking in a file 39 days later" and checked the booked one
+- **WHEN** the user imports the file again, or a refresh delivers the booked transaction
+- **THEN** the list shows only the booked transaction, without a mark for review
+
+#### Scenario: Pending transaction of the last 30 days
+
+- **GIVEN** a fetched pending transaction of -100,00 € to "Tankstelle Beispiel" from 01.12.2026
+- **WHEN** the user imports on 23.12.2026 a file with booked transactions of -100,00 € to "Tankstelle Beispiel" from 12.12.2026, 16.12.2026, and 20.12.2026
+- **THEN** no transaction is marked for review
+- **AND** the next refresh that covers 01.12.2026 and does not deliver the pending transaction removes it
+
+#### Scenario: Pending transaction of 31 days ago
+
+- **GIVEN** a fetched pending transaction of -500,00 € to "Hotel Beispiel" from 22.11.2026 without an end-to-end reference
+- **WHEN** the user imports on 23.12.2026 a file with a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026
+- **THEN** both transactions are marked for review
+
+#### Scenario: Booking to another counterparty
+
+- **GIVEN** a fetched pending transaction of -500,00 € to "Hotel Beispiel" from 13.11.2026
+- **WHEN** the user imports on 23.12.2026 a file with a booked transaction of -500,00 € to "Bahn Beispiel" from 22.12.2026
+- **THEN** no transaction is marked for review
+
 ### Requirement: MT940 import
 
 The app SHALL import MT940 files, with the usual extension `.sta`, including the structured purpose fields of German banks for the counterparty name, the account, the bank code, the booking text, and the SEPA references.

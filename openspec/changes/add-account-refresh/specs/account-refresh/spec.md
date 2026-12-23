@@ -436,7 +436,7 @@ The app SHALL update a stored booked transaction of a DKB credit card with a del
 
 ### Requirement: Replace a pending transaction from before the refresh by its booking
 
-The app SHALL replace a fetched pending transaction whose day a refresh does not cover by a new booked transaction of any later day, when both have the same amount, currency, and end-to-end reference, no other counterparty, and no other stored or delivered transaction of the account has that reference. The booked transaction takes over the comment, the checkmark, the split, and a category that the user assigned by hand. An empty reference and "NOTPROVIDED" are no reference.
+The app SHALL replace a fetched pending transaction whose day a refresh does not cover by a new booked transaction of any later day, when both have the same amount, currency, and end-to-end reference, no other counterparty, and no other stored, deleted, or delivered transaction of the account has that reference. The booked transaction takes over the comment, the checkmark, the split, and a category that the user assigned by hand. An empty reference and "NOTPROVIDED" are no reference.
 
 #### Scenario: Booking 39 days later with the same reference
 
@@ -460,6 +460,13 @@ The app SHALL keep a fetched pending transaction whose day a refresh does not co
 - **GIVEN** a pending transaction of -500,00 € to "Hotel Beispiel" from 13.11.2026 with the end-to-end reference "RES-4711"
 - **WHEN** a refresh on 23.12.2026 covers the days from 23.11.2026 on and delivers two booked transactions of -500,00 € to "Hotel Beispiel" from 01.12.2026 and 22.12.2026 with the reference "RES-4711"
 - **THEN** the list shows the three transactions, each marked for review
+
+#### Scenario: Reference of a deleted booking
+
+- **GIVEN** the user deleted a booked transaction of -800,00 € to "Hausverwaltung Beispiel" from 01.10.2026 with the end-to-end reference "MIETE"
+- **AND** a pending transaction of -800,00 € to "Hausverwaltung Beispiel" from 02.11.2026 with the reference "MIETE"
+- **WHEN** a refresh on 23.12.2026 covers the days from 23.11.2026 on and delivers a booked transaction of -800,00 € to "Hausverwaltung Beispiel" from 01.12.2026 with the reference "MIETE"
+- **THEN** the list shows the pending and the booked transaction, each marked for review
 
 #### Scenario: Rent of the next months
 
