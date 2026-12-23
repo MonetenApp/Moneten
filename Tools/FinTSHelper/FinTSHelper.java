@@ -476,6 +476,7 @@ public class FinTSHelper {
 			super("PinTan");
 			Properties upd = getUPD();
 			if (upd == null) return;
+			completeEntries(upd, "");
 			for (String name : upd.stringPropertyNames()) {
 				if (name.startsWith(PLACED + ".")) listedFor.put(name.substring(PLACED.length() + 1), upd.getProperty(name));
 				if (name.startsWith(OWNERS)) owners.put(name.substring(OWNERS.length()), upd.getProperty(name));
@@ -492,6 +493,22 @@ public class FinTSHelper {
 		public void setBPD(Properties bpd) {
 			if (bpd != null && appliesTanRules) applyTanRules(getHost(), bpd);
 			super.setBPD(bpd);
+		}
+
+		/// Gives each entry of the account data (HIUPD) an account number, which is optional there. hbci4java ends the list of the
+		/// accounts at the first entry without a number. A German IBAN holds the number and the bank code. An entry without a
+		/// number and without such an IBAN belongs to no account, so its number is empty and `Bank.accounts` leaves it out.
+		/// `data` is an answer, whose names start with `prefix`, or the account data of a state.
+		private void completeEntries(Properties data, String prefix) {
+			for (int i = 0; data.getProperty(prefix + info(i) + ".SegHead.code") != null; i++) {
+				String iban = electronic(data.getProperty(prefix + info(i) + ".iban")), account = prefix + info(i) + ".KTV.";
+				boolean german = iban != null && iban.matches("DE[0-9]{20}");
+				if (!present(data.getProperty(account + "number"))) {
+					data.setProperty(account + "number", german ? iban.substring(12).replaceFirst("^0+(?=.)", "") : "");
+					data.setProperty(account + "KIK.country", "DE");
+					data.setProperty(account + "KIK.blz", german ? iban.substring(4, 12) : getBLZ());
+				}
+			}
 		}
 
 		/// Asks for the SEPA account data again that the bank refused for a state of an earlier build.
@@ -820,6 +837,7 @@ public class FinTSHelper {
 			if (event == DialogEvent.MSG_SENT) {
 				keepIBANs();
 				if (ctx.getMsgStatus().getData() != null) {
+					completeEntries(ctx.getMsgStatus().getData(), "UPD.");
 					takeAccountData(ctx.getMsgStatus().getData());
 					placeIBANs(ctx.getMsgStatus().getData());
 				}
@@ -1967,8 +1985,9 @@ public class FinTSHelper {
 			this(new HBCIHandler(HBCIVersion.HBCI_300.getId(), passport), passport);
 		}
 
+		/// The accounts of the login, without the entries for no account (`Passport.completeEntries`).
 		public Konto[] accounts() {
-			return passport.getAccounts() == null ? new Konto[0] : passport.getAccounts();
+			return passport.getAccounts() == null ? new Konto[0] : java.util.Arrays.stream(passport.getAccounts()).filter(k -> present(k.number)).toArray(Konto[]::new);
 		}
 
 		public List<String> jobs(Konto k) {
@@ -2062,14 +2081,16 @@ public class FinTSHelper {
 		return !securities(a) && !securities(b) && sameNumber(a, b) && subnumber(a).equals(subnumber(b)) && !currency(a.curr).equals(currency(b.curr));
 	}
 
-	/// The subnumber that the answer to an order for the balance names, in the result of the order.
-	static final String SUBNUMBER = "content.KTV.subnumber";
+	/// The number and the subnumber that the answer to an order for the balance names, in the result of the order.
+	static final String NUMBER = "content.KTV.number", SUBNUMBER = "content.KTV.subnumber";
 
 	/// Fails an account when the bank answers for another account with its number: when `balance`, the answer to the order for
-	/// the balance, names another subaccount, or when an amount is in another currency than the one of the account.
+	/// the balance, names another subaccount, or when an amount is in another currency than the one of the account. An account
+	/// number from an IBAN (`Passport.completeEntries`) can hold the subnumber at its end.
 	static Map<String, Object> checkAccount(Map<String, Object> result, HBCIJob balance, Konto k, Konto[] accounts) {
-		String named = balance == null ? null : balance.getJobResult().getResultData().getProperty(SUBNUMBER);
-		if (otherSubaccount(named, k)) throw new Failure("sameAccount", null, "The bank sent the data of another subaccount.");
+		Properties answer = balance == null ? new Properties() : balance.getJobResult().getResultData();
+		String named = answer.getProperty(SUBNUMBER);
+		if (otherSubaccount(named, k) && !(answer.getProperty(NUMBER) + named).equals(k.number)) throw new Failure("sameAccount", null, "The bank sent the data of another subaccount.");
 		if (java.util.Arrays.stream(accounts).noneMatch(o -> differInCurrency(o, k))) return result;
 		List<Object> amounts = new ArrayList<>();
 		amounts.add(result.get("balance"));

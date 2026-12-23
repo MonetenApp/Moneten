@@ -78,6 +78,33 @@ The app SHALL read from the bank all accounts that belong to a login, each with 
 - **WHEN** the app lists the accounts of the login
 - **THEN** it reports three accounts with the types "Giro account", "Savings account", and "Credit card"
 
+### Requirement: Account that the bank lists without an account number
+
+The app SHALL take the bank code and the account number of an account from its German IBAN when the bank lists the account without an account number.
+
+#### Scenario: IBAN alone
+
+- **GIVEN** the bank lists "Giro" with the IBAN DE02120300000000202051 and without an account number, and then "Savings" with the account number 4711223344
+- **WHEN** the user adds both accounts and refreshes them
+- **THEN** "Giro" has the account number 202051
+- **AND** both accounts show their new balance and transactions
+
+#### Scenario: Subnumber in the IBAN
+
+- **GIVEN** the bank lists an account with the IBAN DE72120300000020205101 and without an account number, and its balance names 202051/01
+- **WHEN** the user refreshes the account
+- **THEN** the account shows its new balance and transactions
+
+### Requirement: Entry of the account list for no account
+
+The app SHALL leave out an entry of the account list that has neither an account number nor a German IBAN, and SHALL list every account behind it.
+
+#### Scenario: Entry for orders without an account
+
+- **GIVEN** the bank lists an entry without an account number and without an IBAN, and then "Giro"
+- **WHEN** the user adds the login
+- **THEN** the setup lists "Giro" and no other account
+
 ### Requirement: Correct a BIC that the bank no longer uses
 
 The app SHALL store the BIC `GENODEF1ETK` for an account of a login at the Bankleitzahl 83094495 when the bank sends the old BIC `GENODEF1ESN` for it. Any other BIC stays as the bank sends it.
