@@ -134,6 +134,8 @@ hbci4java names an account by its IBAN and its BIC in the balance (HKSAL) and in
 
 An IBAN that is the ID of a request names an account without an IBAN only when no other account has it. It then goes out for this account, also when the bank lists the number in two currencies, because an order with an IBAN reaches the account of that IBAN.
 
+Each field of the account in HIUPD is optional, and hbci4java ends the list of the accounts at the first entry without an account number (#660). `Passport.completeEntries` therefore gives each entry a number and a bank code before hbci4java reads them, from the German IBAN of the entry, or the bank code of the access. An entry for no account gets an empty number, and `Bank.accounts` leaves it out.
+
 hbci4java 4.1.17 and 4.1.19 move IBANs between entries with one number (#656). `HBCIDialogSepaInfo` gives an IBAN of HKSPA to the first entry with the number, whatever its subnumber, so the last one wins. `HBCIUser.updateUPD` then copies the IBAN and the BIC of the first entry to all of them with the next account data. The helper stops both in `Passport.onDialogEvent`, which hbci4java calls after each answer and before it reads it:
 
 - `placeIBANs` reads HISPA itself and takes the entries from the answer, so hbci4java finds none. The messages to the bank stay the same.

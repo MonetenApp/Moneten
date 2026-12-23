@@ -105,6 +105,17 @@ The app SHALL leave out an entry of the account list that has neither an account
 - **WHEN** the user adds the login
 - **THEN** the setup lists "Giro" and no other account
 
+### Requirement: Account that the bank lists without a bank code
+
+The app SHALL use the bank code of the access for an account that the bank lists with an account number, but without a bank code and without an IBAN.
+
+#### Scenario: Loan without a bank code
+
+- **GIVEN** the bank with the Bankleitzahl 12030000 lists "Loan" with the account number 8877665544 and without a bank code
+- **WHEN** the user refreshes "Loan"
+- **THEN** the order for the balance names the account 8877665544 at the bank 12030000
+- **AND** "Loan" shows its new balance
+
 ### Requirement: Correct a BIC that the bank no longer uses
 
 The app SHALL store the BIC `GENODEF1ETK` for an account of a login at the Bankleitzahl 83094495 when the bank sends the old BIC `GENODEF1ESN` for it. Any other BIC stays as the bank sends it.

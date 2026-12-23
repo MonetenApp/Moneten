@@ -495,10 +495,11 @@ public class FinTSHelper {
 			super.setBPD(bpd);
 		}
 
-		/// Gives each entry of the account data (HIUPD) an account number, which is optional there. hbci4java ends the list of the
-		/// accounts at the first entry without a number. A German IBAN holds the number and the bank code. An entry without a
-		/// number and without such an IBAN belongs to no account, so its number is empty and `Bank.accounts` leaves it out.
-		/// `data` is an answer, whose names start with `prefix`, or the account data of a state.
+		/// Gives each entry of the account data (HIUPD) an account number and a bank code, which are optional there. hbci4java ends
+		/// the list of the accounts at the first entry without a number, and builds no order by the number without a bank code. A
+		/// German IBAN holds both, and else the account is one of the bank of the login. An entry without a number and without
+		/// such an IBAN belongs to no account, so its number is empty and `Bank.accounts` leaves it out. `data` is an answer,
+		/// whose names start with `prefix`, or the account data of a state.
 		private void completeEntries(Properties data, String prefix) {
 			for (int i = 0; data.getProperty(prefix + info(i) + ".SegHead.code") != null; i++) {
 				String iban = electronic(data.getProperty(prefix + info(i) + ".iban")), account = prefix + info(i) + ".KTV.";
@@ -506,8 +507,8 @@ public class FinTSHelper {
 				if (!present(data.getProperty(account + "number"))) {
 					data.setProperty(account + "number", german ? iban.substring(12).replaceFirst("^0+(?=.)", "") : "");
 					data.setProperty(account + "KIK.country", "DE");
-					data.setProperty(account + "KIK.blz", german ? iban.substring(4, 12) : getBLZ());
 				}
+				if (!present(data.getProperty(account + "KIK.blz"))) data.setProperty(account + "KIK.blz", german ? iban.substring(4, 12) : getBLZ());
 			}
 		}
 
