@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 final class AmountsSelfTest {
 	private static final String GIRO = OrdersSelfTest.GIRO, SAVINGS = OrdersSelfTest.SAVINGS, HOLDINGS = OrdersSelfTest.HOLDINGS, CARD = MadeUpBank.CARD;
@@ -14,6 +15,7 @@ final class AmountsSelfTest {
 
 	static void run() throws Exception {
 		camtRows();
+		camtMarks();
 		camtFormats();
 		firstRefresh();
 		camtBalances();
@@ -37,9 +39,13 @@ final class AmountsSelfTest {
 		return b -> b.sends = (c, fields) -> c.equals(code) ? fields.replace(from, to) : fields;
 	}
 
-	/// The current account has three booked rows, of 46.12, 1234.56, and 5.00, and a pending one of 77.77. The first element
-	/// `Amt` of the row with `amount` becomes `sent`.
+	/// The first element `Amt` of the row with `amount` becomes `sent`.
 	private static Consumer<MadeUpBank> camt(String amount, String sent) {
+		return camt(fields -> fields.replace(AMOUNT + amount + END, "<Ntry>" + sent));
+	}
+
+	/// The current account has three booked rows, of -46.12, 1234.56, and -5.00, and a pending one of -77.77.
+	private static Consumer<MadeUpBank> camt(UnaryOperator<String> change) {
 		return b -> b.sends = (code, fields) -> {
 			if (!code.equals("text")) return fields;
 			int entry = fields.indexOf("<Ntry>");
@@ -47,8 +53,18 @@ final class AmountsSelfTest {
 				String first = fields.substring(entry, fields.indexOf("</Ntry>") + 7);
 				fields = fields.replace("</Rpt>", first.replace("46.12", "5.00") + "</Rpt>");
 			}
-			return fields.replace(AMOUNT + amount + END, "<Ntry>" + sent);
+			return change.apply(fields);
 		};
+	}
+
+	/// The debit with `amount` gets the mark `entry`, and its transaction details get the mark `details`.
+	private static Consumer<MadeUpBank> marks(String amount, String entry, String details) {
+		return camt(fields -> fields.replace(AMOUNT + amount + END + mark("DBIT"), AMOUNT + amount + END + entry)
+			.replace(amount + END + mark("DBIT") + "<RltdPties>", amount + END + details + "<RltdPties>"));
+	}
+
+	private static String mark(String text) {
+		return "<CdtDbtInd>" + text + "</CdtDbtInd>";
 	}
 
 	private static String element(String amount) {
@@ -70,6 +86,29 @@ final class AmountsSelfTest {
 			OrdersSelfTest.broken(OrdersSelfTest.usual(), camt("46.12", element(right.get(0))), GIRO);
 			expect("the amount \"" + right.get(0) + "\" in a row of CAMT stays", OrdersSelfTest.rows("amount"), "[" + right.get(1) + ", 1234.56, -5, -77.77]");
 		}
+	}
+
+	/// hbci4java takes the mark of debit or credit only from the entry, and reads a missing or an unknown one, also " DBIT ",
+	/// as a credit.
+	private static void camtMarks() throws Exception {
+		Map<String, String> failed = Map.of(GIRO, " 1234.56 no rows unreadable");
+		for (Map.Entry<String, String> row : Map.of("46.12", "first", "5.00", "last", "77.77", "pending").entrySet()) {
+			for (String details : List.of("", mark("DBIT"))) {
+				for (String entry : List.of("", "<CdtDbtInd/>", mark("XXXX")))
+					refresh("the mark \"" + entry + "\" in the " + row.getValue() + " row of CAMT with \"" + details + "\" in its details", marks(row.getKey(), entry, details), failed);
+			}
+		}
+		refresh("the mark \" DBIT \" in a row of CAMT", marks("46.12", mark(" DBIT "), mark("CRDT")), failed);
+		refresh("a reversal without a mark in CAMT", marks("46.12", "<RvslInd>true</RvslInd>", ""), failed);
+		for (List<String> right : List.of(List.of(mark("DBIT"), "", "-46.12"), List.of(mark("CRDT"), "", "46.12"), List.of(mark(" CRDT "), "", "46.12"), List.of(mark("DBIT"), mark("CRDT"), "-46.12"),
+			List.of("", mark("CRDT"), "46.12"), List.of(mark("DBIT") + "<RvslInd>true</RvslInd>", "", "-46.12"), List.of(mark("CRDT") + "<RvslInd>true</RvslInd>", "", "46.12"))) {
+			OrdersSelfTest.broken(OrdersSelfTest.usual(), marks("46.12", right.get(0), right.get(1)), GIRO);
+			expect("the mark \"" + right.get(0) + "\" in a row of CAMT with \"" + right.get(1) + "\" in its details", OrdersSelfTest.rows("amount"), "[" + right.get(2) + ", 1234.56, -5, -77.77]");
+		}
+		// Two transactions of one entry, of which only one says that it is a credit, leave the sign of the entry open.
+		String credit = "<TxDtls>" + mark("CRDT") + "</TxDtls>", open = "<TxDtls></TxDtls>";
+		for (List<String> c : List.of(List.of(credit + credit, " 1234.56 4 rows"), List.of(credit + open, " 1234.56 no rows unreadable")))
+			refresh("no mark in a row of CAMT with the details " + c.get(0), camt(fields -> fields.replaceFirst(mark("DBIT") + "(.*?)<TxDtls>.*?</TxDtls>", "$1" + c.get(0))), Map.of(GIRO, c.get(1)));
 	}
 
 	/// hbci4java has a parser for each version of CAMT, and each one reads such an amount as 0.
