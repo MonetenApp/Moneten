@@ -258,7 +258,7 @@ final class OrdersSelfTest {
 			expect(order + " for the full history covers the days that the bank offers without an older booking", days(offering.apply("9000"), account, null),
 				(camt ? "order 9000" : "order null") + " covers 9000");
 			expect(order + " answered after midnight covers the day that it asked for", overMidnight(offering.apply("30"), account), "order 30 from 30");
-			expect(order + " for the full history at a bank that offers 0 days", days(offering.apply("0"), account, null), camt ? "order 0 covers " + oldest : "order null");
+			expect(order + " for the full history at a bank that offers 0 days", days(offering.apply("0"), account, null), "order null");
 
 			MadeUpBank warning = offering.apply("30");
 			// The return codes of FinTS have none for a shorter range, so the parameters decide and not the warning.

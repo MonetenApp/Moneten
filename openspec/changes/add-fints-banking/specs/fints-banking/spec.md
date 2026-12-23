@@ -682,6 +682,12 @@ The app SHALL ask in a refresh for no transactions from before the first day tha
 - **THEN** the app asks for the last 74 days
 - **AND** the account view says nothing about missing older transactions
 
+#### Scenario: Full history without a number of days
+
+- **GIVEN** the bank parameters offer 0 days of transactions in CAMT
+- **WHEN** the first refresh of "Giro" runs
+- **THEN** the app asks for the transactions without a first day
+
 ### Requirement: Keep the pending transactions of days that the bank does not offer
 
 The app SHALL keep a pending transaction from before the first day that the answer of the bank covers, also after a refresh of the full history. The answer covers no day before the first one that the order asked for, and none before the first one that the bank parameters offer on the day of the order. When the order asks for the full history and the answer has an older booked transaction, the answer covers the days from the oldest booked transaction on.

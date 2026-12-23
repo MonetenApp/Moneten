@@ -488,10 +488,12 @@ public class FinTSHelper {
 		}
 
 		/// All parameters of the bank come through here: the ones of the state, of an anonymous dialog, and of a login, which
-		/// replace the others right before the orders go out.
+		/// replace the others right before the orders go out. A bank that offers 0 days of transactions names no number of days,
+		/// because the specification wants more than 0. hbci4java would ask for the full history in CAMT from today on.
 		@Override
 		public void setBPD(Properties bpd) {
 			if (bpd != null && appliesTanRules) applyTanRules(getHost(), bpd);
+			if (bpd != null) bpd.entrySet().removeIf(e -> e.getKey().toString().endsWith(".timerange") && e.getValue().toString().matches("0+"));
 			super.setBPD(bpd);
 		}
 
@@ -2339,7 +2341,7 @@ public class FinTSHelper {
 	/// one that the bank offers when that is later, because the login can bring new parameters after the order was built.
 	/// For the full history, which has no first day `from`, it is `covers`, so that the app takes the answer as everything
 	/// that the bank keeps, and still removes no pending transaction from before that day. hbci4java itself gives CAMT a
-	/// first day for the full history, which is today at a bank that offers 0 days.
+	/// first day for the full history when the bank offers a number of days.
 	///
 	/// A bank can send more than it offers for the full history. The answer then covers the days from its oldest booked row
 	/// on. A pending row proves nothing, because a bank can send an old one without the bookings after it.
