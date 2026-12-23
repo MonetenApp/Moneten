@@ -240,10 +240,11 @@ struct PerformanceTests {
 	func fileImportBesideOldPendingRows() {
 		let account = Account(position: 0, name: "Giro", kind: .giro, source: .bank)
 		let today = Day(year: 2026, month: 12, day: 1)
-		// One amount and one name for all rows, so every pending row is compared with every new row, the slowest case.
+		// One amount and one name for all rows, so every pending row is compared with every new row. The first one has the reference
+		// of a new row, so the search for other rows with this reference runs too.
 		let stored = (0..<20).map { i in
 			Transaction(accountID: account.id, bookingDate: today.adding(days: -400 - i), amountMinor: -999, name: "Streaming Beispiel",
-				endToEndReference: "OLD-\(i)", isPending: true, isFetched: true)
+				endToEndReference: i == 0 ? "NEW-0" : "OLD-\(i)", isPending: true, isFetched: true)
 		}
 		let rows = (0..<10_000).map { i in
 			Transaction(accountID: account.id, bookingDate: today.adding(days: -(i % 365)), amountMinor: -999, name: "Streaming Beispiel", purpose: "Payment \(i)",
@@ -252,7 +253,7 @@ struct PerformanceTests {
 		let rules = Categorizer(ledger: Ledger(accounts: [account]))
 		var result = Reconciliation()
 		let elapsed = fastest { result = reconcile(.file(rows), into: account, stored: stored, deleted: [], rules: rules, now: Date()) }
-		#expect(result.added.count == 10_000 && result.marked.count == 20)
+		#expect(result.added.count == 9_999 && result.booked.count == 1 && result.marked.count == 19)
 		print("file import of 10,000 rows beside 20 old pending rows \(elapsed), budget \(budget(.milliseconds(500)))")
 		#if !DEBUG
 		#expect(elapsed < budget(.milliseconds(500)))

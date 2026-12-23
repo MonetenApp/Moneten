@@ -174,9 +174,8 @@ extension ReconcileTests {
 		#expect(rows.map(\.review) == [.unclearBooking, .unclearBooking])
 	}
 
-	@Test("A booking of a file or a migration with the only equal reference replaces the old pending row, and keeps the comment, the category, the checkmark, and the split",
-		arguments: [false, true])
-	func importedBookingWithReference(migrated: Bool) throws {
+	@Test("A booking of a file with the only equal reference replaces the old pending row, and keeps the comment, the category, the checkmark, and the split")
+	func importedBookingWithReference() throws {
 		let travel = Domain.Category(position: 0, name: "Travel")
 		var pending = hold(e2e: "RES-4711")
 		pending.comment = "Trip"
@@ -185,7 +184,7 @@ extension ReconcileTests {
 		pending.isChecked = true
 		var ledger = Ledger(accounts: [giro], categories: [travel], transactions: [pending], parts: [
 			SplitPart(transactionID: pending.id, position: 0, amountMinor: -20_000), SplitPart(transactionID: pending.id, position: 1, amountMinor: -30_000)])
-		let r = imported([booking(e2e: "RES-4711")], migrated: migrated, stored: [pending])
+		let r = imported([booking(e2e: "RES-4711")], migrated: false, stored: [pending])
 		#expect(r.booked.map(\.id) == [pending.id])
 		#expect(r.added.isEmpty && r.marked.isEmpty && r.unsplit.isEmpty)
 		ledger.apply(r)
@@ -199,14 +198,13 @@ extension ReconcileTests {
 
 		let refreshed = late([booking(e2e: "RES-4711")], stored: [row])
 		#expect(changesNothing(refreshed))
-		#expect(changesNothing(imported([booking(e2e: "RES-4711")], migrated: migrated, stored: history([row], after: refreshed))))
+		#expect(changesNothing(imported([booking(e2e: "RES-4711")], migrated: false, stored: history([row], after: refreshed))))
 	}
 
-	@Test("An import marks nothing for another counterparty, an earlier booking, a pending rent that has its booking, or an account without pending rows",
-		arguments: [false, true])
-	func importedBookingOfAnotherPayment(migrated: Bool) {
+	@Test("An import marks nothing for another counterparty, an earlier booking, a pending rent that has its booking, or an account without pending rows")
+	func importedBookingOfAnotherPayment() {
 		for other in [booking(22, "Bahn Beispiel"), booking(22, "Hotel Beispiel", -49_900), booking(2, month: 11)] {
-			let r = imported([other], migrated: migrated, stored: [hold()])
+			let r = imported([other], migrated: false, stored: [hold()])
 			#expect(r.booked.isEmpty && r.marked.isEmpty && r.dropped.isEmpty)
 			#expect(r.added.map(\.review) == [nil])
 		}
@@ -214,18 +212,71 @@ extension ReconcileTests {
 		let rents = [row(4, -80_000, "Hausverwaltung Beispiel", "Miete"), row(1, -80_000, "Hausverwaltung Beispiel", "Miete", month: 12)]
 		let first = merge(refresh([rents[0]]), stored: [november])
 		#expect(first.booked.map(\.id) == [november.id])
-		let december = imported([rents[1]], migrated: migrated, stored: history([november], after: first))
+		let december = imported([rents[1]], migrated: false, stored: history([november], after: first))
 		#expect(december.marked.isEmpty)
 		#expect(december.added.map(\.review) == [nil])
 		// One import with both bookings pairs the near one and leaves the later one alone.
-		let both = imported(rents, migrated: migrated, stored: [november])
+		let both = imported(rents, migrated: false, stored: [november])
 		#expect(both.booked.map(\.bookingDate) == [day(4)])
 		#expect(both.marked.isEmpty)
 		#expect(both.added.map(\.review) == [nil])
 
-		let alone = imported([booking(), booking(1)], migrated: migrated, stored: [stored(row(13, -50_000, "Hotel Beispiel"))])
+		let alone = imported([booking(), booking(1)], migrated: false, stored: [stored(row(13, -50_000, "Hotel Beispiel"))])
 		#expect(alone.marked.isEmpty)
 		#expect(alone.added.map(\.review) == [nil, nil])
+	}
+
+	@Test("An import decides a pending row of 31 days ago, and leaves one of 30 days ago to the next refresh", arguments: [false, true])
+	func importLimitOfThirtyDays(migrated: Bool) {
+		// 22 November is 31 days before 23 December, and 23 November is 30 days before it.
+		for reference in [nil, "RES-4711"] {
+			let old = hold(22, e2e: reference)
+			let decided = imported([booking(e2e: reference)], migrated: migrated, stored: [old])
+			#expect(decided.marked.map(\.id) == (reference == nil ? [old.id] : []))
+			#expect(decided.booked.map(\.id) == (reference == nil ? [] : [old.id]))
+
+			let young = hold(23, e2e: reference)
+			let left = imported([booking(e2e: reference)], migrated: migrated, stored: [young])
+			#expect(left.marked.isEmpty && left.booked.isEmpty && left.dropped.isEmpty)
+			#expect(left.added.map(\.review) == [nil])
+		}
+	}
+
+	@Test("An import marks no fuel hold of 22 days ago, and the next refresh drops the hold, so each payment counts once", arguments: [false, true])
+	func importLeavesYoungHoldToRefresh(migrated: Bool) {
+		let fuelHold = stored(row(1, -10_000, "Tankstelle Beispiel", "Reservierung", month: 12, pending: true))
+		let payments = [12, 16, 20].map { row($0, -10_000, "Tankstelle Beispiel", "Kartenzahlung", month: 12) }
+		let r = imported(payments, migrated: migrated, stored: [fuelHold])
+		#expect(r.marked.isEmpty)
+		#expect(r.added.map(\.review) == [nil, nil, nil])
+		// The bank offers 90 days and no longer sends the hold.
+		let after = history([fuelHold], after: r)
+		let refreshed = late(payments.map(fresh), stored: after, from: Day(year: 2026, month: 9, day: 24))
+		#expect(refreshed.dropped == [fuelHold.id])
+		let rows = history(after, after: refreshed)
+		#expect(rows.map(\.review) == [nil, nil, nil])
+		#expect(sum(rows) == -30_000)
+	}
+
+	@Test("An open hold of 13 days ago and another payment of its amount in a file both count")
+	func importBesideOpenHold() {
+		let open = hold(10, month: 12)
+		let after = history([open], after: imported([booking()], migrated: false, stored: [open]))
+		#expect(after.map(\.review) == [nil, nil])
+		#expect(sum(after) == -100_000)
+	}
+
+	@Test("A reference that a deleted booking of the account has too replaces no old pending row, for a refresh and for a file", arguments: [false, true])
+	func referenceOfDeletedBooking(refreshed: Bool) {
+		// A standing order sends one reference every month. The user deleted the booking of October.
+		let october = stored(booking(1, month: 10, e2e: "MIETE"))
+		let november = hold(2, e2e: "MIETE")
+		let december = booking(1, e2e: "MIETE")
+		let r = merge(refreshed ? refresh([december], from: day(23)) : .file([december]), stored: [november],
+			deleted: [DeletedTransaction(october, deletedAt: now)], at: noon(23, month: 12))
+		#expect(r.booked.isEmpty && r.dropped.isEmpty)
+		#expect(r.marked.map(\.id) == [november.id])
+		#expect(r.added.map(\.review) == [.unclearBooking])
 	}
 
 	@Test("A mark of an import that the user resolved does not come back with a repeat of the import or a refresh", arguments: [false, true])
