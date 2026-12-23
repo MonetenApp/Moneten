@@ -561,7 +561,7 @@ The app SHALL write the cause of an order that it cannot build to the log withou
 
 ### Requirement: A normal refresh asks for at most 90 days
 
-The app SHALL ask in a normal refresh for the transactions since the last successful fetch of the account with an overlap of 14 days, or from its oldest pending transaction when that is earlier, and for no more than the last 90 days. The bank then needs no TAN for older transactions, and the refresh can remove a pending transaction that the bank dropped. Only when the first day that the answer covers is after the day of the last successful fetch does the account view say that older transactions may be missing.
+The app SHALL ask in a normal refresh for the transactions since the last successful fetch of the account with an overlap of 14 days, or from its oldest pending transaction when that is earlier, and for no more than the last 90 days. The bank then needs no TAN for older transactions, and the refresh can remove a pending transaction that the bank dropped. Only when the answer starts after the day of the last successful fetch does the account view say that older transactions may be missing.
 
 #### Scenario: Daily use
 
