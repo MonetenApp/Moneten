@@ -1698,7 +1698,7 @@ public class FinTSHelper {
 	/// whose first transaction details hold no transaction makes none. hbci4java reads the instructed amount only for a
 	/// return. The amount of the entry wins, or else the sum of its transactions when each has one in the same currency.
 	/// Null for an entry without one or with one that does not read in full, and null for the whole list when a document
-	/// does not read.
+	/// does not read. An entry whose booked amount hbci4java could not read fails (`readsAmount`).
 	static List<RawRow> camtOriginals(List<String> documents) {
 		List<RawRow> originals = new ArrayList<>();
 		try {
@@ -1714,15 +1714,30 @@ public class FinTSHelper {
 					.getElementsByTagNameNS("*", "Ntry");
 				for (int i = 0; i < entries.getLength(); i++) {
 					org.w3c.dom.Element entry = (org.w3c.dom.Element) entries.item(i);
+					if (!children(entry, "Amt").stream().allMatch(FinTSHelper::readsAmount)) throw new Failure("unreadable", null, "The bank sent a transaction whose amount does not read, so nothing of this account was stored.");
 					List<org.w3c.dom.Element> details = children(entry, "NtryDtls");
 					if (!details.isEmpty() && children(details.get(0), "TxDtls").isEmpty()) continue;
 					originals.add(new RawRow(instructed(entry, details), bookedAmount(entry), null, null));
 				}
 			}
+		} catch (Failure e) {
+			throw e;
 		} catch (Exception e) {
 			return null;
 		}
 		return originals;
+	}
+
+	/// Whether hbci4java read the amount of a CAMT entry. It takes the text without the white space around it, reads a text
+	/// that is no number and an empty one as 0, and does not say so. Only the raw text tells such an amount from a true zero,
+	/// which banks send for a notice or for a fee of zero (issue #666).
+	private static boolean readsAmount(org.w3c.dom.Element amount) {
+		try {
+			new BigDecimal(amount.getTextContent().trim());
+			return true;
+		} catch (NumberFormatException e) {
+			return false;
+		}
 	}
 
 	/// The amount of a CAMT entry with the sign of its `CdtDbtInd`, as hbci4java signs it, or null when it does not read.

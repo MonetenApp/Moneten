@@ -59,14 +59,18 @@ final class UnreadableAnswer {
 	/// keeps its return codes, so that a refusal in it shows the words of the bank. The error is cleared unless the bank
 	/// refused the access, ended the dialog, or reported an error of the whole message in the same answer, because then no
 	/// later order may go out in the dialog. An answer that parses and still has an error, such as the number of another
-	/// message, leaves the dialog in doubt, so it ends the dialog, and nothing of the answer counts. `raw` is null for a
-	/// message that never went out, which then failed in the app. No network, a cancel, and an error of the helper itself are
-	/// no answer either, and `SecondDialog` looks at them after the dialog.
+	/// message, leaves the dialog in doubt, so it ends the dialog, and nothing of the answer counts. A balance whose amount
+	/// is no number (`readsBalance`) fails alone, and the dialog goes on. `raw` is null for a message that never went out,
+	/// which then failed in the app. No network, a cancel, and an error of the helper itself are no answer either, and
+	/// `SecondDialog` looks at them after the dialog.
 	static void message(HBCIJob order, HBCIMsgStatus status, String raw) {
 		Exception[] errors = status.getExceptions();
 		if (marked(order.getJobResult())) return;
 		if (errors.length == 0) {
 			endOfDialog(order, status);
+			if (readsBalance(raw)) return;
+			mark(order.getJobResult(), "unreadable", null, TEXT);
+			FinTSHelper.diagnostic("FinTSHelper: the amount in the answer to " + code(order) + " does not read, shape " + shape(raw));
 			return;
 		}
 		List<Throwable> causes = new ArrayList<>();
@@ -208,6 +212,14 @@ final class UnreadableAnswer {
 			if (segment.get(1).size() > place) return segment.get(1).subList(place - 1, place + 1);
 		}
 		return null;
+	}
+
+	/// Whether the amount of the balance (HISAL) in an answer that parses is a number as a whole. hbci4java reads it up to the
+	/// first character that does not fit, so it takes "1.234,56" for 1 and "1234.56" for 1234, and does not say so (issue
+	/// #666). A number of FinTS has a decimal comma and no separator of thousands. The balance is the fifth field in every
+	/// version, and its amount comes after the mark of debit or credit.
+	private static boolean readsBalance(String raw) {
+		return segments(raw).stream().filter(s -> s.get(0).get(0).equals("HISAL")).allMatch(s -> s.get(4).get(1).strip().matches("-?[0-9]*,?[0-9]*"));
 	}
 
 	/// The diagnostic of an answer that does not read: the order, the classes of the errors, the place in the code where the
