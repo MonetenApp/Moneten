@@ -147,10 +147,10 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 	let fresh = rows.indices.filter { partners[$0] == nil && !rows[$0].isPending }
 	var bookings = try Bookings(pending: released.map { ($0, stored[$0]) }, booked: fresh.map { ($0, rows[$0]) }, checkpoint: { try checkpoint(0) })
 	let moved = MovedBookings(delivery, rows: rows, stored: stored, partners: partners, fresh: Set(fresh.filter { bookings.ofBooked[$0] == nil }))
-	if fetched {
-		bookings.addLate(pending: released.filter { stored[$0].isFetched && !delivery.covers(stored[$0].sourceBookingDate) },
-			booked: fresh.filter { moved.ofDelivered[$0] == nil }, stored: stored, rows: rows)
-	}
+	// A file or a migration covers no day, so its new booking is compared with every fetched pending row that is still open. The
+	// next refresh finds that booking stored, so only this merge can see that it is new.
+	bookings.addLate(pending: released.filter { stored[$0].isFetched && !delivery.covers(stored[$0].sourceBookingDate) },
+		booked: fresh.filter { moved.ofDelivered[$0] == nil }, stored: stored, rows: rows)
 	// An edited row counts by the day of its source, as the pairing and the drop below read it.
 	let future = Set(released.filter { !stored[$0].isFetched && stored[$0].sourceBookingDate >= today && stored[$0].review == nil })
 
@@ -839,7 +839,7 @@ struct Bookings {
 		}
 	}
 
-	/// Decides the fetched pending rows whose day a refresh does not cover, which the refresh does not drop, and the new
+	/// Decides the fetched pending rows whose day the delivery does not cover, which the merge does not drop, and the new
 	/// booked rows of any later day, as far as neither has an outcome. Without a limit of days a name proves nothing,
 	/// because a rent has the same one each month. So only a reference that no other row of the account has pairs two rows,
 	/// and all other rows that could belong together are marked, so that the amount counts once and no row disappears.
