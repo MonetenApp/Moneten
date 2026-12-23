@@ -904,7 +904,7 @@ struct PendingMatch {
 		amount = Money(minorUnits: delivered.amountMinor, currency: t.currency)
 		day = delivered.bookingDate.daysSince1970
 		iban = t.counterpartyIBAN.map(TextFolding.accountKey).flatMap { $0.isEmpty ? nil : $0 }
-		words = TextFolding.fold(delivered.name).split { !$0.isLetter && !$0.isNumber }
+		words = TextFolding.fold(TextFolding.rereadAsUTF8(delivered.name)).split { !$0.isLetter && !$0.isNumber }
 	}
 
 	init(_ d: DeletedTransaction) {

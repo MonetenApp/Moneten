@@ -80,6 +80,7 @@ final class ProbeSelfTest {
 		accountsWithoutIBAN();
 		OrdersSelfTest.run();
 		RefreshMatrix.run();
+		SmallFailuresSelfTest.run();
 		replays(dialogs);
 	}
 
@@ -853,6 +854,7 @@ final class ProbeSelfTest {
 			};
 			Replay.start(callback);
 			callback.host = FinTSHelper.Callback.server = bank.host;
+			command.put("state", state);
 			FinTSHelper.Passport.loaded = state == null ? null : FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state)).data();
 			FinTSHelper.Passport.user = MadeUpBank.USER;
 			try {

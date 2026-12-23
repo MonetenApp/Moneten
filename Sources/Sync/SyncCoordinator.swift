@@ -388,8 +388,8 @@ public final class SyncCoordinator {
 				event = .finish(Self.summary(of: fetched, for: job.request, notSaved: notSaved))
 			} catch {
 				let withState = error as? FailureWithState
-				let split = FailureWithNotices.split(error)
-				let error = withState?.failure ?? split.failure
+				let split = FailureWithNotices.split(withState?.failure ?? error)
+				let error = split.failure
 				if let withState { failedState = withState.state }
 				notices = split.notices
 				// A rejection or a block forgets the PIN also when the refresh was canceled meanwhile.

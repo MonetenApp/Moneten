@@ -32,6 +32,14 @@ final class Replay {
 	/// The bank behind every https address, once `install` ran.
 	static Bank bank;
 
+	/// A step of a connection that a check can let fail.
+	interface Step {
+		void run() throws IOException;
+	}
+
+	/// Run when a connection starts, when it takes the message, and when it gives the answer.
+	static Step connecting = () -> { }, sending = () -> { }, receiving = () -> { };
+
 	private static boolean installed;
 
 	/// Puts `bank` behind every https address of this process, and only then lets the helper connect. Java allows this once.
@@ -55,7 +63,8 @@ final class Replay {
 		}
 
 		@Override
-		public void connect() {
+		public void connect() throws IOException {
+			connecting.run();
 		}
 
 		@Override
@@ -68,7 +77,8 @@ final class Replay {
 		}
 
 		@Override
-		public OutputStream getOutputStream() {
+		public OutputStream getOutputStream() throws IOException {
+			sending.run();
 			return sent;
 		}
 
@@ -80,7 +90,9 @@ final class Replay {
 		@Override
 		public InputStream getInputStream() throws IOException {
 			String request = new String(Base64.getMimeDecoder().decode(sent.toByteArray()), StandardCharsets.ISO_8859_1);
-			return new ByteArrayInputStream(Base64.getEncoder().encode(bank.answer(request).getBytes(StandardCharsets.ISO_8859_1)));
+			byte[] answer = Base64.getEncoder().encode(bank.answer(request).getBytes(StandardCharsets.ISO_8859_1));
+			receiving.run();
+			return new ByteArrayInputStream(answer);
 		}
 	}
 

@@ -12,6 +12,15 @@ extension BankDirectory.Entry {
 	}
 }
 
+enum SavingsBanks {
+	/// The note of the dialog for the TAN medium when a savings bank lists none. The users of hbci4j/hbci4java#92 got on only
+	/// with the name "Alle Geräte", which other savings banks send in the list, and not with the name of their phone (#662).
+	static func tanMediumNote(_ media: [String], server: URL?) -> String? {
+		guard media.isEmpty, FinTSServer.isSavingsBank(server) else { return nil }
+		return String(localized: "At a Sparkasse, enter “Alle Geräte”. If the bank refuses it, enter the name of the medium that the online banking shows.")
+	}
+}
+
 extension BankLookup {
 	/// The Bankleitzahl of Frankfurter Sparkasse, which 1822direkt also gives its customers in their IBANs.
 	static let frankfurterSparkasse = "50050201"

@@ -110,6 +110,12 @@ final class MadeUpBank {
 	String refusesTAN = "";
 	/// The bank refuses the login with this number (9800).
 	int closesLogins;
+	/// The bank refuses every login with this system ID (9391).
+	String unknownSystem = "";
+	/// The numbers of the next system IDs that the bank gives, one for each request, and then again the usual one.
+	final List<String> newSystems = new ArrayList<>();
+	/// The system ID of each login.
+	final List<String> systems = new ArrayList<>();
 	/// How often the bank was asked whether the user approved.
 	int approvalQuestions;
 	/// How often a dialog asked for the bank parameters.
@@ -228,6 +234,12 @@ final class MadeUpBank {
 			a.add("HIRMS", 2, product ? "3" : "2", product ? "9078::Produkt " + PRODUCT + " nicht registriert" : "9210::Anonymer Dialog nicht unterst\u00fctzt");
 			return message(a, number, encrypted);
 		}
+		if (encrypted && codesOf(asked).contains("HKVVB")) systems.add(systemOf(asked));
+		if (!unknownSystem.isEmpty() && codesOf(asked).contains("HKVVB") && systemOf(asked).equals(unknownSystem)) {
+			a.add("HIRMG", 2, "", "9050::Die Nachricht enth\u00e4lt Fehler");
+			a.add("HIRMS", 2, "3", "9391::Kundensystem-ID ung\u00fcltig");
+			return message(a, number, encrypted);
+		}
 		boolean closed = !closes.isEmpty() && asked.stream().anyMatch(s -> Anonymizer.Message.code(s).equals(closes));
 		if (closed) closes = "";
 		a.add("HIRMG", 2, "", closed ? "9800::Dialog abgebrochen" : hangsUp ? ends.getOrDefault(++ended, "0100::Dialog beendet") : "0010::Nachricht entgegengenommen, Guten Tag Erika");
@@ -243,6 +255,15 @@ final class MadeUpBank {
 			number = "99";
 		}
 		return message(a, number, encrypted);
+	}
+
+	private static List<String> codesOf(List<List<List<String>>> asked) {
+		return asked.stream().map(Anonymizer.Message::code).toList();
+	}
+
+	/// The system ID that a login names (HKIDN).
+	private static String systemOf(List<List<List<String>>> asked) {
+		return asked.stream().filter(s -> Anonymizer.Message.code(s).equals("HKIDN")).findFirst().orElseThrow().get(3).get(0).replaceAll("\\?(.)", "$1");
 	}
 
 	/// Whether the bank does not carry out the order in `segment` now: it refuses it, or it waits for the TAN.
@@ -289,7 +310,7 @@ final class MadeUpBank {
 				}
 				if (approved && (segment.get(2).get(0).equals("0") || !segment.get(2).get(0).equals(userVersion))) accounts(a, to);
 			}
-			case "HKSYN" -> a.add("HISYN", 4, to, "SYS?:4711815");
+			case "HKSYN" -> a.add("HISYN", 4, to, "SYS?:" + (newSystems.isEmpty() ? "4711815" : newSystems.remove(0)));
 			case "HKTAN" -> tan(a, segment, to);
 			case "HKTAB" -> a.add("HITAB", 4, to, media);
 			case "HKSPA" -> {

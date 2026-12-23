@@ -185,6 +185,7 @@ struct Ask: Decodable {
 		case "tanMedium":
 			let media = media ?? []
 			challenge = media.isEmpty && FinTSServer.isApoBank(server) ? .nameTANMedium(.apoTANDevice) : .chooseTANMedium(media)
+			return secondFactor(challenge, methods: changes, note: SavingsBanks.tanMediumNote(media, server: server), server: server)
 		case "tan":
 			if let flicker {
 				guard let code = FlickerCode(hex: flicker) else { throw SyncFailure.invalidChallenge }

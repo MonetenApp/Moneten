@@ -996,6 +996,46 @@ The app SHALL store for each transaction the booking date and the value date tha
 - **WHEN** the bank reports a transaction booked on 02.11.2026 with the value date 30.10.2026
 - **THEN** the transaction details show both dates
 
+#### Scenario: Booking in December with a value date in January
+
+- **WHEN** an MT940 statement reports a transaction with the value date 02.01.2027 and the entry date 30.12.
+- **THEN** the booking date is 30.12.2026
+
+#### Scenario: Booking in January with a value date in December
+
+- **WHEN** an MT940 statement reports a transaction with the value date 30.12.2026 and the entry date 02.01.
+- **THEN** the booking date is 02.01.2027
+
+### Requirement: Name of an MT940 transaction in UTF-8
+
+The app SHALL show the letters of a name that the bank sent in UTF-8 in an MT940 statement, and change no name that mixes UTF-8 with ISO 8859-1 or holds no letter in UTF-8.
+
+#### Scenario: Name in UTF-8
+
+- **WHEN** an MT940 statement holds the name "Müller & Söhne" in UTF-8
+- **THEN** the transaction shows the name "Müller & Söhne"
+
+#### Scenario: Name with a real tilde
+
+- **WHEN** an MT940 statement holds the name "SÃO PAULO" in ISO 8859-1
+- **THEN** the transaction shows the name "SÃO PAULO"
+
+### Requirement: Counterparty of a transaction with a misread name
+
+The app SHALL treat a stored name that holds letters in UTF-8 as ISO 8859-1 characters and the same name with these letters as one counterparty when it looks for the stored version of a delivered transaction.
+
+#### Scenario: Booking of a pending transaction with a misread name
+
+- **GIVEN** a stored pending transaction of 3 November 2026 with the name "MÃ¼ller GmbH", the amount -500,00 €, the comment "Kitchen", and no IBAN
+- **WHEN** a refresh delivers a booking of 5 November 2026 with the name "Müller GmbH" and the amount -500,00 €
+- **THEN** the account holds one transaction with the name "Müller GmbH" and the comment "Kitchen"
+
+#### Scenario: Another name
+
+- **GIVEN** a stored pending transaction of 3 November 2026 with the name "MÃ¶ller GmbH", the amount -500,00 €, and no IBAN
+- **WHEN** a refresh delivers a booking of 5 November 2026 with the name "Müller GmbH" and the amount -500,00 €
+- **THEN** the booking is a new transaction
+
 ### Requirement: Split the structured purpose into fields
 
 The app SHALL take the counterparty name, the counterparty IBAN and BIC, the booking text, the end-to-end reference, the mandate reference, the creditor ID, and the purpose text from a transaction as separate fields, also when an MT940 statement delivers them as tagged text inside the purpose.
@@ -1182,6 +1222,21 @@ The app SHALL ask for the name of the apoTAN device in a text field that may sta
 - **GIVEN** a bank on another FinTS server asks for a TAN medium and lists none
 - **WHEN** the dialog opens
 - **THEN** the dialog asks for the name of the TAN medium, and "Continue" stays disabled while the field is empty
+
+### Requirement: Name of the TAN medium at a savings bank
+
+The app SHALL say in the dialog for the TAN medium that the user enters "Alle Geräte" when a bank on the FinTS servers of the savings banks lists no TAN media.
+
+#### Scenario: Savings bank without a list
+
+- **GIVEN** a Sparkasse with the FinTS address "https://banking-hs6.s-fints-pt-hs.de/fints30"
+- **WHEN** the bank asks for a TAN medium and lists none
+- **THEN** the dialog says "At a Sparkasse, enter “Alle Geräte”. If the bank refuses it, enter the name of the medium that the online banking shows."
+
+#### Scenario: Savings bank with a list
+
+- **WHEN** the same bank lists the TAN medium "Handy"
+- **THEN** the dialog does not name "Alle Geräte"
 
 ### Requirement: Fetch a credit card through its card statement
 
@@ -1559,6 +1614,42 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 - **THEN** the app stores none of the 4 transactions
 - **AND** "Savings" shows "Moneten could not read the answer of the bank."
 
+### Requirement: Keep the system ID of a failed refresh
+
+The app SHALL store a new system ID that the bank gave during a refresh, also when that refresh fails later, and change nothing else in the stored state of the access.
+
+#### Scenario: System ID that the bank no longer knows
+
+- **GIVEN** the app logs in with the system ID "4711815"
+- **WHEN** the bank refuses the login with the code 9391, gives the system ID "4711816", and the refresh fails
+- **THEN** the next refresh logs in with the system ID "4711816"
+- **AND** the TAN method and the bank parameters of the access stay
+
+#### Scenario: Failure before the bank gave a system ID
+
+- **WHEN** the bank refuses the login of a refresh with the code 9800 and gives no system ID
+- **THEN** the stored state of the access stays as it was
+
+### Requirement: Start the encrypted connection once more after a wrong tag
+
+The app SHALL connect once more when the TLS handshake with the FinTS server fails with a wrong authentication tag. The app never sends a message again that the bank may have received.
+
+#### Scenario: Wrong tag in one handshake
+
+- **GIVEN** a refresh of "Giro"
+- **WHEN** the TLS handshake for the balance request fails with "Tag mismatch", and the next handshake works
+- **THEN** the bank gets the balance request once, and "Giro" shows its new balance
+
+#### Scenario: Wrong tag in two handshakes
+
+- **WHEN** the TLS handshake for the balance request of "Giro" fails with "Tag mismatch" twice in a row
+- **THEN** the app does not connect a third time, and "Giro" shows a network error
+
+#### Scenario: Wrong tag after the handshake
+
+- **WHEN** the connection fails with "Tag mismatch" while the bank sends its answer to the balance request
+- **THEN** the app does not send the balance request again
+
 ### Requirement: Send nothing more after the bank ended the dialog
 
 The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, blocks the access, or refuses the PIN.
@@ -1609,6 +1700,20 @@ The app SHALL send no further order of a refresh and not log in again after an a
 - **WHEN** the bank answers the balance request of "Giro" with a balance without its date, the code 9800, and the text "Dialog abgebrochen"
 - **THEN** the bank gets no other order, and it sees one login
 - **AND** "Savings" shows "Moneten did not ask the bank for this account, because the connection ended before."
+
+#### Scenario: End of the dialog beside the request for a TAN
+
+- **GIVEN** a refresh of "Giro" and "Savings" in one dialog
+- **WHEN** the bank answers the transaction request of "Giro" with the text "Bitte Auftrag freigeben" for a TAN and with the code 9800
+- **THEN** the app asks the user for no TAN and no approval
+- **AND** "Giro" shows the error "Dialog abgebrochen"
+- **AND** "Savings" shows "Moneten did not ask the bank for this account, because the connection ended before."
+
+#### Scenario: End of the dialog beside the request for the TAN of the login
+
+- **WHEN** the bank answers the login of a refresh with the text "Bitte Auftrag freigeben" for a TAN and with the code 9800
+- **THEN** the app asks the user for no TAN and no approval
+- **AND** the refresh fails with the error "Dialog abgebrochen"
 
 #### Scenario: Block after a question mark
 

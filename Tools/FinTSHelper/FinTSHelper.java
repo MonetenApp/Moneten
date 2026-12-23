@@ -99,6 +99,7 @@ import org.kapott.hbci.dialog.DialogContext;
 import org.kapott.hbci.dialog.KnownReturncode;
 import org.kapott.hbci.dialog.DialogEvent;
 import org.kapott.hbci.dialog.HBCIDialogEnd;
+import org.kapott.hbci.dialog.KnownDialogTemplate;
 import org.kapott.hbci.exceptions.AbortedException;
 import org.kapott.hbci.exceptions.HBCI_Exception;
 import org.kapott.hbci.exceptions.ProcessException;
@@ -661,7 +662,7 @@ public class FinTSHelper {
 		/// because hbci4java goes on after an exception of the anonymous dialog. `failure` reads the cause.
 		@Override
 		public Comm getCommInstance() {
-			if (mayConnect) return super.getCommInstance();
+			if (mayConnect) return new Connection(this, super.getCommInstance());
 			String text = "The FinTS helper may not open a connection, because it was started without --connect. Nothing was sent to the bank.";
 			throw new AssertionError(text, new Failure("unsupported", null, text));
 		}
@@ -854,10 +855,29 @@ public class FinTSHelper {
 			}
 			if (block != null) throw block;
 			super.onDialogEvent(event, ctx);
+			if (event == DialogEvent.MSG_SENT) dropEndedChallenge(ctx);
 			if (event == DialogEvent.JOBS_CREATED && callback != null) {
 				UnreadableAnswer.skipTAN(ctx, callback.jobs.keySet());
 				callback.waitingOrders = UnreadableAnswer.waiting(ctx, callback.jobs.keySet());
 			}
+		}
+
+		/// Goes on without the challenge of a login when the bank ended the dialog or refused the access in the same answer.
+		/// hbci4java looks only for the challenge, so it would ask the user and send the TAN to a dialog that is over. Without
+		/// the repeat the login fails with the error of the answer.
+		private void dropEndedChallenge(DialogContext ctx) {
+			HBCIMsgStatus status = ctx.getMsgStatus();
+			if (!ctx.isRepeat() || ctx.getDialogInit() == null || ctx.getDialogInit().getTemplate() != KnownDialogTemplate.INIT_SCA || status == null) return;
+			if (errors(status.globStatus, status.segStatus).stream().noneMatch(SecondDialog::endsDialog)) return;
+			ctx.setRepeat(false);
+			dropChallenge();
+		}
+
+		/// Forgets a challenge that hbci4java keeps for the signature of the next message.
+		void dropChallenge() {
+			setPersistentData(KEY_PD_CHALLENGE, null);
+			setPersistentData(KEY_PD_HHDUC, null);
+			takeHHDuc();
 		}
 
 		/// Fails the setup login when a dialog of it carried the warning 3938, also when hbci4java kept the failure
@@ -1233,6 +1253,8 @@ public class FinTSHelper {
 		public void status(HBCIPassport passport, int statusTag, Object[] o) {
 			if (statusTag == STATUS_MSG_SEND || statusTag == STATUS_MSG_RAW_RECV_ENCRYPTED) send(message("alive"));
 			if (statusTag == STATUS_DIALOG_END_DONE && passport instanceof Passport p) p.open = null;
+			// The end of a dialog needs no TAN. A challenge that is left came with an answer that ended the loop over the orders.
+			if (statusTag == STATUS_DIALOG_END && passport instanceof Passport p) p.dropChallenge();
 			if (statusTag == STATUS_MSG_CREATE) endStatus = null;
 			if (statusTag == STATUS_DIALOG_END_DONE && o != null && o.length > 0 && o[0] instanceof HBCIMsgStatus s) endStatus = s;
 			if (passport instanceof Passport p) {
@@ -1792,6 +1814,7 @@ public class FinTSHelper {
 		if ("NOTPROVIDED".equals(endToEnd)) endToEnd = null;
 		if (!present(purpose) && endToEnd != null) purpose = endToEnd;
 		Konto other = l.other;
+		String name = other == null ? null : l.isCamt ? text(other.name) : Utf8Name.read(text(other.name));
 		// hbci4java reads no date from a CAMT entry that has a date and time only.
 		if (l.bdate == null && l.valuta == null) throw new Failure("unreadable", null, "The bank sent a transaction without a booking date, so nothing of this account was stored.");
 		// The deviating party of the counterparty: hbci4java keeps the ultimate debtor of a CAMT credit or the ultimate creditor
@@ -1801,7 +1824,7 @@ public class FinTSHelper {
 		return message("row",
 			"booked", day(PendingDates.booked(l, pending, Callback.server)), "value", day(l.valuta),
 			"amount", l.value.getBigDecimalValue().toPlainString(), "currency", text(l.value.getCurr()),
-			"name", DeutscheBankGroup.name(Callback.server, pending, other == null ? null : text(other.name), text(l.text), purpose),
+			"name", DeutscheBankGroup.name(Callback.server, pending, name, text(l.text), purpose),
 			"iban", other == null ? null : text(other.iban), "bic", other == null ? null : text(other.bic),
 			"purpose", purpose, "endToEnd", endToEnd, "mandate", text(present(l.mandateId) ? l.mandateId : tags.get("MREF")),
 			"creditor", text(other != null && present(other.creditorid) ? other.creditorid : tags.get("CRED")),
@@ -3123,6 +3146,7 @@ public class FinTSHelper {
 			// A cancel for older transactions that crossed a refusal of the bank ends the dialog for one of 90 days.
 			callback.takeSkip();
 			if (!callback.restarts()) {
+				if ("refresh".equals(type)) keepSystemID(command, passport);
 				HBCIRetVal refusal = oneStepRefusal(passport, e);
 				throw refusal != null ? noTanMethod(refusal, e) : e;
 			}
@@ -3138,6 +3162,27 @@ public class FinTSHelper {
 				diagnostic("FinTSHelper: closing the dialog failed: " + e.getMessage());
 			}
 		}
+	}
+
+	/// Sends the state of a refresh that failed when the bank gave a new system ID in it, or else the bank sees a new device
+	/// with each refresh that fails. hbci4java gets one when the bank no longer knows the old one (9391), and for an access
+	/// without a state. Only the system ID changes: the bank parameters, the accounts, and the TAN method can come from a
+	/// login that did not finish. "0" stands for a login without a system ID.
+	private static void keepSystemID(Map<?, ?> command, Passport passport) throws IOException {
+		String id = passport.getSysId(), stored = string(command, "state");
+		if (!present(id) || "0".equals(id)) return;
+		Passport.State before = stored == null ? null : Passport.deserialize(Base64.getDecoder().decode(stored));
+		if (before != null && id.equals(before.data().sysId)) return;
+		PassportData data = before == null ? passport.data() : before.data();
+		data.sysId = id;
+		if (before == null) {
+			// hbci4java needs the bank parameters with a system ID. The next login asks for the rest again.
+			if (data.bpd == null) return;
+			data.upd = null;
+			data.tanMethod = null;
+			data.twostepMechs = new ArrayList<>();
+		}
+		send(message("state", "data", Base64.getEncoder().encodeToString(Passport.serialize(data, before == null ? null : before.tanMedium()))));
 	}
 
 	/// The rest of a dialog after `HBCIHandler` logged in: the accounts of the setup, or the refresh, and then
