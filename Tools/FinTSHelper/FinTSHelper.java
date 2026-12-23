@@ -22,6 +22,8 @@
 // - progress, notice, banks, accounts, result, accountFailed, state, and failed.
 // It ends with status 0 after its last message, also after failed.
 //
+// It connects to a bank only with the argument --connect, which FinTSConnector passes (issue #668).
+//
 // The passport of hbci4java stays in memory. The command brings it as the bytes of the last state,
 // and the helper returns the new bytes in the state message. The state also holds the TAN medium
 // that the user chose, so that the next refresh uses it while the bank offers it.
@@ -92,6 +94,7 @@ import org.kapott.hbci.GV_Result.GVRSaldoReq;
 import org.kapott.hbci.GV_Result.GVRWPDepotList;
 import org.kapott.hbci.GV_Result.HBCIJobResult;
 import org.kapott.hbci.callback.AbstractHBCICallback;
+import org.kapott.hbci.comm.Comm;
 import org.kapott.hbci.dialog.DialogContext;
 import org.kapott.hbci.dialog.KnownReturncode;
 import org.kapott.hbci.dialog.DialogEvent;
@@ -423,6 +426,10 @@ public class FinTSHelper {
 	/// state, which hbci4java reads in its constructor, before the fields of a subclass exist.
 	static final class Passport extends HBCIPassportPinTan {
 		static PassportData loaded;
+		/// Whether this process may open a connection. Only three places set it: `main` with --connect, `run` of the probe in a terminal,
+		/// and `Replay.install`, after which https no longer leaves the process. The self-tests use the addresses of real
+		/// banks, so a run that forgets the made-up bank must not reach them (issue #668).
+		static boolean mayConnect;
 		/// The login name of the command, which replaces the user ID of the state, so that a login name that
 		/// the app sends in another form reaches the bank: a VR-Kennung in capitals, the first 16 digits of a
 		/// login name of 17 digits that an older access of a savings bank stored, or a login name without the
@@ -628,6 +635,15 @@ public class FinTSHelper {
 				if (holder != null && before.equals(key(holder).toString())) listedFor.remove(iban);
 				else listedFor.put(iban, "");
 			}
+		}
+
+		/// Every connection of hbci4java starts here, before it looks up the host. The refusal is an error and no exception,
+		/// because hbci4java goes on after an exception of the anonymous dialog. `failure` reads the cause.
+		@Override
+		public Comm getCommInstance() {
+			if (mayConnect) return super.getCommInstance();
+			String text = "The FinTS helper may not open a connection, because it was started without --connect. Nothing was sent to the bank.";
+			throw new AssertionError(text, new Failure("unsupported", null, text));
 		}
 
 		@Override
@@ -3126,6 +3142,7 @@ public class FinTSHelper {
 			SelfTest.run(java.util.Arrays.copyOfRange(args, 1, args.length));
 			return;
 		}
+		Passport.mayConnect = args.length > 0 && args[0].equals("--connect");
 		// stdout carries only the protocol. hbci4java prints to System.out when it logs before its init.
 		System.setOut(err);
 		try {

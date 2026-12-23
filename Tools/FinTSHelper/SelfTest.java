@@ -7,6 +7,11 @@ import java.io.ObjectOutputStream;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -529,6 +534,7 @@ final class SelfTest {
 		} finally {
 			HBCIUtils.done();
 		}
+		refusedConnections();
 
 		if (args.length > 0) compare(Path.of(args[0]));
 		for (String f : failures) report.println("FAILED " + f);
@@ -563,6 +569,57 @@ final class SelfTest {
 		expect("address of the bank list of the app", moved.host + " " + moved.port, "fints.beispielbank.example/fints 443");
 		expect("BIC of the bank list of the app", HBCIUtils.getBICForBLZ("12030000"), "BYLADEM1001");
 		expect("bank that the list of the app leaves out", HBCIUtils.getBankInfo("10010424"), null);
+	}
+
+	static final String NOT_ALLOWED = "The FinTS helper may not open a connection, because it was started without --connect. Nothing was sent to the bank.";
+
+	/// Without --connect no command opens a connection (issue #668), so a self-test that forgets the made-up bank never
+	/// reaches a real one. The host does not exist, and `attempts` keeps the check harmless without the guard too.
+	static void refusedConnections() {
+		for (String type : List.of("accounts", "refresh")) {
+			Map<String, Object> command = FinTSHelper.message(type, "bankCode", "12030000", "user", "erika77", "product", "TEST", "version", "0.0.0", "accounts", List.of(),
+				"bankList", "12030000=Musterbank|Berlin|BYLADEM1001|00||https://bank.invalid/fints|300|300|");
+			List<String> lines = new ArrayList<>();
+			// hbci4java asks for the PIN before its first connection.
+			FinTSHelper.Inbox.queue.addAll(List.of(Map.of("id", "1", "value", "12345"), FinTSHelper.Inbox.CANCEL));
+			List<String> attempts = attempts(() -> lines.addAll(sent(() -> {
+				try {
+					FinTSHelper.run(command);
+				} catch (Throwable e) {
+					FinTSHelper.send(FinTSHelper.failure(e));
+				}
+			})));
+			FinTSHelper.Inbox.queue.clear();
+			FinTSHelper.Passport.user = null;
+			FinTSHelper.Callback.server = null;
+			expect("connections of the command " + type + " without --connect", attempts, List.of());
+			expect("the lines of the command " + type + " without --connect", lines, List.of("{\"type\":\"ask\",\"kind\":\"pin\",\"id\":1}",
+				"{\"type\":\"failed\",\"kind\":\"unsupported\",\"text\":\"" + NOT_ALLOWED + "\"}"));
+		}
+	}
+
+	/// The addresses that `run` begins to connect to. Java asks for the proxy of an address before it looks up its name, and
+	/// gets a closed port of this Mac.
+	static List<String> attempts(Runnable run) {
+		List<String> attempts = new ArrayList<>();
+		ProxySelector before = ProxySelector.getDefault();
+		ProxySelector.setDefault(new ProxySelector() {
+			@Override
+			public List<Proxy> select(URI uri) {
+				attempts.add(uri.toString());
+				return List.of(new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 9)));
+			}
+
+			@Override
+			public void connectFailed(URI uri, SocketAddress address, IOException e) {
+			}
+		});
+		try {
+			run.run();
+		} finally {
+			ProxySelector.setDefault(before);
+		}
+		return attempts;
 	}
 
 	static GVRSaldoReq balance(String amount, String day) {

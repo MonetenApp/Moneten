@@ -1276,7 +1276,7 @@ struct FinTSConnectorTests {
 		#expect(session.events.isEmpty)
 	}
 
-	@Test("Starts the helper without the environment of the app, without a crash file, and with the proxy of macOS")
+	@Test("Starts the helper without the environment of the app, without a crash file, with the proxy of macOS, and with the right to connect")
 	func environment() async throws {
 		_ = try await connector(#"read cmd; printf '%s\n' "${HOME-none} ${TMPDIR-none}" >> "$R"; echo '{"type":"banks","banks":[]}'"#).bankDirectory()
 		#expect((try? String(contentsOf: record, encoding: .utf8)) == "none none\n")
@@ -1284,7 +1284,8 @@ struct FinTSConnectorTests {
 		#expect(arguments.contains("-XX:ErrorFile=/dev/null"))
 		#expect(arguments.contains("-Djava.net.useSystemProxies=true"))
 		#expect(arguments.contains("-XX:+DisableAttachMechanism") && arguments.contains("-Xrs"))
-		#expect(arguments.last == "FinTSHelper")
+		// Without --connect every refresh of every user fails (issue #668).
+		#expect(arguments.suffix(2) == ["FinTSHelper", "--connect"])
 	}
 
 	@Test("Reads the bank directory of the helper")

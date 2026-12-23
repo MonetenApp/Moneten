@@ -34,7 +34,7 @@ final class Replay {
 
 	private static boolean installed;
 
-	/// Puts `bank` behind every https address of this process. Java allows this once.
+	/// Puts `bank` behind every https address of this process, and only then lets the helper connect. Java allows this once.
 	static synchronized void install() {
 		if (installed) return;
 		installed = true;
@@ -44,6 +44,7 @@ final class Replay {
 				return new Connection(url);
 			}
 		});
+		FinTSHelper.Passport.mayConnect = true;
 	}
 
 	private static final class Connection extends HttpURLConnection {

@@ -249,6 +249,15 @@ Both are tools for development and support (issue #650). They live in `Tools/Fin
 - **Replay.** `Replay` runs `FinTSHelper.dialog` with an https handler in the process that answers with the recorded messages, so the helper needs no seam. It fails when the helper sends other segments than the recording has. The self-test of the probe replays each dialog of `Tools/FinTSProbeJava/Dialogs` and compares the lines of the helper with the `.lines` file next to it.
 - **The probe uses the passport of the helper**, in memory. With the passport file of hbci4java the login sent other messages than the app, so a replay did not match.
 
+### No connection without `--connect`
+
+The self-tests use the FinTS addresses of real banks, because the rules of some banks depend on the host. A runner that called them without the made-up bank reached the server of a bank (issue #668). So the helper refuses every connection by default. `Passport.getCommInstance` is the one place where hbci4java creates a connection, for the setup, the refresh, the anonymous dialog, and the probe, and it refuses before Java looks up the host.
+
+- **Who may connect.** The app starts the helper with the argument `--connect`, and the probe allows its own run after it found a terminal, because only a person may start it. `--anonymous` needs one for its input only, so its output can go to a file. A JSON command piped into the helper by hand is not enough. `Replay.install` allows connections only after its https handler is in place, and from then on no https connection leaves the process.
+- **The error.** The refusal is an `AssertionError`, because hbci4java goes on after an exception of the anonymous dialog. The app would show it as `unsupported` with its own text, and not as an error of the bank.
+- **Second layer.** The scripts start the self-tests with https sent to a closed port of the Mac.
+- **Checks.** The self-tests of the helper and of the probe try each kind of dialog without the made-up bank. `scripts/fints-helper-smoke.py` runs the bundled helper with the argument, which must reach its server on 127.0.0.1, and without it. A Swift test checks that the connector passes the argument.
+
 ### Signing
 
 `scripts/build-app.sh` builds a runtime with jlink, puts the helper into `Contents/Resources/FinTSHelper`, and signs every Mach-O file of it with the identity of the app. Only the java of the helper gets the JIT entitlement. The java also runs in the app sandbox with the network client entitlement, and sits at the top of the helper folder, because the sandbox lets it read only that folder ([ADR 0018](../../../docs/decisions/0018-sandbox-the-fints-helper.md)). The build fails when a file cannot be signed or is not signed like the app, when the java has other entitlements, or when it cannot run in its sandbox. A Developer ID build signs it with the Developer ID certificate in the Keychain ([ADR 0016](../../../docs/decisions/0016-developer-id-certificate-in-ci.md)).

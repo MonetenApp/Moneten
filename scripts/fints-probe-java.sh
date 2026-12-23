@@ -34,6 +34,7 @@ if [ "$(cat "$OUT/built" 2>/dev/null)" != "$STAMP" ]; then
 fi
 if [ "$1" = "--build-only" ]; then
 	echo "Built $OUT/FinTSProbeJava.class with $("$JDK/bin/javac" -version 2>&1)"
-	exec "$JDK/bin/java" -cp "$OUT:$CP" FinTSProbeJava --self-test Tools/FinTSProbeJava/Dialogs 2>/dev/null
+	# The self-test may not reach a bank (issue #668): the helper refuses, and the closed port is the second layer.
+	exec "$JDK/bin/java" -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -cp "$OUT:$CP" FinTSProbeJava --self-test Tools/FinTSProbeJava/Dialogs 2>/dev/null
 fi
 exec "$JDK/bin/java" -cp "$OUT:$CP" FinTSProbeJava "$@"

@@ -4,7 +4,8 @@
 # as its HTTPS proxy, and the proxy answers the CONNECT itself with a self-signed certificate for the
 # FinTS host of the bank code and never opens a connection of its own. The script answers the trust
 # request only for that certificate, so a helper that bypassed the proxy would send nothing to a
-# bank. The made-up bank answers the dialog start with 9800, and the helper must report it.
+# bank. The made-up bank answers the dialog start with 9800, and the helper must report it. A second run
+# without --connect must open no connection (issue #668).
 #   scripts/fints-helper-smoke.py <app>/Contents/Resources/FinTSHelper
 import base64, json, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, urllib.parse, zipfile
 
@@ -78,18 +79,21 @@ listener.listen()
 threading.Thread(target=bank, args=(listener, context), daemon=True).start()
 
 # The arguments of FinTSConnector.Helper.bundled, with this script as the proxy in place of the one of macOS.
-process = subprocess.Popen([os.path.join(helper, "java"), "-Djava.awt.headless=true",
+arguments = [os.path.join(helper, "java"), "-Djava.awt.headless=true",
 	"-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=%d" % listener.getsockname()[1],
-	"-XX:ErrorFile=/dev/null", "-XX:+DisableAttachMechanism", "-Xrs", "-cp", os.path.join(helper, "lib") + "/*", "FinTSHelper"],
-	stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={}, text=True)
+	"-XX:ErrorFile=/dev/null", "-XX:+DisableAttachMechanism", "-Xrs", "-cp", os.path.join(helper, "lib") + "/*", "FinTSHelper", "--connect"]
+def start(arguments):
+	return subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={}, text=True)
+process = start(arguments)
 timed_out = threading.Event()
 def stop():
 	timed_out.set(); process.kill()
 timer = threading.Timer(60, stop)
 timer.start()
-def send(line):
+def send(line, process=process):
 	process.stdin.write(json.dumps(line) + "\n"); process.stdin.flush()
-send({"type": "accounts", "bankCode": BANK_CODE, "url": "https://" + host + "/", "user": "smoketest", "product": "SMOKETEST", "version": "0.0.0"})
+command = {"type": "accounts", "bankCode": BANK_CODE, "url": "https://" + host + "/", "user": "smoketest", "product": "SMOKETEST", "version": "0.0.0"}
+send(command)
 result = None
 for line in process.stdout:
 	try:
@@ -124,3 +128,16 @@ if timed_out.is_set():
 if status != 0: fail("it ended with status %d" % status, stderr)
 if not any(e.startswith("bank: HNHBK") for e in events): fail("the made-up bank got no FinTS message", stderr)
 if not result or result.get("code") != "9800": fail("it reported %s instead of the answer 9800" % json.dumps(result), stderr)
+
+# The same command without --connect, as someone could pipe it in by hand. hbci4java asks for the PIN first.
+events.clear()
+process = start(arguments[:-1])
+timer = threading.Timer(60, process.kill)
+timer.start()
+send(command, process)
+send({"type": "answer", "id": "1", "value": "12345"}, process)
+lines = (json.loads(line) for line in process.stdout)
+refusal = next((m for m in lines if m.get("type") != "ask"), {})
+timer.cancel()
+process.kill()
+if events or "without --connect" not in refusal.get("text", ""): fail("without --connect it sent %s and did not refuse the connection" % json.dumps(refusal))

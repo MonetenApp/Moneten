@@ -371,7 +371,12 @@ public class FinTSProbeJava {
 		Recorder recorder = records == null ? null : new Recorder();
 		String pin = "";
 		UnaryOperator<String> prompt = question -> null;
-		if (!options.anonymous) {
+		if (options.anonymous) {
+			// Only a person may start the probe (issue #668). System.console also needs a terminal for the output, which may go to
+			// a file here, so this tests the input alone.
+			boolean terminal = new ProcessBuilder("/bin/test", "-t", "0").inheritIO().start().waitFor() == 0;
+			if (!terminal) throw new IllegalStateException("run the probe in a terminal: only a person may start it, so it opened no connection");
+		} else {
 			Console console = System.console();
 			if (console == null) throw new IllegalStateException("run the probe in a terminal");
 			char[] pinChars = console.readPassword("PIN: ");
@@ -380,6 +385,7 @@ public class FinTSProbeJava {
 			Out.secret(pin);
 			prompt = question -> console.readLine("%s", question);
 		}
+		FinTSHelper.Passport.mayConnect = true;
 		try {
 			if (options.anonymous) return anonymous(options, product, recorder);
 			login(options, product, pin, prompt, recorder);
