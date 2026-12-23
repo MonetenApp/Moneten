@@ -63,7 +63,7 @@ extension SchemaTests {
 		let merged = reconcile(.file(earlier), into: account, stored: [], deleted: [], rules: Categorizer(ledger: Ledger(accounts: [account])), now: now)
 		#expect(merged.added.count == 1)
 		try queue.write { db in for t in merged.added { try t.insertOld(db) } }
-		let identity = try #require(try store.loadLedger().transactions.first?.fileIdentity)
+		let identity = try #require(try queue.read { db in try String.fetchOne(db, sql: "SELECT fileIdentity FROM bankTransaction") })
 		#expect(identity.contains("3:eur"))
 		try Schema.migrator.migrate(queue)
 		let migrated = try #require(try store.loadLedger().transactions.first)

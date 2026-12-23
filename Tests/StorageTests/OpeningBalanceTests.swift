@@ -149,6 +149,23 @@ struct OpeningBalanceTests {
 		#expect(paused.initialBalanceIsSet)
 	}
 
+	@Test("The mark of an old bank balance goes into the database with the rows, and the next balance clears it")
+	func oldBankBalance() throws {
+		let store = try makeStore([giro])
+		_ = try store.merge(refresh(quarter, balance: 120_000), into: giro.id)
+		#expect(try proposal(store.loadLedger()) == nil)
+		let rent = row(0, -40_000, "Rent")
+		_ = try store.merge(.refresh(RefreshResult(balance: nil, transactions: FetchedTransactions(rows: [rent], from: today.adding(days: -14)))), into: giro.id)
+		let outdated = try store.loadLedger()
+		#expect(outdated.account(giro.id)?.bankBalanceIsOutdated == true)
+		#expect(outdated.account(giro.id)?.bankBalanceMinor == 120_000)
+		#expect(try proposal(outdated) == nil)
+		_ = try store.merge(refresh([rent], balance: 75_000), into: giro.id)
+		let current = try store.loadLedger()
+		#expect(current.account(giro.id)?.bankBalanceIsOutdated == false)
+		#expect(try proposal(current)?.difference.minorUnits == -5_000)
+	}
+
 	@Test("v21 moves a mark that a debug build kept in the state of a FinTS access into the account, once")
 	func markMovesFromState() throws {
 		let queue = try DatabaseQueue()

@@ -537,6 +537,61 @@ struct ReconcileTests {
 		#expect(ledger.proposedCalibration(of: account, today: day(10), refresh: .idle) == nil)
 	}
 
+	/// A giro account of a bank access whose booked rows meet the bank balance of 1.200,00 € on 09.11.2026.
+	var settledGiro: Account {
+		Account(position: 0, name: "Giro", kind: .giro, source: .bank, bankBalanceMinor: 120_000, bankBalanceDate: day(9).date(in: .current),
+			initialBalanceMinor: 120_000, initialBalanceIsSet: true, initialBalanceIsDerived: true)
+	}
+
+	/// Merges a refresh with `rows` on 10.11.2026 into the only account of `ledger`, and returns the difference that the
+	/// app then proposes. A nil `balance` is a refresh that brought none.
+	func difference(in ledger: inout Ledger, after rows: [Transaction], balance: Int64? = nil) throws -> Int64? {
+		let account = try #require(ledger.accounts.first)
+		let delivered = rows.map { var t = $0; t.accountID = account.id; return t }
+		ledger.apply(merge(refresh(delivered, balance: balance.map { Money(minorUnits: $0, currency: "EUR") }, balanceDate: balance.map { _ in day(10).date(in: .current) }),
+			into: account, stored: ledger.transactions, at: day(10).date(in: .current)))
+		return ledger.proposedCalibration(of: try #require(ledger.accounts.first), today: day(10), refresh: .idle)?.difference.minorUnits
+	}
+
+	@Test("A new row on the day of the bank balance without a new balance proposes no calibration, and the next balance decides",
+		arguments: [(80_000, nil), (75_000, -5_000), (120_000, 40_000)] as [(Int64, Int64?)])
+	func newRowOnTheDayOfAnOldBalance(balance: Int64, expected: Int64?) throws {
+		var ledger = Ledger(accounts: [settledGiro], transactions: [])
+		let rent = row(9, -40_000, "Rent", sourceID: "TX-9")
+		#expect(try difference(in: &ledger, after: [rent]) == nil)
+		#expect(ledger.transactions.map(\.name) == ["Rent"])
+		// A refresh that brings neither a new row nor a balance leaves the question open.
+		#expect(try difference(in: &ledger, after: [rent]) == nil)
+		#expect(try difference(in: &ledger, after: [rent], balance: balance) == expected)
+	}
+
+	@Test("A pending row that the bank books on the day of the bank balance without a new balance proposes no calibration")
+	func bookedOnTheDayOfAnOldBalance() throws {
+		var ledger = Ledger(accounts: [settledGiro], transactions: [])
+		#expect(try difference(in: &ledger, after: [row(9, -40_000, "Rent", pending: true, e2e: "E2E-9")], balance: 120_000) == nil)
+		ledger = Ledger(accounts: ledger.accounts.map { var a = $0; a.bankBalanceDate = day(9).date(in: .current); return a }, transactions: ledger.transactions)
+		#expect(try difference(in: &ledger, after: [row(9, -40_000, "Rent", e2e: "E2E-9")]) == nil)
+		#expect(ledger.transactions.map(\.isPending) == [false])
+	}
+
+	@Test("A refresh without a balance keeps a proposal when it brings no row, or only a row after the day of the bank balance")
+	func proposalSurvivesRefreshWithoutBalance() throws {
+		var ledger = Ledger(accounts: [settledGiro], transactions: [])
+		let fee = row(9, -700, "Fee", sourceID: "TX-1")
+		#expect(try difference(in: &ledger, after: [fee], balance: 120_000) == 700)
+		#expect(try difference(in: &ledger, after: []) == 700)
+		#expect(try difference(in: &ledger, after: [fee]) == 700)
+		#expect(try difference(in: &ledger, after: [fee, row(11, -4_000, "Card", sourceID: "TX-2")]) == 700)
+	}
+
+	@Test("A file with a row on the day of the bank balance still proposes a calibration")
+	func fileRowOnTheDayOfTheBankBalance() throws {
+		let giro = settledGiro
+		var ledger = Ledger(accounts: [giro], transactions: [])
+		ledger.apply(merge(.file([Transaction(accountID: giro.id, bookingDate: day(9), amountMinor: -700, name: "Fee", fileIdentity: "csv:1")]), into: giro))
+		#expect(ledger.proposedCalibration(of: try #require(ledger.account(giro.id)), today: day(10), refresh: .idle)?.difference.minorUnits == 700)
+	}
+
 	@Test("A file of older rows leaves a derived initial balance for the calibration proposal")
 	func fileImportLeavesDerivedValue() {
 		let fee = Transaction(accountID: derivedCard.id, bookingDate: day(1, month: 10), amountMinor: -700, name: "Old fee", fileIdentity: "csv:1")

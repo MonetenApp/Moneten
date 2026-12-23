@@ -414,6 +414,24 @@ The app SHALL propose a calibration when the balance that the bank reports diffe
 - **THEN** the calibration window shows 420,00 €
 - **AND** confirming it sets the initial balance to 650,00 €
 
+### Requirement: No calibration from an old bank balance
+
+The app SHALL make no proposal after a refresh that brings no balance and changes the booked transactions up to the day of the stored bank balance, until a refresh brings a balance. The stored bank balance does not tell whether it holds these transactions.
+
+#### Scenario: New transaction on the day of an old balance
+
+- **GIVEN** the bank reported 1.200,00 € for 09.11.2026, and the initial balance plus the booked transactions up to that day is 1.200,00 €
+- **WHEN** a refresh on 10.11.2026 brings a new booked transaction of -400,00 € on 09.11.2026 and no balance
+- **THEN** the app makes no proposal
+- **AND** after a refresh that brings the balance 800,00 €, the app makes no proposal
+- **AND** after a refresh that brings the balance 750,00 € instead, the app proposes to calibrate the account by -50,00 €
+
+#### Scenario: Refresh without a balance and without a new transaction
+
+- **GIVEN** the app proposes to calibrate the account by 7,00 €
+- **WHEN** a refresh ends that brings no balance and no new transaction
+- **THEN** the app still proposes to calibrate the account by 7,00 €
+
 ### Requirement: Bar chart of a category
 
 The app SHALL draw the sum of a category for each month, each quarter, or each year as a bar chart, with the switch "Monthly view", "Quarterly view", and "Yearly view". A sum above zero is drawn upward and a sum below zero downward. For a category group, a bar is the sum of all categories below the group.
