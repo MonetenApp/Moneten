@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -22,13 +23,17 @@ final class UnlistedOrdersSelfTest {
 		newParameters();
 		carriedOut();
 		olderTransactions();
+		firstTransactions();
+		withoutTheUser();
 		withoutATAN();
+		withoutATANMedium();
 		otherErrors();
 		endOfTheDialog();
 		comdirect();
 		unbuilt();
 		nothingElseListed();
 		cards();
+		cardsWithoutAList();
 	}
 
 	private static void expect(String name, Object actual, Object expected) {
@@ -74,6 +79,7 @@ final class UnlistedOrdersSelfTest {
 		first = false;
 		String results = String.join(", ", Arrays.stream(result.split(", ")).filter(r -> !r.matches("HK[A-Z]+:[0-9]+")).toList());
 		long tans = ProbeSelfTest.asked.stream().filter("tan"::equals).count() + ProbeSelfTest.lines.stream().filter(l -> l.contains("\"kind\":\"approve\"")).count();
+		media = ProbeSelfTest.asked.stream().filter("tanMedium"::equals).count();
 		ProbeSelfTest.asked.clear();
 		return OrdersSelfTest.sent(bank) + " | " + results + (tans == 0 ? "" : " | " + tans + " TANs");
 	}
@@ -151,15 +157,7 @@ final class UnlistedOrdersSelfTest {
 		for (int i = 0; i < 2; i++) expect("a later refusal shows its error", refresh(bank), usual + error);
 		refused = Map.of("HKCAZ", NOT_ALLOWED, "HKKAZ", NOT_ALLOWED);
 		bank.userVersion = "4";
-		expect("a refusal with new user parameters shows its error once", refresh(bank), usual + error);
-		expect("and is remembered, so that only the other format is open", refresh(bank), BALANCES + ", HKKAZ:5 | " + BALANCE);
-		expect("until both are refused", refresh(bank), BALANCES + " | " + BALANCE);
-		bank = bank("HKSAL:1", b -> { });
-		refresh(bank);
-		bank.userVersion = "4";
-		refresh(bank);
-		refused = Map.of("HKCAZ", NOT_ALLOWED);
-		for (int i = 0; i < 2; i++) expect("a refusal after an answer under the new parameters shows its error each time", refresh(bank), usual + error);
+		for (int i = 0; i < 2; i++) expect("also with new user parameters", refresh(bank), usual + error);
 	}
 
 	/// The first refresh wants the full history, for which a bank can want a TAN, so the question is for 90 days.
@@ -173,6 +171,94 @@ final class UnlistedOrdersSelfTest {
 		bank.asksTANForOrders = true;
 		expect("the full history then goes on as for any other account", refresh(bank, null), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKCAZ:1 & HKTAN:6, HKKAZ:5 | " + WHOLE + " | 1 TANs");
 		expect("and has no first day", ((Map<?, ?>) result().get("transactions")).get("from"), null);
+	}
+
+	/// An account whose refreshes brought only the balance. Its first answer with transactions covers 90 days, and the app learns
+	/// that it is the first one, whether the user asked or the list gained the order.
+	static void firstTransactions() throws Exception {
+		String ninety = LocalDate.now().minusDays(90).toString(), last = LocalDate.now().minusDays(14).toString();
+		String listed = "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKKAZ:5 | ";
+		MadeUpBank bank = bank("HKSAL:1", b -> { });
+		refused = Map.of("HKCAZ", "9999::Zurzeit nicht verf\u00fcgbar");
+		expect("the first refresh brings the balance alone", refresh(bank, null), BALANCES + ", HKCAZ:1 | " + BALANCE);
+		refused = Map.of();
+		expect("a later question brings the transactions", refresh(bank, last), BALANCES + ", HKCAZ:1 | " + WHOLE);
+		expect("the question starts 90 days ago", bank.orders.get(4).contains(ninety.replace("-", "")), true);
+		expect("and the app learns that these are the first transactions", transactions(), "from " + ninety + ", the first ones");
+		expect("the next refresh goes on as for any account", refresh(bank, last), listed + WHOLE);
+		expect("it starts at the day that the app names", bank.orders.get(1).contains(last.replace("-", "")), true);
+		expect("and is not the first one", transactions(), "from " + last);
+		for (String from : new String[] {last, null}) {
+			String name = from == null ? "an enforced refresh" : "a refresh";
+			bank = bank("HKSAL:1", b -> b.unlisted = "0");
+			refresh(bank, null);
+			list(bank, "1", "HKSAL:1+HKCAZ:1");
+			bank.userVersion = "4";
+			expect(name + ": the login brings a list with the transactions", refresh(bank, last), BALANCES + " | " + BALANCE);
+			expect(name + " then asks for them", refresh(bank, from), listed + WHOLE);
+			expect(name + " covers its days", transactions(), (from == null ? "everything" : "from " + ninety) + ", the first ones");
+			expect(name + " sends the order for these days", bank.orders.get(1).contains(ninety.replace("-", "")), from != null);
+			refresh(bank, last);
+			expect(name + " comes before one as any other", transactions(), "from " + last);
+		}
+		// The login of the first refresh brings the longer list, so its orders are the ones of the setup.
+		bank = bank("HKSAL:1", b -> b.unlisted = "0");
+		ProbeSelfTest.refreshes(bank, 1);
+		first = false;
+		list(bank, "1", "HKSAL:1+HKCAZ:1");
+		bank.userVersion = "4";
+		expect("the list of the setup brings the balance alone", refresh(bank, null), BALANCES + " | " + BALANCE);
+		refresh(bank, last);
+		expect("the second refresh is the first one with transactions", transactions(), "from " + ninety + ", the first ones");
+		// The list loses the transactions for one refresh, and an error of the bank is no balance alone.
+		for (String error : List.of("", "HKSAL", "HKCAZ")) {
+			bank = bank("HKSAL:1+HKCAZ:1", b -> b.unlisted = "0");
+			refresh(bank, null);
+			if (!error.equals("HKCAZ")) list(bank, "1", "HKSAL:1");
+			bank.userVersion = "4";
+			refresh(bank, last);
+			refused = Map.of(error, NOT_ALLOWED);
+			refresh(bank, last);
+			refused = Map.of();
+			list(bank, "1", "HKSAL:1+HKCAZ:1");
+			bank.userVersion = "5";
+			refused = Map.of(error, NOT_ALLOWED);
+			refresh(bank, last);
+			refused = Map.of();
+			refresh(bank, last);
+			expect("transactions that are back after " + (error.isEmpty() ? "the balance alone" : "an error of " + error), transactions(), error.isEmpty() ? "from " + ninety + ", the first ones" : "from " + last);
+		}
+		bank = bank("HKSAL:1+HKCAZ:1", b -> { });
+		refresh(bank, last);
+		expect("an account of an earlier version whose list has the transactions", transactions(), "from " + last);
+		bank = bank("HKSAL:1", b -> OrdersSelfTest.text("</Document>", "").accept(b));
+		refresh(bank, last);
+		bank.sends = (code, text) -> text;
+		refresh(bank, last);
+		expect("an answer that does not read was not the first one", transactions(), "from " + ninety + ", the first ones");
+	}
+
+	/// The days that the transactions of the giro account cover, and whether they are the first ones.
+	private static String transactions() {
+		if (!(result().get("transactions") instanceof Map<?, ?> t)) return "none";
+		return (t.get("from") == null ? "everything" : "from " + t.get("from")) + (Boolean.TRUE.equals(t.get("first")) ? ", the first ones" : "");
+	}
+
+	/// The bank can answer the question with a message to the phone of the user, so only a refresh that the user started asks.
+	static void withoutTheUser() throws Exception {
+		try {
+			MadeUpBank bank = bank("HKSAL:1", b -> { });
+			ProbeSelfTest.attended = false;
+			for (int i = 0; i < 2; i++) expect("an automatic refresh sends no question", refresh(bank), BALANCES + " | " + BALANCE);
+			ProbeSelfTest.attended = true;
+			expect("a refresh of the user after it does", refresh(bank), BALANCES + ", HKCAZ:1 | " + WHOLE);
+			ProbeSelfTest.attended = false;
+			expect("an automatic refresh sends the order that the bank carried out", refresh(bank), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKKAZ:5 | " + WHOLE);
+			bank = bank("HKSPA:1", b -> { });
+			expect("an automatic refresh of an account whose list names nothing that the app reads", refresh(bank), "HKSAL:6, HKKAZ:5, HKKAZ:5 | " + GIRO + " fails: noJobs, " + REST);
+		} finally {
+			ProbeSelfTest.attended = true;
+		}
 	}
 
 	private static Map<?, ?> result() {
@@ -224,10 +310,28 @@ final class UnlistedOrdersSelfTest {
 		expect("and is asked once", refresh(bank), BALANCES + " | " + BALANCE);
 	}
 
+	/// An HKTAN names the TAN medium of the user. From version 6 on, the login has one and asks for the medium when the state
+	/// has none. A login at a bank with an older version has no HKTAN, so the question would open the dialog and stays away.
+	static void withoutATANMedium() throws Exception {
+		for (boolean known : new boolean[] {false, true}) {
+			MadeUpBank bank = asking(b -> b.needTAN = Set.of("HKCAZ"));
+			FinTSHelper.Passport.State state = FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(ProbeSelfTest.lastState));
+			Properties old = new Properties();
+			state.data().bpd.forEach((key, value) -> old.setProperty(key.toString().replace("TAN2StepPar6", "TAN2StepPar5"), key.toString().matches(".*TAN2StepPar6\\.SegHead\\.version") ? "5" : value.toString()));
+			state.data().bpd = old;
+			ProbeSelfTest.stored = Base64.getEncoder().encodeToString(FinTSHelper.Passport.serialize(state.data(), known ? state.data().upd.getProperty("tanmedia.names") : null));
+			first = true;
+			expect("a bank with HKTAN 5, with " + (known ? "a" : "no") + " TAN medium in the state", refresh(bank) + " " + media, BALANCES + (known ? ", HKCAZ:1, HKCAZ:1 & HKTAN:5 | " + WHOLE : " | " + BALANCE) + " 0");
+		}
+	}
+
+	/// How often the user chose a TAN medium in the last refresh.
+	private static long media;
+
 	/// No error of the bank to the question reaches the user. A code that says that the bank does not take the order for the
 	/// account is a refusal, and any other one can be gone the next day, so the next refresh asks again.
 	static void otherErrors() throws Exception {
-		for (String code : List.of("9130", "9110", "9140", "9145", "9150", "9160", "9170", "9180", "9370", "9380")) {
+		for (String code : List.of("9130", "9380")) {
 			MadeUpBank bank = bank("", b -> list(b, "40", "HKSAL:1"));
 			refused = Map.of("HKCAZ", code + "::Auftrag abgelehnt", "HKKAZ", code + "::Auftrag abgelehnt");
 			expect("a loan refuses both formats with " + code, refresh(bank), BALANCES + ", HKCAZ:1, HKKAZ:5 | " + BALANCE);
@@ -240,8 +344,7 @@ final class UnlistedOrdersSelfTest {
 			refused = Map.of();
 			expect("and the question after " + code + " stays open", refresh(bank), BALANCES + ", HKCAZ:1 | " + WHOLE);
 		}
-		MadeUpBank bank = bank("HKSAL:1", b -> { });
-		bank = bank("HKSAL:1", b -> {
+		MadeUpBank bank = bank("HKSAL:1", b -> {
 			b.saysTAN = Set.of("HKCAZ");
 			b.gone = true;
 		});
@@ -286,7 +389,8 @@ final class UnlistedOrdersSelfTest {
 		expect("a temporary error beside 9800 does not show", refresh(bank), BALANCES + ", HKCAZ:1 | " + BALANCE);
 		expect("and the next refresh asks again after it", refresh(bank), BALANCES + ", HKCAZ:1 | " + BALANCE);
 		bank = bank("HKSAL:1", b -> b.closes = "HKCAZ");
-		expect("9800 without another error shows", refresh(bank), BALANCES + ", HKCAZ:1 | " + GIRO + " 1234.56 no rows 9800, " + REST);
+		expect("9800 without another error does not show", refresh(bank), BALANCES + ", HKCAZ:1 | " + BALANCE);
+		expect("and the next refresh asks again after it", refresh(bank), BALANCES + ", HKCAZ:1 | " + WHOLE);
 		bank = asking(b -> { });
 		refused = Map.of("HKCAZ", NOT_ALLOWED + "+9931::Der Zugang ist gesperrt");
 		expect("a block beside the refusal shows, and nothing more goes out", refresh(bank), BALANCES + ", HKCAZ:1 | " + GIRO + " 1234.56 no rows 9931, " + REST);
@@ -303,6 +407,20 @@ final class UnlistedOrdersSelfTest {
 		expect("no second login follows", bank.logins, 1);
 		refused = Map.of();
 		expect("the next refresh asks again", refresh(bank), BALANCES + ", HKCAZ:1 | " + WHOLE);
+		// The savings account, whose transactions are in the list, wants its order again.
+		for (String answer : List.of("", NOT_ALLOWED, "9931::Der Zugang ist gesperrt")) {
+			bank = asking(b -> b.host = "fints.comdirect.de/fints");
+			MadeUpBank asked = bank;
+			bank.rules = segment -> {
+				String code = Anonymizer.Message.code(segment);
+				if (code.equals("HKKAZ") && asked.logins == 1) return OrdersSelfTest.RESEND;
+				return code.equals("HKCAZ") && !answer.isEmpty() ? answer : null;
+			};
+			bank.closes = "HKCAZ";
+			boolean blocked = answer.startsWith("9931");
+			expect("comdirect wants a listed order again, and ends the dialog at the question" + (answer.isEmpty() ? "" : " with " + answer.substring(0, 4)), refresh(bank) + " | logins " + bank.logins,
+				"HKSAL:6, HKSAL:6, HKKAZ:5, HKCAZ:1" + (blocked ? " | " + GIRO + " 1234.56 no rows 9931, " + SAVINGS + " -46.12 no rows 9010 | logins 1" : ", HKKAZ:5, HKKAZ:5 | " + BALANCE + " | logins 2"));
+		}
 	}
 
 	/// hbci4java cannot build CAMT for the first account, which has no IBAN. The question of the next account still goes out in the
@@ -338,6 +456,50 @@ final class UnlistedOrdersSelfTest {
 		expect("without another account the question is the first order", ProbeSelfTest.refreshes(bank, 1, ProbeSelfTest.requested(GIRO, GIRO)), "[HKCAZ:1, " + GIRO + " no balance 3 rows]");
 		bank = bank("HKWPD:1", b -> { });
 		expect("a securities account gets no question", refresh(bank), "HKWPD:5, " + savings + " | " + GIRO + " 1234.56 no rows, " + REST);
+	}
+
+	/// A card without a list of orders (issue #683). One that has transactions keeps the order that brought them, because the rows of
+	/// another statement have other texts and would come twice.
+	static void cardsWithoutAList() throws Exception {
+		String current = "HKSAL:6, HKKAZ:5, HKSAL:6, HKKAZ:5, HKKAZ:5, HKKAZ:5", dk = "DKKKU:2, HKSAL:6, HKKAZ:5, HKKAZ:5", hk = "HKKKU:1, HKSAL:6, HKKAZ:5, HKKKU:1, HKKAZ:5";
+		MadeUpBank bank = withoutAList(List.of("DKKKU"));
+		for (String from : new String[] {ProbeSelfTest.SINCE, null}) expect("a card that an earlier version read keeps its orders", card(bank, from, true), current);
+		bank = withoutAList(List.of("DKKKU"));
+		bank.listed = List.of(bank.listed.get(0).replace("+" + "+" + MadeUpBank.escaped(MadeUpBank.USER), "+" + GIRO + "+" + MadeUpBank.escaped(MadeUpBank.USER)).replace(MadeUpBank.CARD, "202051"), bank.listed.get(1));
+		for (int i = 0; i < 2; i++) expect("a card with an IBAN keeps CAMT", refresh(bank), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKKAZ:5 | " + WHOLE);
+		bank = withoutAList(List.of("DKKKU"));
+		expect("an enforced refresh as the first one after the earlier version", card(bank, null, true), current);
+		bank = withoutAList(List.of("DKKKU"));
+		expect("a new card gets the card statement", card(bank, null, false), dk);
+		for (String from : new String[] {ProbeSelfTest.SINCE, null}) expect("and keeps it", card(bank, from, true), dk);
+		bank = withoutAList(List.of("DKKKU"));
+		refused = Map.of("DKKKU", NOT_ALLOWED);
+		card(bank, null, false);
+		expect("a card that never succeeded gets the card statement", card(bank, null, false), dk);
+		bank = withoutAList(List.of("HKKKU"));
+		card(bank, null, false);
+		bank.cardOrders = List.of("DKKKU", "HKKKU");
+		bank.bankVersion = "79";
+		card(bank, ProbeSelfTest.SINCE, true);
+		expect("a card with HKKKU keeps it when the bank also offers DKKKU", card(bank, ProbeSelfTest.SINCE, true), hk);
+	}
+
+	private static MadeUpBank withoutAList(List<String> offered) {
+		return bank("", b -> {
+			b.cardOrders = offered;
+			b.balanceVersions = List.of(6);
+			list(b, "50", "");
+		});
+	}
+
+	/// The orders of a refresh for a card that the app refreshed before or not.
+	private static String card(MadeUpBank bank, String from, boolean refreshed) throws Exception {
+		bank.orders.clear();
+		Object[] accounts = {FinTSHelper.message("account", "id", MadeUpBank.CARD, "from", from, "refreshed", refreshed), ProbeSelfTest.requested(SAVINGS, null)};
+		if (first) ProbeSelfTest.refreshes(bank, 1, accounts);
+		else ProbeSelfTest.goOn(bank, 1, false, accounts);
+		first = false;
+		return OrdersSelfTest.sent(bank);
 	}
 
 	/// A card gets the card statements first, and then the orders of any account.

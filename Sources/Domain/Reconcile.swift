@@ -266,9 +266,11 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 	// A balance whose transactions failed would set the value without the rows that the next refresh brings.
 	var rowsFailed = false
 	var balanceArrived = false
+	var bringsFirst = false
 	var a = account
 	if case let .refresh(result) = delivery {
 		rowsFailed = result.transactionFailure != nil
+		bringsFirst = result.bringsFirstTransactions
 		// The mark goes into the same write as the rows, so a failed merge changes neither.
 		a.missesOlderTransactions = result.missesOlder(after: account.missesOlderTransactions)
 		if let balance = result.balance, balance.currency == account.currency {
@@ -300,10 +302,11 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 		}
 		if balanceArrived || a != account { r.account = a }
 	}
-	if !rowsFailed, (a.derivesInitialBalance && balanceArrived) || a.followsBankBalance && passesManualRow(of: all, from: account, to: a) {
+	if !rowsFailed, (a.derivesInitialBalance && balanceArrived) || a.followsBankBalance && (bringsFirst || passesManualRow(of: all, from: account, to: a)) {
 		// The first refresh with a balance derives the initial balance. A new day of the bank balance that passes a
 		// manual row sets a derived one by the same rule, whether the bank booked the row or not: the fresh bank
-		// balance is the truth, so this also takes in a difference that an older bank row left. A row of the bank
+		// balance is the truth, so this also takes in a difference that an older bank row left. The first transactions after
+		// refreshes with the balance alone set a derived one too, because it stands for all of them until then. A row of the bank
 		// alone leaves the value for the calibration proposal. Dropped and marked rows are pending and do not count.
 		let changed = Dictionary(uniqueKeysWithValues: (r.booked + r.updated).map { ($0.id, $0) })
 		if !a.deriveInitialBalance(from: all.map { changed[$0.id] ?? $0 } + r.added) { r.refusal = InitialBalanceTooLarge(accountName: account.name) }

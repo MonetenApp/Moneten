@@ -259,10 +259,12 @@ final class SecondDialog {
 	}
 
 	/// Whether a second login is right after the first dialog. A refused access must never get one more login, and a user
-	/// who canceled or did not approve must not get one more challenge.
+	/// who canceled or did not approve must not get one more challenge. A bank that only ends the dialog (9800) at a question for
+	/// unlisted transactions refuses nothing that the user asked for, so the listed orders still go out again.
 	private static boolean allowed(HBCIPassport passport, FinTSHelper.Callback callback, HBCIExecStatus status) {
 		if (passport instanceof FinTSHelper.Passport p && p.block != null || callback.rejectedPIN != null || FinTSHelper.Inbox.canceled || ended(end(status))) return false;
-		return messages(status).stream().noneMatch(m -> refused(m.globStatus, m.segStatus));
+		return messages(status).stream().noneMatch(m -> UnlistedOrders.asked(callback, m) ? FinTSHelper.errors(m.globStatus, m.segStatus).stream().anyMatch(r -> !"9800".equals(r.code) && refuses(r))
+			: refused(m.globStatus, m.segStatus));
 	}
 
 	/// Whether a dialog ended without an answer of the bank: no network, a cancel or another choice of the user, or an
@@ -282,7 +284,11 @@ final class SecondDialog {
 	/// read: an end of the dialog (`endsDialog`), or any other urgent error, such as a refused TAN. A new login could ask for
 	/// one more TAN, and an answer that does not read leaves open what else the bank refused.
 	static boolean refused(HBCIStatus... statuses) {
-		return FinTSHelper.errors(statuses).stream().anyMatch(r -> endsDialog(r) || FinTSHelper.URGENT.contains(r.code));
+		return FinTSHelper.errors(statuses).stream().anyMatch(SecondDialog::refuses);
+	}
+
+	private static boolean refuses(HBCIRetVal r) {
+		return endsDialog(r) || FinTSHelper.URGENT.contains(r.code);
 	}
 
 	/// The name of the job in `slot` of FinTSHelper.Jobs (the balance, the transactions, the card statement, the holdings)

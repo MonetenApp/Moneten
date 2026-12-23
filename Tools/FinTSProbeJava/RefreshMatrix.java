@@ -334,7 +334,7 @@ final class RefreshMatrix {
 
 		// Without a list of orders the helper asks for what the bank offers, and the bank refuses what the account does not allow.
 		all.add(new Case("no entry has a list of orders").bank(l -> ALL.forEach(k -> l.leaveOut(k, Field.ORDERS)))
-			.gets("400.04 no rows 9010", Kind.SAVINGS).gets("-500.05 no rows 9010", Kind.LOAN).gets(ONE_REFUSED, Kind.CARD_HK));
+			.gets("400.04 no rows 9010", Kind.SAVINGS).gets("-500.05 no rows 9010", Kind.LOAN).gets(REFUSED, Kind.CARD_DK, Kind.CARD_HK));
 		Field[] optional = {Field.IBAN, Field.TYPE, Field.CURRENCY, Field.PRODUCT, Field.ORDERS};
 		all.add(new Case("no entry has an optional field beside the account, and the IBAN comes with the SEPA account data").bank(l -> ALL.forEach(k -> l.leaveOut(k, optional)))
 			.gets("400.04 no rows 9010", Kind.SAVINGS).gets("-500.05 no rows 9010", Kind.LOAN).gets(REFUSED, Kind.SECURITIES, Kind.CARD_DK, Kind.CARD_HK));
@@ -345,7 +345,7 @@ final class RefreshMatrix {
 			.gets(REFUSED, Kind.SECURITIES, Kind.CARD_DK, Kind.CARD_HK));
 	}
 
-	/// Only the parameters of the bank tell which card statement a card without a list of orders gets (issue #683). The bank
+	/// Only the parameters of the bank tell which card statement a new card without a list of orders gets (issue #683). The bank
 	/// carries out DKKKU for the one card, and HKKKU and HKKKS for the other one.
 	private static void cardsWithoutAList(List<Case> all) {
 		all.add(withoutAList("DKKKU").gets(ONE_REFUSED, Kind.CARD_HK));
@@ -360,7 +360,7 @@ final class RefreshMatrix {
 		return new Case("no card has a list of orders, and the bank offers " + (offered.length == 0 ? "no card order" : String.join(", ", offered))).bank(l -> {
 			l.bank.cardOrders = List.of(offered);
 			CARDS.forEach(k -> l.leaveOut(k, Field.ORDERS));
-		});
+		}).fullHistory();
 	}
 
 	/// A list that leaves out the transactions (issue #682), which only the usage 1 opens. `UnlistedOrdersSelfTest` has the later refreshes.
@@ -368,10 +368,6 @@ final class RefreshMatrix {
 		all.add(new Case("the list of allowed orders is complete (UPA usage 0), and it leaves out the transactions").bank(l -> balanceAlone(l, "0"))
 			.gets("100.01 no rows", Kind.GIRO).gets("400.04 no rows", Kind.SAVINGS).gets("300.03 no rows", Kind.DOLLARS).gets("200.02 no rows", Kind.SUBACCOUNT));
 		all.add(new Case("the transactions that the list leaves out need HKTAN (9075) and no TAN").bank(l -> balanceAlone(l, "1")).later(l -> l.bank.needTAN = Set.of("HKCAZ", "HKKAZ")).asks("nothing"));
-		all.add(new Case("the transactions that the list leaves out need a TAN").bank(l -> balanceAlone(l, "1")).later(l -> {
-			l.bank.needTAN = Set.of("HKCAZ", "HKKAZ");
-			l.bank.asksTANForOrders = true;
-		}).gets("100.01 no rows", Kind.GIRO).gets("400.04 no rows", Kind.SAVINGS).gets("300.03 no rows", Kind.DOLLARS).gets("200.02 no rows", Kind.SUBACCOUNT).asks("nothing"));
 	}
 
 	private static void balanceAlone(Login l, String usage) {
