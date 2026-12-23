@@ -30,6 +30,7 @@ scripts/perf-check.sh                              # UI performance scenarios in
 scripts/perf-check.sh switching 3                  # sidebar switches on 100,000 transactions, three rounds; not on CI
 scripts/check-alerts.sh                            # OK closes an alert of the main window for good, after scripts/build-app.sh debug; shows a window
 scripts/fints-probe-java.sh --build-only           # compiles the hbci4java probe and runs its self-test, as CI does
+scripts/record-banks.py --list                     # the banks whose parameters the owner records; with a folder it contacts them, so only the owner runs that
 scripts/update-test-feed.sh DIR 0.1.2:204 0.1.3:205   # a test feed signed with the test update key, for a Debug build with MONETEN_FEED_URL
 
 python3 scripts/check-docs.py                      # links, paths, data-model names, ADR index
