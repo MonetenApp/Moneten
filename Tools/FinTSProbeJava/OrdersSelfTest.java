@@ -34,6 +34,7 @@ final class OrdersSelfTest {
 		consorsbank();
 		fullHistory();
 		offeredDays();
+		daysOfLaterDialogs();
 		nationalNumber();
 		olderState();
 		unreadableAnswers();
@@ -278,6 +279,32 @@ final class OrdersSelfTest {
 			// Such a bank gives new parameters only in the login, after the order was built.
 			expect(order + " covers no more days than new parameters offer", days(shorter, account, 74), "order 74 from 30");
 		}
+	}
+
+	/// An order that goes out in the second dialog keeps the day of its order, also after midnight. After a change of the TAN
+	/// method there, each complete answer keeps the days that it covers.
+	static void daysOfLaterDialogs() throws Exception {
+		MadeUpBank second = usual();
+		second.days = "30";
+		second.misnumbers = "HKSAL";
+		expect("an order of the second dialog after midnight covers the day that it asked for", overMidnight(second, GIRO) + " logins " + second.logins, "order 30 from 30 logins 6");
+
+		MadeUpBank changed = ProbeSelfTest.bankOf(b -> {
+			b.otherMethod = "931";
+			b.saysTAN = Set.of("HKKAZ");
+			b.days = "30";
+		});
+		LocalDate today = LocalDate.now();
+		Object[] accounts = {FinTSHelper.message("account", "id", GIRO, "from", today.minusDays(24).toString()), FinTSHelper.message("account", "id", SAVINGS, "from", today.minusDays(74).toString())};
+		String result = broken(changed, b -> {
+			b.misnumbers = "HKSAL";
+			b.asksTANForOrders = true;
+			ProbeSelfTest.switches.add("931");
+		}, accounts);
+		expect("a change of the TAN method after a complete answer of the second dialog", result, GIRO + " no balance 3 rows unreadable, " + SAVINGS + WHOLE.get(SAVINGS) + " | logins 3 approvals 3");
+		expect("sends the complete one once", sent(changed), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5 & HKTAN:6, HKKAZ:5 & HKTAN:6, HKKAZ:5 & HKTAN:6");
+		expect("each answer covers the days of its own order", ProbeSelfTest.lines.stream().filter(l -> l.startsWith("{\"type\":\"result\"")).map(l -> (Map<?, ?>) ((Map<?, ?>) FinTSHelper.Json.parse(l)).get("transactions"))
+			.map(t -> ChronoUnit.DAYS.between(LocalDate.parse(t.get("from").toString()), today)).toList(), "[24, 30]");
 	}
 
 	/// The first day of the last order for transactions, and the one that the result names for the app, each as the number
