@@ -1049,7 +1049,7 @@ The app SHALL treat a new booked transaction of a file or a migration like a new
 
 ### Requirement: Comment of an imported booking
 
-The app SHALL keep the comment of the imported row when a booked transaction of a file or a migration replaces a pending transaction. When both have a comment, the comment in the app comes first and the comment of the import follows on a new line. When one comment contains the other, the app keeps only the longer one.
+The app SHALL keep the comment of the imported row when a booked transaction of a file or a migration replaces a pending transaction. When both have a comment, the comment in the app stays as it is, and each line of the imported comment that it does not have yet follows on a new line. Blank lines and spaces at the ends of a line do not count.
 
 #### Scenario: Only the import has a comment
 
@@ -1065,11 +1065,17 @@ The app SHALL keep the comment of the imported row when a booked transaction of 
 - **THEN** the booked transaction has the comment "Trip" and, on the next line, "Tax 2026"
 - **AND** a second import of the file changes nothing
 
-#### Scenario: One comment contains the other
+#### Scenario: The comments share a line
 
-- **GIVEN** the pending transaction of the scenario "Only the import has a comment" has the comment "Trip, Tax 2026"
+- **GIVEN** the pending transaction of the scenario "Only the import has a comment" has a comment with the lines "Trip" and "Tax 2026"
 - **WHEN** the user imports the same file
-- **THEN** the booked transaction has the comment "Trip, Tax 2026"
+- **THEN** the comment of the booked transaction still has only the lines "Trip" and "Tax 2026"
+
+#### Scenario: One comment is a part of the other
+
+- **GIVEN** the pending transaction of the scenario "Only the import has a comment" has the comment "Tax"
+- **WHEN** the user imports the same file with the comment "Taxi to the airport"
+- **THEN** the booked transaction has the comment "Tax" and, on the next line, "Taxi to the airport"
 
 #### Scenario: Comment on the booking of an old pending transaction
 

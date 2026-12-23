@@ -34,14 +34,24 @@ extension ReconcileTests {
 		#expect(r.booked.map(\.categoryID) == [taxes.id])
 	}
 
-	@Test("Two comments stay on two lines, one that contains the other stands alone, and a second import adds nothing",
+	@Test("The lines of the import that the comment in the app lacks follow it, and a second import adds nothing",
 		arguments: BookingGap.allCases, [false, true])
 	func importedCommentJoins(gap: BookingGap, migrated: Bool) {
 		let cases: [(own: String?, imported: String?, result: String?)] = [
 			("Trip", "Tax 2026", "Trip\nTax 2026"),
 			("Trip", "Trip", "Trip"),
-			("Trip, Tax 2026", "Tax 2026", "Trip, Tax 2026"),
-			("Trip", "Trip, Tax 2026", "Trip, Tax 2026"),
+			("Trip, Tax 2026", "Tax 2026", "Trip, Tax 2026\nTax 2026"),
+			("Trip", "Trip, Tax 2026", "Trip\nTrip, Tax 2026"),
+			// A part of a word is another comment.
+			("Tax", "Taxi to the airport", "Tax\nTaxi to the airport"),
+			("Taxi to the airport", "Tax", "Taxi to the airport\nTax"),
+			// The line breaks, the spaces at the ends of a line, and the form of an umlaut make no new line.
+			("Trip\nHotel", "Trip\r\nHotel", "Trip\nHotel"),
+			("Trip \nHotel", "Hotel\r\n Trip\r\nTax 2026", "Trip \nHotel\nTax 2026"),
+			("M\u{FC}ller", "Mu\u{308}ller", "M\u{FC}ller"),
+			// A blank line is no text, and a line that the import repeats stays repeated.
+			("Trip\n\nHotel", "Trip\n\nTax 2026", "Trip\n\nHotel\nTax 2026"),
+			("Trip", "Coffee\n \nCoffee", "Trip\nCoffee\nCoffee"),
 			("Trip", nil, "Trip"),
 			("Trip", "", "Trip"),
 			(nil, nil, nil),
@@ -55,6 +65,9 @@ extension ReconcileTests {
 			let again = imported(delivered, migrated: migrated, stored: rows)
 			#expect(changesNothing(again))
 			#expect(history(rows, after: again).map(\.comment) == [c.result])
+			// The joined comment on a pending row, such as one that the user wrote there, takes nothing twice either.
+			let joined = imported(delivered, migrated: migrated, stored: [pendingHotel(gap, comment: c.result)])
+			#expect(joined.booked.map(\.comment) == [c.result])
 		}
 	}
 
