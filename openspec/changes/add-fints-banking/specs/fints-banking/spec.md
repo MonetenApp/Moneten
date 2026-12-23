@@ -1614,6 +1614,23 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 - **THEN** the app stores none of the 4 transactions
 - **AND** "Savings" shows "Moneten could not read the answer of the bank."
 
+#### Scenario: Transaction whose amount is not a number
+
+- **GIVEN** "Giro" has 12 transactions, and its last refresh was on 09.11.2026
+- **WHEN** a refresh on 10.11.2026 gets a CAMT document with 3 transactions for "Giro", and the amount of the last one is "abc", empty, or missing
+- **THEN** "Giro" keeps its 12 transactions, gets none of the 3, and shows "Moneten could not read the answer of the bank."
+- **AND** the next refresh asks for the transactions since the refresh of 09.11.2026 again
+
+#### Scenario: Transaction without a mark of debit or credit
+
+- **WHEN** the CAMT document of "Giro" has 3 transactions, and the last one says neither that it is a debit nor that it is a credit
+- **THEN** "Giro" gets none of the 3 and shows "Moneten could not read the answer of the bank."
+
+#### Scenario: Transaction with an amount of zero
+
+- **WHEN** the CAMT document of "Giro" has 3 transactions, and the amount of the last one is "0.00"
+- **THEN** the list shows all 3 transactions, the last one with 0,00 €
+
 ### Requirement: Keep the system ID of a failed refresh
 
 The app SHALL store a new system ID that the bank gave during a refresh, also when that refresh fails later, and change nothing else in the stored state of the access.
@@ -1756,6 +1773,13 @@ The app SHALL store the balance or the transactions of an account when it can re
 
 - **GIVEN** "Giro" shows the balance of 500,00 € from 09.11.2026
 - **WHEN** a refresh on 10.11.2026 gets 3 new transactions of "Giro" and a balance without its date
+- **THEN** "Giro" shows the 3 transactions and keeps the balance of 500,00 € from 09.11.2026
+- **AND** the app shows a notice that names "Giro" and says "Moneten could not read the answer of the bank."
+
+#### Scenario: Balance whose amount is not a number
+
+- **GIVEN** "Giro" shows the balance of 500,00 € from 09.11.2026
+- **WHEN** a refresh on 10.11.2026 gets 3 new transactions of "Giro" and a balance with the amount "1.234,56", which has a separator that FinTS does not allow
 - **THEN** "Giro" shows the 3 transactions and keeps the balance of 500,00 € from 09.11.2026
 - **AND** the app shows a notice that names "Giro" and says "Moneten could not read the answer of the bank."
 

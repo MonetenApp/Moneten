@@ -346,11 +346,11 @@ struct FinTSConnectorTests {
 		#expect(report.notices == [BankMessage(text: shown, accountName: "Card")])
 	}
 
-	@Test("Transactions whose approval ended or whose order still waited for one keep the pending rows and the day of the last refresh", arguments: [
-		("approvalExpired", SyncFailure.approvalExpired), ("notAsked", .notAsked),
-	])
-	func waitingOrder(kind: String, expected: SyncFailure) async throws {
-		let last = Day(year: 2026, month: 11, day: 9).date(in: .current), now = Day(year: 2026, month: 11, day: 10).date(in: .current)
+	@Test("Transactions that do not read, whose approval ended, or whose order still waited for one keep the pending rows and the day of the last refresh, also none before the first one",
+		arguments: [("approvalExpired", SyncFailure.approvalExpired), ("notAsked", .notAsked), ("unreadable", .answerNotRead)], [Day(year: 2026, month: 11, day: 9), nil])
+	func waitingOrder(failed: (kind: String, expected: SyncFailure), refreshed: Day?) async throws {
+		let (kind, expected) = failed
+		let last = refreshed?.date(in: .current), now = Day(year: 2026, month: 11, day: 10).date(in: .current)
 		var savings = Account(id: Self.savings.accountID, position: 0, name: "Savings", kind: .savings, source: .bank, refreshedAt: last)
 		let pending = Transaction(accountID: savings.id, bookingDate: Day(year: 2026, month: 11, day: 8), amountMinor: -4_612, name: "Coffee Shop", isPending: true, isFetched: true)
 		let report = try await refresh(#"""

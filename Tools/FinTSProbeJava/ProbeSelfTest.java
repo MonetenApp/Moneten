@@ -81,6 +81,7 @@ final class ProbeSelfTest {
 		OrdersSelfTest.run();
 		RefreshMatrix.run();
 		SmallFailuresSelfTest.run();
+		AmountsSelfTest.run();
 		replays(dialogs);
 	}
 
