@@ -4,7 +4,8 @@ import Testing
 
 /// "Replace a pending transaction from before the refresh by its booking" and "Mark a possible booking of a pending
 /// transaction from before the refresh": on 23 December 2026 the bank offers 30 days, so the answer covers the days from
-/// 23 November on, and a pending row from 13 November stays in the list although the bank does not send it.
+/// 23 November on, and a pending row from 13 November stays in the list although the bank does not send it. A file or a
+/// migration can bring the booking first (issue #676).
 extension ReconcileTests {
 	func hold(_ d: Int = 13, _ name: String = "Hotel Beispiel", month: Int = 11, e2e: String? = nil, iban: String? = nil) -> Transaction {
 		stored(row(d, -50_000, name, "Reservierung", month: month, pending: true, iban: iban, e2e: e2e))
@@ -123,7 +124,7 @@ extension ReconcileTests {
 		}
 	}
 
-	@Test("Another counterparty, amount, or currency, an earlier day, and a file mark no pending row from before the refresh")
+	@Test("Another counterparty, amount, or currency, and an earlier day mark no pending row from before the refresh")
 	func lateBookingOfAnotherPayment() {
 		let pending = hold(e2e: "RES-4711", iban: "DE02120300000000202051")
 		var dollars = booking(e2e: "RES-4711")
@@ -138,9 +139,119 @@ extension ReconcileTests {
 		let named = late([others[0]], stored: [hold()])
 		#expect(named.marked.isEmpty && named.dropped.isEmpty)
 		#expect(named.added.map(\.review) == [nil])
-		let file = merge(.file([booking()]), stored: [hold()], at: noon(23, month: 12))
-		#expect(file.marked.isEmpty && file.booked.isEmpty)
-		#expect(file.added.map(\.review) == [nil])
+	}
+
+	/// What a source other than a refresh delivers on 23 December. The rows of a migration carry the ID of their source.
+	func imported(_ rows: [Transaction], migrated: Bool, stored: [Transaction], deleted: [DeletedTransaction] = []) -> Reconciliation {
+		guard migrated else { return merge(.file(rows), stored: stored, deleted: deleted, at: noon(23, month: 12)) }
+		let sourced = rows.enumerated().map { i, t in var t = t; t.sourceID = Transaction.migrationIDPrefix + "\(i)"; return t }
+		return merge(.migration(sourced), stored: stored, deleted: deleted, at: noon(23, month: 12))
+	}
+
+	func changesNothing(_ r: Reconciliation) -> Bool {
+		r.added.isEmpty && r.booked.isEmpty && r.marked.isEmpty && r.dropped.isEmpty && r.updated.allSatisfy { $0.review == nil || !$0.isPending }
+	}
+
+	@Test("A booking that a file or a migration brings first is marked with the old pending row, and the amount counts once after the import, the next refresh, and a repeat of both",
+		arguments: [false, true])
+	func importedBookingMarksOldPendingRow(migrated: Bool) {
+		let pending = hold()
+		let r = imported([booking()], migrated: migrated, stored: [pending])
+		#expect(r.booked.isEmpty && r.dropped.isEmpty)
+		#expect(r.marked.map(\.id) == [pending.id])
+		#expect(r.added.map(\.review) == [.unclearBooking])
+		var rows = history([pending], after: r)
+		for _ in 1...2 {
+			#expect(rows.count == 2)
+			#expect(sum(rows) == -50_000)
+			let refreshed = late([booking()], stored: rows)
+			#expect(changesNothing(refreshed))
+			rows = history(rows, after: refreshed)
+			let again = imported([booking()], migrated: migrated, stored: rows)
+			#expect(changesNothing(again))
+			rows = history(rows, after: again)
+		}
+		#expect(rows.map(\.review) == [.unclearBooking, .unclearBooking])
+	}
+
+	@Test("A booking of a file or a migration with the only equal reference replaces the old pending row, and keeps the comment, the category, the checkmark, and the split",
+		arguments: [false, true])
+	func importedBookingWithReference(migrated: Bool) throws {
+		let travel = Domain.Category(position: 0, name: "Travel")
+		var pending = hold(e2e: "RES-4711")
+		pending.comment = "Trip"
+		pending.categoryID = travel.id
+		pending.categorizedBy = .manual
+		pending.isChecked = true
+		var ledger = Ledger(accounts: [giro], categories: [travel], transactions: [pending], parts: [
+			SplitPart(transactionID: pending.id, position: 0, amountMinor: -20_000), SplitPart(transactionID: pending.id, position: 1, amountMinor: -30_000)])
+		let r = imported([booking(e2e: "RES-4711")], migrated: migrated, stored: [pending])
+		#expect(r.booked.map(\.id) == [pending.id])
+		#expect(r.added.isEmpty && r.marked.isEmpty && r.unsplit.isEmpty)
+		ledger.apply(r)
+		let row = try #require(ledger.transactions(ofAccount: giro.id).first)
+		#expect(row.bookingDate == day(22, month: 12))
+		#expect(!row.isPending && row.review == nil)
+		#expect(row.comment == "Trip")
+		#expect(row.categoryID == travel.id)
+		#expect(row.isChecked)
+		#expect(ledger.parts(of: row.id).map(\.amountMinor) == [-20_000, -30_000])
+
+		let refreshed = late([booking(e2e: "RES-4711")], stored: [row])
+		#expect(changesNothing(refreshed))
+		#expect(changesNothing(imported([booking(e2e: "RES-4711")], migrated: migrated, stored: history([row], after: refreshed))))
+	}
+
+	@Test("An import marks nothing for another counterparty, an earlier booking, a pending rent that has its booking, or an account without pending rows",
+		arguments: [false, true])
+	func importedBookingOfAnotherPayment(migrated: Bool) {
+		for other in [booking(22, "Bahn Beispiel"), booking(22, "Hotel Beispiel", -49_900), booking(2, month: 11)] {
+			let r = imported([other], migrated: migrated, stored: [hold()])
+			#expect(r.booked.isEmpty && r.marked.isEmpty && r.dropped.isEmpty)
+			#expect(r.added.map(\.review) == [nil])
+		}
+		let november = stored(row(2, -80_000, "Hausverwaltung Beispiel", "Miete", pending: true))
+		let rents = [row(4, -80_000, "Hausverwaltung Beispiel", "Miete"), row(1, -80_000, "Hausverwaltung Beispiel", "Miete", month: 12)]
+		let first = merge(refresh([rents[0]]), stored: [november])
+		#expect(first.booked.map(\.id) == [november.id])
+		let december = imported([rents[1]], migrated: migrated, stored: history([november], after: first))
+		#expect(december.marked.isEmpty)
+		#expect(december.added.map(\.review) == [nil])
+		// One import with both bookings pairs the near one and leaves the later one alone.
+		let both = imported(rents, migrated: migrated, stored: [november])
+		#expect(both.booked.map(\.bookingDate) == [day(4)])
+		#expect(both.marked.isEmpty)
+		#expect(both.added.map(\.review) == [nil])
+
+		let alone = imported([booking(), booking(1)], migrated: migrated, stored: [stored(row(13, -50_000, "Hotel Beispiel"))])
+		#expect(alone.marked.isEmpty)
+		#expect(alone.added.map(\.review) == [nil, nil])
+	}
+
+	@Test("A mark of an import that the user resolved does not come back with a repeat of the import or a refresh", arguments: [false, true])
+	func resolvedImportMarkStaysResolved(migrated: Bool) throws {
+		let pending = hold()
+		let marked = history([pending], after: imported([booking()], migrated: migrated, stored: [pending]))
+		var booked = try #require(marked.first { !$0.isPending })
+
+		// The user deletes the pending row and checks the booked one.
+		booked.markChecked()
+		#expect(booked.review == nil)
+		let deleted = [DeletedTransaction(pending, deletedAt: now)]
+		for r in [imported([booking()], migrated: migrated, stored: [booked], deleted: deleted),
+			merge(refresh([booking()], from: day(23)), stored: [booked], deleted: deleted, at: noon(23, month: 12))] {
+			#expect(changesNothing(r))
+			#expect(history([booked], after: r).map(\.review) == [nil])
+		}
+
+		// The user only checks the booked row. The pending row keeps its mark and counts in no sum.
+		let checked = marked.map { $0.isPending ? $0 : booked }
+		for r in [imported([booking()], migrated: migrated, stored: checked), late([booking()], stored: checked)] {
+			#expect(changesNothing(r))
+			let after = history(checked, after: r)
+			#expect(after.first { !$0.isPending }?.review == nil)
+			#expect(sum(after) == -50_000)
+		}
 	}
 
 	@Test("A pending row on a day of the refresh is dropped and marks no later booking, and a booking within seven days replaces a row from before the refresh")
