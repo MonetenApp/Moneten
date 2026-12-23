@@ -116,6 +116,22 @@ The app SHALL use the bank code of the access for an account that the bank lists
 - **THEN** the order for the balance names the account 8877665544 at the bank 12030000
 - **AND** "Loan" shows its new balance
 
+### Requirement: BIC of the bank of the account
+
+The app SHALL take a BIC that the bank does not send from the bank list by the bank code of the account, and by the bank code of the access when the bank list does not have the one of the account.
+
+#### Scenario: Account of a partner bank
+
+- **GIVEN** the login at the bank with the Bankleitzahl 12030000 lists an account with the bank code 30330800 and without a BIC
+- **WHEN** the user refreshes the account
+- **THEN** its orders hold the BIC `BIWBDE33303`
+
+#### Scenario: Account with the bank code of a merged bank
+
+- **GIVEN** the login at the bank with the Bankleitzahl 12030000 lists an account with the bank code 12030001, which the bank list does not have
+- **WHEN** the user refreshes the account
+- **THEN** its orders hold the BIC `BYLADEM1001`
+
 ### Requirement: Correct a BIC that the bank no longer uses
 
 The app SHALL store the BIC `GENODEF1ETK` for an account of a login at the Bankleitzahl 83094495 when the bank sends the old BIC `GENODEF1ESN` for it. Any other BIC stays as the bank sends it.

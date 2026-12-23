@@ -3138,8 +3138,11 @@ public class FinTSHelper {
 		callback.checkSwitch();
 		passport.keepListedIBANs();
 		Konto[] accounts = handle.accounts();
-		BankInfo bank = HBCIUtils.getBankInfo(passport.getBLZ());
 		for (Konto k : accounts) {
+			// The access can list an account of a partner bank, whose BIC is another one. The bank list leaves out the old bank
+			// code of an account whose bank merged into the one of the access.
+			BankInfo bank = HBCIUtils.getBankInfo(k.blz);
+			if (bank == null) bank = HBCIUtils.getBankInfo(passport.getBLZ());
 			if (!present(k.bic) && bank != null && present(bank.getBic())) k.bic = bank.getBic();
 		}
 		if ("accounts".equals(type)) {
