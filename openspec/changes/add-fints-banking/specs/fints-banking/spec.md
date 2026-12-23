@@ -996,6 +996,16 @@ The app SHALL store for each transaction the booking date and the value date tha
 - **WHEN** the bank reports a transaction booked on 02.11.2026 with the value date 30.10.2026
 - **THEN** the transaction details show both dates
 
+#### Scenario: Booking in December with a value date in January
+
+- **WHEN** an MT940 statement reports a transaction with the value date 02.01.2027 and the entry date 30.12.
+- **THEN** the booking date is 30.12.2026
+
+#### Scenario: Booking in January with a value date in December
+
+- **WHEN** an MT940 statement reports a transaction with the value date 30.12.2026 and the entry date 02.01.
+- **THEN** the booking date is 02.01.2027
+
 ### Requirement: Name of an MT940 transaction in UTF-8
 
 The app SHALL show the letters of a name that the bank sent in UTF-8 in an MT940 statement, and change no name that mixes UTF-8 with ISO 8859-1 or holds no letter in UTF-8.

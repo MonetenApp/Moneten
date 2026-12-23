@@ -26,6 +26,8 @@ final class SmallFailuresSelfTest {
 		systemIDWithoutAState();
 		handshake();
 		names();
+		turnOfTheYear();
+		secondSlash();
 	}
 
 	static void expect(String name, Object actual, Object expected) {
@@ -189,5 +191,38 @@ final class SmallFailuresSelfTest {
 		expect("a name in UTF-8 with a capital and a sharp s", names("?32" + misread("\u00d6zg\u00fcr Gro\u00df")), "[\u00d6zg\u00fcr Gro\u00df]");
 		for (String right : List.of("JO\u00c3O", "S\u00c3O PAULO", "\u00c3", "Caf\u00e9 M\u00fcller", "M\u00fcller " + misread("S\u00f6hne")))
 			expect("a name that stays as it is: " + right, names("?32" + right), List.of(right));
+	}
+
+	/// The booking and the value date of the only row of a statement whose field :61: starts with `dates`.
+	private static String days(String dates) throws Exception {
+		OrdersSelfTest.broken(OrdersSelfTest.usual(), b -> b.sends = (code, fields) -> code.equals("text") ? fields.replaceAll(":61:2611031103", ":61:" + dates)
+			.replaceAll(":60F:C261103", ":60F:C261230") : fields, SAVINGS);
+		return OrdersSelfTest.rows("booked").get(0) + " " + OrdersSelfTest.rows("value").get(0);
+	}
+
+	static void turnOfTheYear() throws Exception {
+		expect("booked on 30 December with a value date in January", days("2701021230"), "2026-12-30 2027-01-02");
+		expect("booked on 2 January with a value date in December", days("2612300102"), "2027-01-02 2026-12-30");
+		expect("booked and valued in December", days("2612301230"), "2026-12-30 2026-12-30");
+		expect("without a booking date, on the day of the opening balance", days("270102"), "2026-12-30 2027-01-02");
+	}
+
+	/// The path of a FinTS address goes to the bank as the bank list has it, also with two slashes in a row.
+	static void secondSlash() throws Exception {
+		FinTSHelper.Callback callback = new FinTSHelper.Callback(Map.of("bankCode", MadeUpBank.CODE));
+		Replay.start(callback);
+		org.kapott.hbci.manager.BankInfo bank = org.kapott.hbci.manager.HBCIUtils.getBankInfo(MadeUpBank.CODE);
+		String before = bank.getPinTanAddress();
+		try {
+			bank.setPinTanAddress("https://fints.musterbank.example//fints//30?a=1");
+			callback.connect();
+		} finally {
+			bank.setPinTanAddress(before);
+			FinTSHelper.Callback.server = null;
+			org.kapott.hbci.manager.HBCIUtils.done();
+		}
+		MadeUpBank slashes = ProbeSelfTest.bankOf(b -> b.host = callback.host);
+		expect("a refresh at an address with a second slash", OrdersSelfTest.refresh(slashes, GIRO), "HKSAL:6, HKCAZ:1, " + GIRO + " 1234.56 3 rows");
+		expect("the address of its messages", Replay.address, "https://fints.musterbank.example:443//fints//30?a=1");
 	}
 }
