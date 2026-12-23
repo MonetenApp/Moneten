@@ -12,16 +12,21 @@ struct Command: Encodable {
 	/// The passport of hbci4java from the last state, in Base64.
 	var state: String?
 	var accounts: [Period]?
+	/// Whether the user started the refresh. Only then the helper asks the bank for transactions that the list of allowed
+	/// orders of an account leaves out, because the bank can answer with a message to the phone of the user.
+	var attended: Bool?
 	/// The text of a newer bank list than the one in the jar of hbci4java, which the update key signed.
 	var bankList: String?
 
 	/// One account of a refresh and the first day to fetch. No day asks for the full history. The helper uses the IBAN
 	/// only when the bank sends none and it fits the account, and the currency only when the bank lists the number in several.
+	/// `refreshed` says that an account whose full history an enforced refresh asks for brought data before.
 	struct Period: Encodable, Equatable {
 		let id: String
 		let iban: String?
 		let currency: String
 		let from: String?
+		let refreshed: Bool?
 	}
 }
 
@@ -345,6 +350,8 @@ struct AccountResult: Decodable {
 		/// The first day that everything covers, when the bank offers only the last days.
 		let covers: String?
 		let rows: [Row]
+		/// The refreshes of the account before this one brought only the balance.
+		let first: Bool?
 	}
 
 	struct Row: Decodable {
@@ -396,11 +403,15 @@ struct AccountResult: Decodable {
 		// normal refresh, or the fewer days that the bank offers, after a long pause, or a canceled
 		// challenge for older transactions. The start that the request asked for is no measure, because it reaches 14 days or a pending row back. A mark from before
 		// is the account's own, and the merge keeps it until a full history, which misses nothing that the bank still has.
+		// The first answer with transactions counts as the first fetch, also after refreshes that brought only the balance.
 		let isComplete = transactions != nil && transactions?.from == nil
-		let missesOlder = !isComplete && fetched?.from.map { from in account.lastFetched.map { $0 < from } ?? true } ?? false
+		let bringsFirst = transactions?.first == true
+		let lastFetched = bringsFirst ? nil : account.lastFetched
+		let missesOlder = !isComplete && fetched?.from.map { from in lastFetched.map { $0 < from } ?? true } ?? false
 		let result = RefreshResult(balance: money, balanceDate: try balance?.date.map { try Self.day($0).date() }, transactions: fetched,
 			isComplete: isComplete, transactionFailure: transactionFailure, isPortfolio: securities == true,
-			holdings: try holdings?.map { try $0.holding(of: account, server: server) }, missesOlder: missesOlder)
+			holdings: try holdings?.map { try $0.holding(of: account, server: server) }, missesOlder: missesOlder,
+			bringsFirstTransactions: bringsFirst)
 		let notices = errors.map { BankMessage(code: $0.code, text: $0.shownText, accountName: account.name) }
 		return (.fetched(result), transactionFailure == nil ? notices : [])
 	}

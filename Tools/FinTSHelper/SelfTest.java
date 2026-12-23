@@ -916,16 +916,16 @@ final class SelfTest {
 			holdings("2026-11-12", null, holding("10000.00", "EUR")), true, "EUR", false)).get("code"), "3040");
 
 		// With allowedGVs set, the choice never asks the handler.
-		expect("jobs of a securities account with HKWPD", FinTSHelper.jobs(null, allowing("30", "HKWPD", "HKSAL")), "[WPDepotList]");
-		expect("jobs of a securities account with the balance only", FinTSHelper.jobs(null, allowing("30", "HKSAL")), "[SaldoReq]");
-		expect("jobs of a securities account with neither", FinTSHelper.jobs(null, allowing("30", "HKUEB")), "[]");
-		expect("jobs of a giro account that lists HKWPD", FinTSHelper.jobs(null, allowing("1", "HKWPD", "HKSAL", "HKKAZ")), "[SaldoReq, KUmsAll]");
+		expect("jobs of a securities account with HKWPD", FinTSHelper.jobs(null, allowing("30", "HKWPD", "HKSAL"), null), "[WPDepotList]");
+		expect("jobs of a securities account with the balance only", FinTSHelper.jobs(null, allowing("30", "HKSAL"), null), "[SaldoReq]");
+		expect("jobs of a securities account with neither", FinTSHelper.jobs(null, allowing("30", "HKUEB"), null), "[]");
+		expect("jobs of a giro account that lists HKWPD", FinTSHelper.jobs(null, allowing("1", "HKWPD", "HKSAL", "HKKAZ"), null), "[SaldoReq, KUmsAll]");
 		Konto withCamt = allowing("1", "HKSAL", "HKCAZ", "HKKAZ");
 		withCamt.iban = "DE02120300000000202051";
 		withCamt.bic = "BYLADEM1001";
-		expect("jobs of a giro account with CAMT", FinTSHelper.jobs(null, withCamt), "[SaldoReq, KUmsAllCamt]");
-		expect("jobs of a depot without a type", FinTSHelper.jobs(null, allowing(null, "HKWPD", "HKWDU")), "[WPDepotList]");
-		expect("jobs of an account without a type that has the balance", FinTSHelper.jobs(null, allowing(null, "HKWPD", "HKSAL")), "[SaldoReq]");
+		expect("jobs of a giro account with CAMT", FinTSHelper.jobs(null, withCamt, null), "[SaldoReq, KUmsAllCamt]");
+		expect("jobs of a depot without a type", FinTSHelper.jobs(null, allowing(null, "HKWPD", "HKWDU"), null), "[WPDepotList]");
+		expect("jobs of an account without a type that has the balance", FinTSHelper.jobs(null, allowing(null, "HKWPD", "HKSAL"), null), "[SaldoReq]");
 		String unreadable = FinTSHelper.Json.write(FinTSHelper.nothingAllowed("7654324", allowing("30", "HKUEB")));
 		fixture.add(unreadable);
 		expect("securities account without HKWPD, HKSAL, and HKKAZ", unreadable,
@@ -1200,13 +1200,13 @@ final class SelfTest {
 
 	/// The card statement DKKKU of a credit card, with made-up data as hbci4java keeps it from DIKKU (task 1.19).
 	static void cards() {
-		expect("jobs of a credit card with only the card statement", FinTSHelper.jobs(null, allowing("50", "DKKKU", "HKTAN")), "[KreditkartenUmsatzDK]");
-		expect("jobs of a credit card with the balance and the card statement", FinTSHelper.jobs(null, allowing("50", "HKSAL", "DKKKU")), "[KreditkartenUmsatzDK]");
-		expect("jobs of a credit card with the balance and the transactions", FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKAZ", "DKKKU")), "[SaldoReq, KUmsAll]");
-		expect("jobs of a credit card with the common card orders", FinTSHelper.jobs(null, allowing("50", "HKKKU", "HKKKS")) + " " + FinTSHelper.jobs(null, allowing("50", "HKKKS"))
-			+ " " + FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKKU")), "[KreditkartenSaldoHK, KreditkartenUmsatzHK] [KreditkartenSaldoHK] [SaldoReq, KreditkartenUmsatzHK]");
-		expect("jobs of a credit card with both card statements, or with a transaction list", FinTSHelper.jobs(null, allowing("50", "DKKKU", "HKKKU", "HKKKS")) + " "
-			+ FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKKS", "HKCAZ", "HKKKU")), "[KreditkartenUmsatzDK] [SaldoReq, KUmsAllCamt]");
+		expect("jobs of a credit card with only the card statement", FinTSHelper.jobs(null, allowing("50", "DKKKU", "HKTAN"), null), "[KreditkartenUmsatzDK]");
+		expect("jobs of a credit card with the balance and the card statement", FinTSHelper.jobs(null, allowing("50", "HKSAL", "DKKKU"), null), "[KreditkartenUmsatzDK]");
+		expect("jobs of a credit card with the balance and the transactions", FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKAZ", "DKKKU"), null), "[SaldoReq, KUmsAll]");
+		expect("jobs of a credit card with the common card orders", FinTSHelper.jobs(null, allowing("50", "HKKKU", "HKKKS"), null) + " " + FinTSHelper.jobs(null, allowing("50", "HKKKS"), null)
+			+ " " + FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKKU"), null), "[KreditkartenSaldoHK, KreditkartenUmsatzHK] [KreditkartenSaldoHK] [SaldoReq, KreditkartenUmsatzHK]");
+		expect("jobs of a credit card with both card statements, or with a transaction list", FinTSHelper.jobs(null, allowing("50", "DKKKU", "HKKKU", "HKKKS"), null) + " "
+			+ FinTSHelper.jobs(null, allowing("50", "HKSAL", "HKKKS", "HKCAZ", "HKKKU"), null), "[KreditkartenUmsatzDK] [SaldoReq, KUmsAllCamt]");
 		Konto visa = allowing("50", "DKKKU");
 		visa.number = "1234567890123456";
 		expect("parameters of the card statement", params("KreditkartenUmsatzDK", visa, "2026-10-01") + " | " + params("KreditkartenUmsatzDK", visa, null),

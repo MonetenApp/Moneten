@@ -692,6 +692,36 @@ struct FinTSConnectorTests {
 		])
 	}
 
+	@Test("The helper learns whether the user started the refresh, and which account of an enforced refresh brought data before")
+	func whoStarted() async throws {
+		let today = Day.today()
+		let known = AccountRequest(accountID: UUID(), name: "Giro", remoteID: "A", since: today.adding(days: -10), lastFetched: today, currency: "EUR")
+		let new = AccountRequest(accountID: UUID(), name: "Card", remoteID: "B", currency: "EUR")
+		let script = "read cmd; printf '%s\\n' \"$cmd\" >> \"$R\""
+		_ = try await refresh(script, accounts: [known, new], session: Session(attended: false))
+		_ = try await refresh(script, accounts: [known, new], enforced: true)
+		#expect(recorded.map { $0["attended"] } == ["false", "true"])
+		#expect(recorded.map { $0["accounts"] } == [
+			"[{\"currency\":\"EUR\",\"from\":\"\(today.adding(days: -10))\",\"id\":\"A\"},{\"currency\":\"EUR\",\"id\":\"B\"}]",
+			"[{\"currency\":\"EUR\",\"id\":\"A\",\"refreshed\":true},{\"currency\":\"EUR\",\"id\":\"B\"}]",
+		])
+	}
+
+	@Test("The first transactions of an account that had only a balance count as its first fetch, so older ones may be missing unless the answer is complete",
+		arguments: [true, false])
+	func firstTransactions(complete: Bool) async throws {
+		let today = Day.today()
+		let account = AccountRequest(accountID: Self.giro.accountID, name: "Giro", remoteID: Self.giro.remoteID, since: today.adding(days: -15), lastFetched: today.adding(days: -1), currency: "EUR")
+		let report = try await refresh("""
+			read cmd
+			echo '{"type":"result","account":"DE02120300000000202051","transactions":{\(complete ? "" : "\"from\":\"\(today.adding(days: -90))\",")"rows":[],"first":true},"errors":[]}'
+			""", accounts: [account])
+		guard case let .fetched(result) = report.outcomes[account.accountID] else { Issue.record("giro not fetched"); return }
+		#expect(result.bringsFirstTransactions)
+		#expect(result.isComplete == complete)
+		#expect(result.missesOlder == !complete)
+	}
+
 	@Test("A first refresh whose challenge for older transactions the user cancels gets the last 90 days without an error", arguments: ["tan", "approve"])
 	func olderTransactionsSkipped(kind: String) async throws {
 		let ninety = Day.today().adding(days: -90)
@@ -1468,8 +1498,11 @@ final class Session: SyncSession {
 	private let progress: @Sendable (SyncProgress) async -> Void
 	private let log = Mutex<[Event]>([])
 
-	init(answer: @escaping @Sendable (UserRequest) async throws -> UserAnswer = Session.standard,
+	let isAttended: Bool
+
+	init(attended: Bool = true, answer: @escaping @Sendable (UserRequest) async throws -> UserAnswer = Session.standard,
 		progress: @escaping @Sendable (SyncProgress) async -> Void = { _ in }) {
+		isAttended = attended
 		self.answer = answer
 		self.progress = progress
 	}

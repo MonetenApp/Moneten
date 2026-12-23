@@ -67,7 +67,8 @@ public struct Reconciliation: Sendable, Equatable {
 	/// A booked row whose pending version is unclear also carries `review`.
 	public internal(set) var added: [Transaction] = []
 	/// Stored pending rows that took the bank fields of their booked version. Each keeps its ID,
-	/// comment, checkmark, hand-set category, and new mark. The rules ran again on it.
+	/// comment, checkmark, hand-set category, and new mark. The rules ran again on it. The booking of an import
+	/// adds its own comment, checkmark, and hand-set category.
 	public internal(set) var booked: [Transaction] = []
 	/// Stored rows that a source with IDs delivered with changed bank fields, that took over the source
 	/// ID of the delivered row, or that a refresh delivered for the first time. User fields kept.
@@ -112,7 +113,7 @@ public struct Reconciliation: Sendable, Equatable {
 /// Pure: the same input gives the same result, and merging the same delivery into the result gives
 /// nothing to write except the balance. `stored` must be all live rows of `account`, and `deleted` all
 /// its deleted rows, and `holdings` all its stored positions. Delivered rows are read for their bank fields
-/// and, from a file, the comment and a category set by hand.
+/// and a category set by hand, which a refresh never sends. The comment and the checkmark count only from a file or a migration.
 public func reconcile(_ delivery: Delivery, into account: Account, stored: [Transaction], deleted: [DeletedTransaction],
 	holdings: [Holding] = [], split: Set<UUID> = [], rules: Categorizer, now: Date) -> Reconciliation {
 	reconcile(delivery, into: account, stored: stored, deleted: deleted, holdings: holdings, split: split, rules: rules, now: now, checkpoint: { _ in })
@@ -229,6 +230,11 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 				next.categoryID = delivered.categoryID
 				next.categorizedBy = .manual
 			}
+			// Only an import brings these fields. A rule can search the comment, so it comes before the rules.
+			if !fetched {
+				next.comment = Transaction.joinedComment(next.comment, imported: delivered.comment)
+				if delivered.isChecked { next.markChecked() }
+			}
 			rules.categorize(&next)
 			if fetched { next.isFetched = true }
 			r.booked.append(next)
@@ -266,9 +272,11 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 	// A balance whose transactions failed would set the value without the rows that the next refresh brings.
 	var rowsFailed = false
 	var balanceArrived = false
+	var bringsFirst = false
 	var a = account
 	if case let .refresh(result) = delivery {
 		rowsFailed = result.transactionFailure != nil
+		bringsFirst = result.bringsFirstTransactions
 		// The mark goes into the same write as the rows, so a failed merge changes neither.
 		a.missesOlderTransactions = result.missesOlder(after: account.missesOlderTransactions)
 		if let balance = result.balance, balance.currency == account.currency {
@@ -300,10 +308,11 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 		}
 		if balanceArrived || a != account { r.account = a }
 	}
-	if !rowsFailed, (a.derivesInitialBalance && balanceArrived) || a.followsBankBalance && passesManualRow(of: all, from: account, to: a) {
+	if !rowsFailed, (a.derivesInitialBalance && balanceArrived) || a.followsBankBalance && (bringsFirst || passesManualRow(of: all, from: account, to: a)) {
 		// The first refresh with a balance derives the initial balance. A new day of the bank balance that passes a
 		// manual row sets a derived one by the same rule, whether the bank booked the row or not: the fresh bank
-		// balance is the truth, so this also takes in a difference that an older bank row left. A row of the bank
+		// balance is the truth, so this also takes in a difference that an older bank row left. The first transactions after
+		// refreshes with the balance alone set a derived one too, because it stands for all of them until then. A row of the bank
 		// alone leaves the value for the calibration proposal. Dropped and marked rows are pending and do not count.
 		let changed = Dictionary(uniqueKeysWithValues: (r.booked + r.updated).map { ($0.id, $0) })
 		if !a.deriveInitialBalance(from: all.map { changed[$0.id] ?? $0 } + r.added) { r.refusal = InitialBalanceTooLarge(accountName: account.name) }
@@ -990,6 +999,18 @@ extension Transaction {
 			mandateReference: delivered.mandateReference, creditorID: delivered.creditorID, comment: delivered.comment, isPending: delivered.isPending,
 			categoryID: delivered.categoryID, categorizedBy: delivered.categorizedBy, isNew: true, isFetched: fetched, sourceID: delivered.sourceID, createdAt: delivered.createdAt, returnReason: delivered.returnReason, fileIdentity: delivered.fileIdentity,
 			originalAmount: delivered.originalAmount, deviatingParty: delivered.deviatingParty)
+	}
+
+	/// The comment in the app as it is, then each line of the import that it does not have yet. Whole lines compare, because
+	/// "Tax" is another comment than "Taxi". Blank lines and spaces at the ends of a line do not count.
+	static func joinedComment(_ own: String?, imported: String?) -> String? {
+		guard let imported, !imported.isEmpty else { return own }
+		guard let own, !own.isEmpty else { return imported }
+		func lines(_ text: String) -> [String] {
+			text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+		}
+		let known = Set(lines(own))
+		return ([own] + lines(imported).filter { !known.contains($0) }).joined(separator: "\n")
 	}
 
 	func takingBankFields(of delivered: Transaction) -> Transaction {

@@ -80,6 +80,7 @@ final class ProbeSelfTest {
 		accountsWithoutIBAN();
 		OrdersSelfTest.run();
 		RefreshMatrix.run();
+		UnlistedOrdersSelfTest.run();
 		SmallFailuresSelfTest.run();
 		AmountsSelfTest.run();
 		CamtRowsSelfTest.run();
@@ -789,6 +790,8 @@ final class ProbeSelfTest {
 	static final List<String> switches = new ArrayList<>();
 	/// The next message with this order fails before it goes to the bank.
 	static String unsendable = "";
+	/// The user started the refresh.
+	static boolean attended = true;
 
 	/// With `named`, each order also shows the account as the bank gets it.
 	static List<String> dialogs(MadeUpBank bank, int runs, boolean named, Object... accounts) throws Exception {
@@ -805,7 +808,7 @@ final class ProbeSelfTest {
 	/// Goes on with the stored state. Without `accounts` each run lists the accounts of the login.
 	static List<String> goOn(MadeUpBank bank, int runs, boolean named, Object... accounts) throws Exception {
 		String type = accounts.length == 0 ? "accounts" : "refresh";
-		Map<String, Object> command = FinTSHelper.message(type, "bankCode", MadeUpBank.CODE, "user", MadeUpBank.USER, "accounts", List.of(accounts));
+		Map<String, Object> command = FinTSHelper.message(type, "bankCode", MadeUpBank.CODE, "user", MadeUpBank.USER, "accounts", List.of(accounts), "attended", attended ? true : null);
 		List<String> all = new ArrayList<>();
 		for (int run = 0; run < runs; run++) {
 			List<String> read = new ArrayList<>();
@@ -857,7 +860,9 @@ final class ProbeSelfTest {
 			Replay.start(callback);
 			callback.host = FinTSHelper.Callback.server = bank.host;
 			command.put("state", state);
-			FinTSHelper.Passport.loaded = state == null ? null : FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state)).data();
+			FinTSHelper.Passport.State loaded = state == null ? null : FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state));
+			FinTSHelper.Passport.loaded = loaded == null ? null : loaded.data();
+			callback.tanMedium = loaded == null ? null : loaded.tanMedium();
 			FinTSHelper.Passport.user = MadeUpBank.USER;
 			try {
 				lines = SelfTest.sent(() -> {

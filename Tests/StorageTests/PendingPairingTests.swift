@@ -1,5 +1,6 @@
 import Domain
 import Foundation
+import Import
 import Testing
 @testable import Storage
 
@@ -37,5 +38,59 @@ extension MergeTests {
 		#expect(repeatResult.skipped == 1)
 		#expect(repeatResult.added == [])
 		#expect(try store.loadLedger().transactions(ofAccount: giro.id) == [])
+	}
+	/// The fetched pending row of -500,00 € with the comment "Trip", and the made-up booking of an import two days later.
+	func pendingHotel(in store: Store) throws -> Transaction {
+		let pending = Transaction(accountID: giro.id, bookingDate: Day(year: 2025, month: 12, day: 20), amountMinor: -50_000, name: "Hotel Beispiel",
+			purpose: "Reservierung", comment: "Trip", isPending: true, isNew: true, isFetched: true)
+		try store.save(transactions: [pending])
+		return pending
+	}
+
+	@Test("The booking of a file stores both comments and its category, the ledger of the app matches the database, and a second import changes nothing")
+	func importedBookingFieldsStored() async throws {
+		let store = try makeStore()
+		defer { try? FileManager.default.removeItem(at: folder.root) }
+		let work = Domain.Category(position: 0, name: "Work")
+		try store.save(categories: [work])
+		let pending = try pendingHotel(in: store)
+		var ledger = try store.loadLedger()
+		let now = Day(year: 2025, month: 12, day: 23).date()
+		for _ in 1...2 {
+			let booking = Transaction(accountID: giro.id, bookingDate: Day(year: 2025, month: 12, day: 22), amountMinor: -50_000, name: "Hotel Beispiel",
+				purpose: "Aufenthalt", comment: "Tax 2026")
+			ledger.apply(try await store.mergeFile([booking], categories: [booking.id: "Work"], creatingCategories: false, into: giro.id, now: now).reconciliation)
+			let loaded = try store.loadLedger().transactions(ofAccount: giro.id)
+			#expect(loaded == ledger.transactions(ofAccount: giro.id))
+			#expect(loaded.map(\.id) == [pending.id])
+			#expect(loaded.map(\.isPending) == [false])
+			#expect(loaded.map(\.comment) == ["Trip\nTax 2026"])
+			#expect(loaded.map(\.categoryID) == [work.id])
+		}
+	}
+
+	@Test("The booking of a migration stores both comments and its checkmark, and a second run changes nothing")
+	func migratedBookingFieldsStored() async throws {
+		let store = try makeStore()
+		defer { try? FileManager.default.removeItem(at: folder.root) }
+		var bank = giro
+		bank.sourceID = "A1"
+		try store.save(bank)
+		let pending = try pendingHotel(in: store)
+		func plist(_ object: Any) throws -> Data { try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0) }
+		for _ in 1...2 {
+			let plan = try MoneyMoneyMigration().plan(
+				accounts: plist([["uuid": "A1", "name": "Giro", "type": "Giro account", "balance": [[-500.0, "EUR"]]]]),
+				categories: plist([[String: String]]()),
+				transactions: plist(["transactions": [["id": 7, "accountUuid": "A1", "bookingDate": Day(year: 2025, month: 12, day: 22).date(), "amount": -500.0,
+					"name": "Hotel Beispiel", "purpose": "Aufenthalt", "comment": "Tax 2026", "checkmark": true, "booked": true]]]), into: store.loadLedger())
+			_ = try await store.importMigration(plan)
+			let loaded = try store.loadLedger().transactions(ofAccount: giro.id)
+			#expect(loaded.map(\.id) == [pending.id])
+			#expect(loaded.map(\.isPending) == [false])
+			#expect(loaded.map(\.comment) == ["Trip\nTax 2026"])
+			#expect(loaded.map(\.isChecked) == [true])
+			#expect(loaded.map(\.isNew) == [false])
+		}
 	}
 }
