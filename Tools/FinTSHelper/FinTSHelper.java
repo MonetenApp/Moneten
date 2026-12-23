@@ -2088,12 +2088,10 @@ public class FinTSHelper {
 	static final String NUMBER = "content.KTV.number", SUBNUMBER = "content.KTV.subnumber";
 
 	/// Fails an account when the bank answers for another account with its number: when `balance`, the answer to the order for
-	/// the balance, names another subaccount, or when an amount is in another currency than the one of the account. An account
-	/// number from an IBAN (`Passport.completeEntries`) can hold the subnumber at its end.
+	/// the balance, names another subaccount, or when an amount is in another currency than the one of the account.
 	static Map<String, Object> checkAccount(Map<String, Object> result, HBCIJob balance, Konto k, Konto[] accounts) {
 		Properties answer = balance == null ? new Properties() : balance.getJobResult().getResultData();
-		String named = answer.getProperty(SUBNUMBER);
-		if (otherSubaccount(named, k) && !(answer.getProperty(NUMBER) + named).equals(k.number)) throw new Failure("sameAccount", null, "The bank sent the data of another subaccount.");
+		if (otherSubaccount(answer.getProperty(SUBNUMBER), split(k, answer.getProperty(NUMBER)))) throw new Failure("sameAccount", null, "The bank sent the data of another subaccount.");
 		if (java.util.Arrays.stream(accounts).noneMatch(o -> differInCurrency(o, k))) return result;
 		List<Object> amounts = new ArrayList<>();
 		amounts.add(result.get("balance"));
@@ -2104,6 +2102,17 @@ public class FinTSHelper {
 			}
 		}
 		return result;
+	}
+
+	/// The account `k` with the number that an answer names, and with the subnumber that its IBAN holds behind that number. The
+	/// number of `k` is both in one when it comes from the IBAN (`Passport.completeEntries`). Any other account stays as it is,
+	/// because only the IBAN tells where the subnumber starts, and a subnumber of the account data counts more.
+	private static Konto split(Konto k, String number) {
+		String iban = electronic(k.iban);
+		if (!present(number) || present(k.subnumber) || iban == null || !iban.endsWith(tenDigits(k))) return k;
+		Konto split = new Konto(k.country, k.blz, number);
+		split.subnumber = subnumber(iban, split);
+		return split;
 	}
 
 	static boolean sameNumber(Konto a, Konto b) {

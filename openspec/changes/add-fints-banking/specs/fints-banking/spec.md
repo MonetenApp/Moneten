@@ -95,6 +95,12 @@ The app SHALL take the bank code and the account number of an account from its G
 - **WHEN** the user refreshes the account
 - **THEN** the account shows its new balance and transactions
 
+#### Scenario: Another subaccount than the one of the IBAN
+
+- **GIVEN** the bank lists an account with the IBAN DE72120300000020205101 and without an account number, and its balance names 202051/00
+- **WHEN** the user refreshes the account
+- **THEN** the account keeps its balance and its transactions and shows an error
+
 ### Requirement: Entry of the account list for no account
 
 The app SHALL leave out an entry of the account list that has neither an account number nor a German IBAN, and SHALL list every account behind it.
@@ -332,6 +338,12 @@ The app SHALL store nothing for an account when the balance that the bank sends 
 - **WHEN** the user refreshes both accounts
 - **THEN** 202051/01 shows its new balance
 - **AND** 202051/00 keeps its balance and its transactions and shows an error
+
+#### Scenario: Number that holds the digits of another subaccount
+
+- **GIVEN** the bank lists the account 20205101/02 without an IBAN, and answers the order for its balance with a balance that names 202051/01
+- **WHEN** the user refreshes the account
+- **THEN** the account keeps its balance and its transactions and shows an error
 
 #### Scenario: Balance of another subaccount without its date
 
