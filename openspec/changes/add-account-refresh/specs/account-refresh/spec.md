@@ -54,8 +54,8 @@ The app SHALL refresh accounts by itself while it runs and is unlocked when the 
 
 #### Scenario: Setting on
 
-- **GIVEN** the setting is on and "Giro" has the interval "every two hours"
-- **WHEN** two hours passed since the last refresh of "Giro"
+- **GIVEN** the setting is on and "Giro" has the interval "four times a day"
+- **WHEN** six hours passed since the last refresh of "Giro"
 - **THEN** the app refreshes "Giro" without a command
 
 #### Scenario: Setting off
@@ -66,7 +66,7 @@ The app SHALL refresh accounts by itself while it runs and is unlocked when the 
 
 ### Requirement: Refresh interval for each account
 
-The app SHALL offer the setting "Refresh" in the account settings with the values "every two hours", "four times a day", "once a day", "once a week", "only manually", and "never". The automatic refresh fetches an account when the time of its interval passed since the latest of its last successful refresh, its last failed refresh, and the moment the user canceled its refresh. A new account starts with "every two hours".
+The app SHALL offer the setting "Refresh" in the account settings with the values "four times a day", "once a day", "once a week", "only manually", and "never". The automatic refresh fetches an account when the time of its interval passed since the latest of its last successful refresh, its last failed refresh, and the moment the user canceled its refresh. "four times a day" fetches an account again after six hours. It is the shortest interval, and a new account starts with it.
 
 #### Scenario: Once a day
 
@@ -77,16 +77,23 @@ The app SHALL offer the setting "Refresh" in the account settings with the value
 
 #### Scenario: Failed refresh
 
-- **GIVEN** "Giro" has the interval "every two hours", was refreshed at 08:00, and its refresh at 10:00 failed because the bank did not answer
-- **WHEN** the automatic refresh runs at 11:00 and at 12:00
+- **GIVEN** "Giro" has the interval "four times a day", was refreshed at 08:00, and its refresh at 14:00 failed because the bank did not answer
+- **WHEN** the automatic refresh runs at 15:00 and at 19:59
 - **THEN** "Giro" is not fetched at these times
-- **AND** it is fetched by the first automatic run after 12:00
+- **AND** it is fetched by the first automatic run after 20:00
 
 #### Scenario: Canceled refresh
 
-- **GIVEN** "Giro" has the interval "every two hours" and the user chooses "Cancel Refresh" during its refresh at 10:00
-- **WHEN** the automatic refresh runs at 10:01
-- **THEN** "Giro" is not fetched until the first automatic run after 12:00
+- **GIVEN** "Giro" has the interval "four times a day" and the user chooses "Cancel Refresh" during its refresh at 14:00
+- **WHEN** the automatic refresh runs at 14:01
+- **THEN** "Giro" is not fetched until the first automatic run after 20:00
+
+#### Scenario: Account from before the shortest interval
+
+- **GIVEN** a database, a backup, or an export of all data from an earlier version in which "Giro" has the interval "every two hours" and "Card" has "once a day"
+- **WHEN** the user opens the database or the backup, or imports the export
+- **THEN** "Giro" has the interval "four times a day"
+- **AND** "Card" keeps "once a day"
 
 ### Requirement: Accounts that are refreshed only by hand
 
@@ -116,13 +123,20 @@ The app SHALL leave an account with the interval "never" out of the automatic re
 
 ### Requirement: Refresh after launch and after wake
 
-The app SHALL run the automatic refresh for all accounts that are due when the app was started and unlocked, and when the Mac wakes from sleep while the app is unlocked.
+The app SHALL run the automatic refresh for all accounts that are due when the app was started and unlocked, and when the Mac wakes from sleep while the app is unlocked. An account whose interval has not passed is not refreshed at these moments, and also not when the user unlocks the app, when the connection comes back, or when the user turns on "Automatically refresh accounts".
 
 #### Scenario: Start in the morning
 
-- **GIVEN** "Giro" has the interval "every two hours" and was last refreshed yesterday
-- **WHEN** the user starts and unlocks the app
+- **GIVEN** "Giro" has the interval "four times a day" and was last refreshed yesterday at 20:00
+- **WHEN** the user starts and unlocks the app at 08:00
 - **THEN** the app refreshes "Giro" without a command
+
+#### Scenario: Start before the interval passed
+
+- **GIVEN** "Giro" has the interval "four times a day" and was refreshed at 08:00
+- **WHEN** the user quits the app, and starts and unlocks it at 13:00
+- **THEN** the app does not refresh "Giro" before 14:00
+- **AND** "Refresh Account" refreshes "Giro" at 13:05
 
 ### Requirement: No automatic refresh while the app is locked
 

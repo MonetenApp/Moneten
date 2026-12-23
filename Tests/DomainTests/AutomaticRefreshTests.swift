@@ -10,7 +10,7 @@ struct AutomaticRefreshTests {
 	static let other = UUID()
 	static let eight = Date(timeIntervalSince1970: 1_793_520_000)  // 2026-11-01 08:00 UTC
 
-	static func account(_ name: String, _ interval: RefreshInterval = .everyTwoHours, access: UUID = access, refreshedAt: Date? = eight,
+	static func account(_ name: String, _ interval: RefreshInterval = .fourTimesADay, access: UUID = access, refreshedAt: Date? = eight,
 		error: RefreshError? = nil, closed: Bool = false) -> Account {
 		Account(position: 0, name: name, kind: .giro, source: .bank, isClosed: closed, accessID: access, remoteID: "R-\(name)", refreshedAt: refreshedAt,
 			refreshError: error, refreshInterval: interval)
@@ -22,15 +22,21 @@ struct AutomaticRefreshTests {
 		Ledger(accounts: accounts).dueAccounts(at: date).mapValues { $0.map(\.name) }
 	}
 
-	@Test("A new account starts with the interval every two hours, and the settings offer six intervals")
+	@Test("A new account starts with the interval four times a day, the shortest of the five that the settings offer")
 	func intervals() {
-		#expect(Account(position: 0, name: "Giro", kind: .giro, source: .bank).refreshInterval == .everyTwoHours)
-		#expect(RefreshInterval.allCases.map(\.title) == ["every two hours", "four times a day", "once a day", "once a week", "only manually", "never"])
+		#expect(Account(position: 0, name: "Giro", kind: .giro, source: .bank).refreshInterval == .fourTimesADay)
+		#expect(RefreshInterval.allCases.map(\.title) == ["four times a day", "once a day", "once a week", "only manually", "never"])
+	}
+
+	@Test("A new account is not due 5.9 hours after its last refresh and is due after 6 hours")
+	func newAccount() {
+		let giro = Account(position: 0, name: "Giro", kind: .giro, source: .bank, accessID: Self.access, remoteID: "1", refreshedAt: Self.eight)
+		#expect(Self.due([giro], at: Self.hours(5.9)).isEmpty)
+		#expect(Self.due([giro], at: Self.hours(6)) == [Self.access: ["Giro"]])
 	}
 
 	@Test("An account is due when its interval passed since its last refresh", arguments: [
-		(RefreshInterval.everyTwoHours, 1.99, false), (.everyTwoHours, 2, true),
-		(.fourTimesADay, 5.9, false), (.fourTimesADay, 6, true),
+		(RefreshInterval.fourTimesADay, 5.9, false), (.fourTimesADay, 6, true),
 		(.onceADay, 4, false), (.onceADay, 24, true),
 		(.onceAWeek, 167, false), (.onceAWeek, 168, true),
 		(.onlyManually, 1_000, false), (.never, 1_000, false),
@@ -57,7 +63,7 @@ struct AutomaticRefreshTests {
 	@Test("The due accounts of one access go into one request, with the first day of each account")
 	func oneRequestPerAccess() {
 		let plan = Ledger(accounts: [Self.account("Giro"), Self.account("Savings", .onceADay), Self.account("Card", access: Self.other),
-			Self.account("Depot", .onlyManually)]).dueAccounts(at: Self.hours(3))
+			Self.account("Depot", .onlyManually)]).dueAccounts(at: Self.hours(7))
 		#expect(plan.mapValues { $0.map(\.name) } == [Self.access: ["Giro"], Self.other: ["Card"]])
 		#expect(plan[Self.access]?.first?.since == Day(Self.eight).adding(days: -14))
 	}
@@ -77,16 +83,16 @@ struct AutomaticRefreshTests {
 	func failure() {
 		let error = RefreshError(failure: .network("timeout"), date: Self.hours(3))
 		let giro = Self.account("Giro", error: error)
-		#expect(Self.due([giro], at: Self.hours(4)).isEmpty)
-		#expect(Self.due([giro], at: Self.hours(5)) == [Self.access: ["Giro"]])
+		#expect(Self.due([giro], at: Self.hours(8.9)).isEmpty)
+		#expect(Self.due([giro], at: Self.hours(9)) == [Self.access: ["Giro"]])
 	}
 
 	@Test("An account whose refresh the user canceled waits one interval from the cancel")
 	func canceled() {
 		let ledger = Ledger(accounts: [Self.account("Giro")])
 		let at = [ledger.accounts[0].id: Self.hours(3)]
-		#expect(ledger.dueAccounts(at: Self.hours(4), canceled: at).isEmpty)
-		#expect(ledger.dueAccounts(at: Self.hours(5), canceled: at).mapValues { $0.map(\.name) } == [Self.access: ["Giro"]])
+		#expect(ledger.dueAccounts(at: Self.hours(8.9), canceled: at).isEmpty)
+		#expect(ledger.dueAccounts(at: Self.hours(9), canceled: at).mapValues { $0.map(\.name) } == [Self.access: ["Giro"]])
 	}
 
 	@Test("An account that waits for the user stays out of the automatic refresh, and every command still fetches it")
@@ -108,8 +114,8 @@ struct AutomaticRefreshTests {
 		#expect(Self.due([giro], at: Self.hours(100)).isEmpty)
 		#expect(Ledger(accounts: [giro]).refreshAccounts(.all).mapValues { $0.map(\.name) } == [Self.access: ["Giro"]])
 		giro.record(.refreshed(Self.hours(101)))
-		#expect(Self.due([giro], at: Self.hours(102)).isEmpty)
-		#expect(Self.due([giro], at: Self.hours(103)) == [Self.access: ["Giro"]])
+		#expect(Self.due([giro], at: Self.hours(106.9)).isEmpty)
+		#expect(Self.due([giro], at: Self.hours(107)) == [Self.access: ["Giro"]])
 	}
 
 	/// A failure, whether it waits for a manual refresh, and whether its error names "Edit Login Data...".

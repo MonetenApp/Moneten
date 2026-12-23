@@ -390,7 +390,7 @@ private struct AccountEntry: Codable {
 	var remoteID: String?
 	var refreshedAt: Date?
 	var refreshError: RefreshError?
-	var refreshInterval: RefreshInterval
+	var refreshInterval: IntervalEntry
 	/// Optional, so that a file from before reads as false.
 	var missesOlderTransactions: Bool?
 	/// Written only when true, so a reader before it reads the file, and the format version stays.
@@ -426,7 +426,7 @@ private struct AccountEntry: Codable {
 		remoteID = a.remoteID
 		refreshedAt = a.refreshedAt
 		refreshError = a.refreshError
-		refreshInterval = a.refreshInterval
+		refreshInterval = IntervalEntry(interval: a.refreshInterval)
 		missesOlderTransactions = a.missesOlderTransactions
 		bankBalanceIsOutdated = a.bankBalanceIsOutdated ? true : nil
 	}
@@ -444,12 +444,31 @@ private struct AccountEntry: Codable {
 			initialBalanceMinor: try AmountText.minorUnits(initialBalance, currency), initialBalanceIsSet: initialBalanceIsSet,
 			initialBalanceIsDerived: initialBalanceIsDerived == true, isClosed: isClosed,
 			comment: comment, sourceID: sourceID, color: color, accessID: accessID, remoteID: remoteID, refreshedAt: refreshedAt,
-			refreshError: refreshError, refreshInterval: refreshInterval, missesOlderTransactions: missesOlderTransactions ?? false,
+			refreshError: refreshError, refreshInterval: refreshInterval.interval, missesOlderTransactions: missesOlderTransactions ?? false,
 			bankBalanceIsOutdated: bankBalanceIsOutdated == true,
 			otherBankBalances: others, bonusPoints: bonusPoints, clearingEntry: try clearingEntry?.mark(currency: currency))
 		// A file of an earlier version can hold an IBAN that the app no longer takes as one.
 		account.takeIBAN(iban)
 		return account
+	}
+}
+
+/// "Refresh" of an account. A file of a version before #690 can hold "everyTwoHours", which reads as "four times a day",
+/// the shortest interval since then.
+private struct IntervalEntry: Codable {
+	var interval: RefreshInterval
+
+	init(interval: RefreshInterval) {
+		self.interval = interval
+	}
+
+	init(from decoder: Decoder) throws {
+		let isOld = try decoder.singleValueContainer().decode(String.self) == "everyTwoHours"
+		interval = try isOld ? .fourTimesADay : RefreshInterval(from: decoder)
+	}
+
+	func encode(to encoder: Encoder) throws {
+		try interval.encode(to: encoder)
 	}
 }
 

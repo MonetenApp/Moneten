@@ -181,7 +181,7 @@ struct AccessStoreTests {
 		#expect(try store.state(of: Self.access.id) == nil)
 	}
 
-	@Test("v12 gives the accounts of a v11 database the interval every two hours and keeps the error of their last refresh")
+	@Test("The accounts of a v11 database get the interval four times a day and keep the error of their last refresh")
 	func refreshInterval() throws {
 		let queue = try DatabaseQueue()
 		try Schema.migrator.migrate(queue, upTo: "v11")
@@ -195,7 +195,7 @@ struct AccessStoreTests {
 		try Schema.migrator.migrate(queue)
 		let store = Store(queue: queue)
 		var giro = try #require(try store.loadLedger().account(giroID))
-		#expect(giro.refreshInterval == .everyTwoHours)
+		#expect(giro.refreshInterval == .fourTimesADay)
 		#expect(giro.refreshError?.code == "9010")
 		#expect(giro.refreshError?.waitsForUser == false)
 
@@ -203,5 +203,35 @@ struct AccessStoreTests {
 		giro.refreshError = RefreshError(failure: .needsUser(.pin), date: Date(timeIntervalSince1970: 1_793_534_400), waitsForUser: true)
 		try store.save(giro)
 		#expect(try store.loadLedger().account(giroID) == giro)
+	}
+
+	@Test("v39 turns every two hours into four times a day, keeps the other intervals and columns, and no later row can get the old value")
+	func fourTimesADay() throws {
+		let queue = try DatabaseQueue()
+		try Schema.migrator.migrate(queue, upTo: "v38")
+		let insert = "INSERT INTO account (id, position, name, kind, source, currency, initialBalanceMinor, isClosed) VALUES (?, ?, ?, 'giro', 'bank', 'EUR', 700, 0)"
+		let stored = ["everyTwoHours", "fourTimesADay", "onceADay", "onceAWeek", "onlyManually", "never"]
+		try queue.write { db in
+			for (i, value) in stored.enumerated() {
+				try db.execute(sql: insert, arguments: [UUID(), i, value])
+				try db.execute(sql: "UPDATE account SET refreshInterval = ?, comment = 'Note' WHERE name = ?", arguments: [value, value])
+			}
+			// The default of the column in this version.
+			try db.execute(sql: insert, arguments: [UUID(), stored.count, "left out"])
+		}
+		let intervals = { try queue.read { db in try String.fetchAll(db, sql: "SELECT refreshInterval FROM account ORDER BY position") } }
+		#expect(try intervals() == stored + ["everyTwoHours"])
+
+		try Schema.migrator.migrate(queue)
+		#expect(try intervals() == ["fourTimesADay", "fourTimesADay", "onceADay", "onceAWeek", "onlyManually", "never", "fourTimesADay"])
+		let accounts = try Store(queue: queue).loadLedger().accounts.sorted { $0.position < $1.position }
+		#expect(accounts.map(\.refreshInterval) == [.fourTimesADay, .fourTimesADay, .onceADay, .onceAWeek, .onlyManually, .never, .fourTimesADay])
+		#expect(accounts.map(\.name) == stored + ["left out"])
+		#expect(accounts.map(\.comment) == Array(repeating: "Note", count: 6) + [nil])
+		#expect(accounts.allSatisfy { $0.initialBalanceMinor == 700 })
+
+		let new = UUID()
+		try queue.write { db in try db.execute(sql: insert, arguments: [new, 7, "Later"]) }
+		#expect(try Store(queue: queue).loadLedger().account(new)?.refreshInterval == .fourTimesADay)
 	}
 }

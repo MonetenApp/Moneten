@@ -282,7 +282,9 @@ public struct ConnectOffer: Hashable, Sendable {
 
 /// "Refresh" in the account settings.
 public enum RefreshInterval: String, Codable, CaseIterable, Sendable {
-	case everyTwoHours, fourTimesADay, onceADay, onceAWeek
+	/// The shortest interval and the one of a new account: a bank may limit an access without the user to four a day (#690).
+	case fourTimesADay
+	case onceADay, onceAWeek
 	/// Left out of the automatic refresh, fetched by every command.
 	case onlyManually
 	/// Fetched only by "Refresh Account" on the account itself.
@@ -290,7 +292,6 @@ public enum RefreshInterval: String, Codable, CaseIterable, Sendable {
 
 	public var title: String {
 		switch self {
-		case .everyTwoHours: String(localized: "every two hours")
 		case .fourTimesADay: String(localized: "four times a day")
 		case .onceADay: String(localized: "once a day")
 		case .onceAWeek: String(localized: "once a week")
@@ -302,7 +303,6 @@ public enum RefreshInterval: String, Codable, CaseIterable, Sendable {
 	/// The time after the last refresh of the account at which the automatic refresh fetches it again.
 	var period: TimeInterval? {
 		switch self {
-		case .everyTwoHours: 2 * 3600
 		case .fourTimesADay: 6 * 3600
 		case .onceADay: 24 * 3600
 		case .onceAWeek: 7 * 24 * 3600

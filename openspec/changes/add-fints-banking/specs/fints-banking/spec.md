@@ -2237,7 +2237,7 @@ The app SHALL pause the automatic refresh of an ING access after 2 automatic ref
 
 #### Scenario: Second locked login in a row
 
-- **GIVEN** an ING access with the accounts "Giro", refreshed every two hours, and "Visa", refreshed once a day, the saved PIN, and the last automatic refresh of "Giro" ended with the code 9942 "Bitte erneuern Sie ihre Authentifizierung. Einfach unter ING.de einloggen."
+- **GIVEN** an ING access with the accounts "Giro", refreshed four times a day, and "Visa", refreshed once a day, the saved PIN, and the last automatic refresh of "Giro" ended with the code 9942 "Bitte erneuern Sie ihre Authentifizierung. Einfach unter ING.de einloggen."
 - **WHEN** the next automatic refresh of "Giro" ends with the same answer
 - **THEN** "Giro" and "Visa" show the text of the bank with the code 9942, the hint about https://www.ing.de/, and "The automatic refresh paused after 2 attempts. After the login on the website, refresh the account by hand."
 - **AND** the automatic refresh skips "Giro" and "Visa" until the user starts a refresh

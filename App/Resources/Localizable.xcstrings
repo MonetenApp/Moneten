@@ -5154,17 +5154,6 @@
         }
       }
     },
-    "every two hours" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "alle zwei Stunden"
-          }
-        }
-      },
-      "extractionState" : "manual"
-    },
     "Everything from MoneyMoney is already here. There is nothing new to import." : {
       "localizations" : {
         "de" : {
