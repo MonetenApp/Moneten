@@ -131,6 +131,31 @@ struct AllDataTests {
 		#expect(error.waitsForUser)
 	}
 
+	/// An export with one account whose key "refreshInterval" holds `interval`.
+	static func export(interval: String) -> Data {
+		Data(#"""
+		{"format":"moneten-export","version":5,"exportedAt":"2026-11-14T23:46:40.000Z",
+		"accountGroups":[],"accesses":[],"categories":[],"transactions":[],"splitParts":[],"deletedTransactions":[],"portfolioValues":[],"holdings":[],
+		"accounts":[{"id":"00000000-0000-0000-0000-000000000001","position":0,"name":"Giro","kind":"giro","source":"offline","currency":"EUR","initialBalance":"0.00","initialBalanceIsSet":true,"isClosed":false,"refreshInterval":"\#(interval)"}]}
+		"""#.utf8)
+	}
+
+	@Test("An export of an earlier version with every two hours imports as four times a day, and the other intervals stay", arguments: [
+		("everyTwoHours", RefreshInterval.fourTimesADay), ("fourTimesADay", .fourTimesADay), ("onceADay", .onceADay), ("onceAWeek", .onceAWeek),
+		("onlyManually", .onlyManually), ("never", .never),
+	])
+	func refreshIntervals(value: String, interval: RefreshInterval) throws {
+		defer { try? FileManager.default.removeItem(at: root) }
+		let target = try emptyStore("interval-target")
+		try target.importAllData(try AllData(json: Self.export(interval: value)))
+		#expect(try target.loadLedger().accounts.map(\.refreshInterval) == [interval])
+	}
+
+	@Test("An export with an unknown interval is refused")
+	func unknownRefreshInterval() {
+		#expect(throws: AllData.ReadError.self) { try AllData(json: Self.export(interval: "everyHour")) }
+	}
+
 	@Test("An invalid split import writes nothing", arguments: ["transaction", "category", "pending", "id", "transaction-id", "position", "negative-position", "one", "zero", "sum", "overflow"])
 	func invalidSplits(_ kind: String) throws {
 		defer { try? FileManager.default.removeItem(at: root) }

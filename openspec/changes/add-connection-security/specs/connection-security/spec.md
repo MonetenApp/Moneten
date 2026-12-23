@@ -217,6 +217,6 @@ The app SHALL NOT repeat a failed refresh of an access on its own within the sam
 
 #### Scenario: Timeout during an automatic refresh
 
-- **GIVEN** the automatic refresh of "Musterbank" timed out at 10:00 and the interval is two hours
+- **GIVEN** the automatic refresh of "Musterbank" timed out at 10:00 and the interval is "four times a day"
 - **WHEN** the app keeps running
-- **THEN** the app contacts "Musterbank" again at 12:00 and not before, unless the user starts a refresh
+- **THEN** the app contacts "Musterbank" again at 16:00 and not before, unless the user starts a refresh

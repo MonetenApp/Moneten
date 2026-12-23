@@ -122,7 +122,7 @@ public struct Account: Identifiable, Hashable, Sendable, Codable {
 		iban: IBAN? = nil, bic: String? = nil, accountNumber: String? = nil, bankCode: String? = nil, bankName: String? = nil, owner: String? = nil,
 		bankBalanceMinor: Int64? = nil, bankBalanceDate: Date? = nil, initialBalanceMinor: Int64 = 0, initialBalanceIsSet: Bool = false, initialBalanceIsDerived: Bool = false, isClosed: Bool = false, comment: String? = nil, sourceID: String? = nil,
 		color: String? = nil, accessID: UUID? = nil, remoteID: String? = nil, refreshedAt: Date? = nil, refreshError: RefreshError? = nil,
-		refreshInterval: RefreshInterval = .everyTwoHours, missesOlderTransactions: Bool = false, bankBalanceIsOutdated: Bool = false, otherBankBalances: [Money] = [], bonusPoints: Int64? = nil, clearingEntry: ClearingEntryMark? = nil) {
+		refreshInterval: RefreshInterval = .fourTimesADay, missesOlderTransactions: Bool = false, bankBalanceIsOutdated: Bool = false, otherBankBalances: [Money] = [], bonusPoints: Int64? = nil, clearingEntry: ClearingEntryMark? = nil) {
 		self.id = id
 		self.groupID = groupID
 		self.position = position
