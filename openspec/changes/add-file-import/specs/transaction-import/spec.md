@@ -1047,6 +1047,59 @@ The app SHALL treat a new booked transaction of a file or a migration like a new
 - **WHEN** the user imports on 23.12.2026 a file with a booked transaction of -500,00 € to "Bahn Beispiel" from 22.12.2026
 - **THEN** no transaction is marked for review
 
+### Requirement: Comment of an imported booking
+
+The app SHALL keep the comment of the imported row when a booked transaction of a file or a migration replaces a pending transaction. When both have a comment, the comment in the app comes first and the comment of the import follows on a new line. When one comment contains the other, the app keeps only the longer one. A pending transaction that an earlier migration stored keeps the comment, the checkmark, and the category that it has in the app when the source books it, because the changes that the user made since the earlier run stay.
+
+#### Scenario: Only the import has a comment
+
+- **GIVEN** a fetched pending transaction of -500,00 € to "Hotel Beispiel" from 20.12.2026 without a comment
+- **WHEN** the user imports on 23.12.2026 a file with a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026 with the comment "Tax 2026"
+- **THEN** the list shows one booked transaction of -500,00 € with the comment "Tax 2026"
+- **AND** a rule that searches the comment for "Tax 2026" matches the transaction
+
+#### Scenario: Both have a comment
+
+- **GIVEN** the pending transaction of the scenario "Only the import has a comment" has the comment "Trip"
+- **WHEN** the user imports the same file
+- **THEN** the booked transaction has the comment "Trip" and, on the next line, "Tax 2026"
+- **AND** a second import of the file changes nothing
+
+#### Scenario: One comment contains the other
+
+- **GIVEN** the pending transaction of the scenario "Only the import has a comment" has the comment "Trip, Tax 2026"
+- **WHEN** the user imports the same file
+- **THEN** the booked transaction has the comment "Trip, Tax 2026"
+
+#### Scenario: Comment on the booking of an old pending transaction
+
+- **GIVEN** a fetched pending transaction of -500,00 € to "Hotel Beispiel" from 13.11.2026 with the end-to-end reference "RES-4711" and without a comment
+- **WHEN** a migration on 23.12.2026 brings a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026 with the reference "RES-4711" and the comment "Tax 2026"
+- **THEN** the list shows one booked transaction of -500,00 € with the comment "Tax 2026"
+
+#### Scenario: The source books a transaction of an earlier migration
+
+- **GIVEN** a migration stored a pending transaction of -10,00 € to "Kiosk" with the comment "Lunch", and the user changed the comment to "Lunch with Max" in the app
+- **WHEN** the source books the transaction, and the migration runs again
+- **THEN** the transaction is booked with the comment "Lunch with Max"
+
+### Requirement: Checkmark and category of an imported booking
+
+The app SHALL keep the checkmark of the imported row, and its category when the user assigned none by hand in the app, when a booked transaction of a file or a migration replaces a pending transaction. A category that a rule assigned in the app gives way to the category of the import.
+
+#### Scenario: Checked and categorized in the source
+
+- **GIVEN** a fetched pending transaction of -500,00 € to "Hotel Beispiel" from 20.12.2026 without a checkmark, which a rule put into "Travel"
+- **WHEN** a migration on 23.12.2026 brings a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026 with a checkmark and the category "Work"
+- **THEN** the booked transaction has a checkmark and the category "Work"
+- **AND** it is no longer marked as new
+
+#### Scenario: Categorized by hand in the app
+
+- **GIVEN** the user put the pending transaction of the scenario "Checked and categorized in the source" into "Family" by hand
+- **WHEN** the same migration runs
+- **THEN** the booked transaction has a checkmark and the category "Family"
+
 ### Requirement: MT940 import
 
 The app SHALL import MT940 files, with the usual extension `.sta`, including the structured purpose fields of German banks for the counterparty name, the account, the bank code, the booking text, and the SEPA references.
