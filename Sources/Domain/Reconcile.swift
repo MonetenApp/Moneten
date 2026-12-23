@@ -276,6 +276,7 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 			var fresh = a
 			fresh.bankBalanceMinor = balance.minorUnits
 			fresh.bankBalanceDate = result.balanceDate ?? now
+			fresh.bankBalanceIsOutdated = false
 			if result.isPortfolio { fresh.kind = .portfolio }
 			// A portfolio shows only its value. Every other account takes what this refresh reports, so a currency or
 			// bonus points that the source no longer reports disappear.
@@ -288,6 +289,15 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 				a = fresh
 				balanceArrived = true
 			}
+		}
+		if !balanceArrived, a.bankBalanceMinor != nil {
+			// The bank may have booked these rows before or after it reported the old balance, also on the same day.
+			let day = Day(a.bankBalanceDate ?? now)
+			func share(_ t: Transaction) -> Int64 { a.bankBalance(through: day, holds: t) ? t.amountMinor : 0 }
+			let changed = r.booked + r.updated
+			let ids = Set(changed.map(\.id))
+			let before = Dictionary(uniqueKeysWithValues: all.lazy.filter { ids.contains($0.id) }.map { ($0.id, share($0)) })
+			if (r.added + changed).contains(where: { share($0) != before[$0.id] ?? 0 }) { a.bankBalanceIsOutdated = true }
 		}
 		if balanceArrived || a != account { r.account = a }
 	}

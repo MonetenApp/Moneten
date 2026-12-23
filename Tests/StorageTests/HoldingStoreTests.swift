@@ -94,8 +94,10 @@ struct HoldingStoreTests {
 		let queue = try DatabaseQueue()
 		defer { try? queue.close() }
 		try Schema.migrator.migrate(queue, upTo: "v34")
-		try Store(queue: queue).save(depot)
-		try queue.write { db in try HoldingRecord(bond).insertOld(db) }
+		try queue.write { db in
+			try depot.insertOld(db)
+			try HoldingRecord(bond).insertOld(db)
+		}
 		try Schema.migrator.migrate(queue)
 		let stored = try Store(queue: queue).loadLedger().holdings(of: [depot.id])
 		#expect(stored == [bond])
@@ -148,8 +150,10 @@ struct HoldingStoreTests {
 		let queue = try DatabaseQueue()
 		defer { try? queue.close() }
 		try Schema.migrator.migrate(queue, upTo: "v35")
-		try Store(queue: queue).save(depot)
-		try queue.write { db in try HoldingRecord(bond).insertOld(db) }
+		try queue.write { db in
+			try depot.insertOld(db)
+			try HoldingRecord(bond).insertOld(db)
+		}
 		try Schema.migrator.migrate(queue)
 		#expect(try Store(queue: queue).loadLedger().holdings(of: [depot.id]).map(\.comment) == [nil])
 	}
@@ -176,8 +180,10 @@ struct HoldingStoreTests {
 		let queue = try DatabaseQueue()
 		defer { try? queue.close() }
 		try Schema.migrator.migrate(queue, upTo: "v36")
-		try Store(queue: queue).save(depot)
-		try queue.write { db in try HoldingRecord(bond).insertOld(db) }
+		try queue.write { db in
+			try depot.insertOld(db)
+			try HoldingRecord(bond).insertOld(db)
+		}
 		try Schema.migrator.migrate(queue)
 		let store = Store(queue: queue)
 		#expect(try store.loadLedger().assetClassColors.isEmpty)
