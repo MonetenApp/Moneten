@@ -3,7 +3,6 @@
 // of account. ProbeSelfTest runs it, and no message leaves the process.
 
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
@@ -155,6 +154,12 @@ final class UnlistedOrdersSelfTest {
 		expect("a refusal with new user parameters shows its error once", refresh(bank), usual + error);
 		expect("and is remembered, so that only the other format is open", refresh(bank), BALANCES + ", HKKAZ:5 | " + BALANCE);
 		expect("until both are refused", refresh(bank), BALANCES + " | " + BALANCE);
+		bank = bank("HKSAL:1", b -> { });
+		refresh(bank);
+		bank.userVersion = "4";
+		refresh(bank);
+		refused = Map.of("HKCAZ", NOT_ALLOWED);
+		for (int i = 0; i < 2; i++) expect("a refusal after an answer under the new parameters shows its error each time", refresh(bank), usual + error);
 	}
 
 	/// The first refresh wants the full history, for which a bank can want a TAN, so the question is for 90 days.
@@ -184,7 +189,7 @@ final class UnlistedOrdersSelfTest {
 				b.asksTANForOrders = true;
 			});
 			expect("the bank refuses the order without HKTAN and then wants a TAN" + kind, refresh(bank), BALANCES + ", HKCAZ:1, HKCAZ:1" + tan + " | " + BALANCE);
-			expect("the message after it is the end of the dialog" + kind, bank.messages.get(bank.messages.size() - 1), "HKEND");
+			expect("the message after it is the end of the dialog, and no HKTAN goes out alone" + kind, bank.messages.subList(bank.messages.size() - 2, bank.messages.size()), "[HKCAZ HKTAN, HKEND]");
 			expect("no later refresh asks" + kind, refresh(bank), BALANCES + " | " + BALANCE);
 			bank = bank("HKSAL:1", b -> {
 				if (app) b.approvalRequests = 3;
@@ -207,17 +212,35 @@ final class UnlistedOrdersSelfTest {
 			refused = Map.of("HKCAZ", NOT_ALLOWED);
 			expect("a refusal of an order with HKTAN goes on with MT940" + kind, refresh(bank), BALANCES + ", HKCAZ:1" + tan + ", HKKAZ:5, HKKAZ:5 | " + GIRO + " 1234.56 2 rows, " + REST);
 		}
+		MadeUpBank two = bank("HKSAL:1", b -> {
+			b.saysTAN = Set.of("HKCAZ");
+			b.asksTANForOrders = true;
+			b.listed = b.listed.stream().map(l -> l.replace("+HKKAZ:1", "")).toList();
+		});
+		expect("the question of the next account goes out without the TAN of the first one", refresh(two), "HKSAL:6, HKSAL:6, HKCAZ:1 & HKTAN:6, HKKAZ:5, HKKAZ:5 | " + BALANCE);
 		MadeUpBank bank = bank("HKSAL:1", b -> { });
 		refused = Map.of("HKCAZ", OrdersSelfTest.NEEDS_TAN);
 		expect("the bank wants a TAN (9075) also with HKTAN", refresh(bank), BALANCES + ", HKCAZ:1, HKCAZ:1 & HKTAN:6 | " + BALANCE);
 		expect("and is asked once", refresh(bank), BALANCES + " | " + BALANCE);
 	}
 
-	/// Any other error is no word about the order, so the user sees it and the next refresh asks again.
+	/// No error of the bank to the question reaches the user. A code that says that the bank does not take the order for the
+	/// account is a refusal, and any other one can be gone the next day, so the next refresh asks again.
 	static void otherErrors() throws Exception {
+		for (String code : List.of("9130", "9110", "9140", "9145", "9150", "9160", "9170", "9180", "9370", "9380")) {
+			MadeUpBank bank = bank("", b -> list(b, "40", "HKSAL:1"));
+			refused = Map.of("HKCAZ", code + "::Auftrag abgelehnt", "HKKAZ", code + "::Auftrag abgelehnt");
+			expect("a loan refuses both formats with " + code, refresh(bank), BALANCES + ", HKCAZ:1, HKKAZ:5 | " + BALANCE);
+			expect("and gets no question later after " + code, refresh(bank), BALANCES + " | " + BALANCE);
+		}
+		for (String code : List.of("9210", "9000", "9999")) {
+			MadeUpBank bank = bank("", b -> list(b, "40", "HKSAL:1"));
+			refused = Map.of("HKCAZ", code + "::Zurzeit nicht verf\u00fcgbar");
+			for (int i = 0; i < 2; i++) expect("a loan shows no error with the code " + code + " that can be temporary", refresh(bank), BALANCES + ", HKCAZ:1 | " + BALANCE);
+			refused = Map.of();
+			expect("and the question after " + code + " stays open", refresh(bank), BALANCES + ", HKCAZ:1 | " + WHOLE);
+		}
 		MadeUpBank bank = bank("HKSAL:1", b -> { });
-		refused = Map.of("HKCAZ", "9130::Zurzeit nicht verf\u00fcgbar");
-		for (int i = 0; i < 2; i++) expect("another error stays beside the balance", refresh(bank), BALANCES + ", HKCAZ:1 | " + GIRO + " 1234.56 no rows 9130, " + REST);
 		bank = bank("HKSAL:1", b -> {
 			b.saysTAN = Set.of("HKCAZ");
 			b.gone = true;
@@ -225,6 +248,27 @@ final class UnlistedOrdersSelfTest {
 		expect("a connection that breaks at the question is no error of the account", refresh(bank), BALANCES + ", HKCAZ:1 & HKTAN:6 | " + BALANCE);
 		bank.gone = false;
 		expect("and the next refresh asks again", refresh(bank), BALANCES + ", HKCAZ:1 & HKTAN:6 | " + WHOLE);
+		bank = bank("HKSAL:1", b -> {
+			b.saysTAN = Set.of("HKCAZ");
+			b.asksTANForOrders = true;
+		});
+		refused = Map.of("HKCAZ", "9999::Zurzeit nicht verf\u00fcgbar");
+		for (int i = 0; i < 2; i++) expect("a temporary error of an order with HKTAN", refresh(bank), BALANCES + ", HKCAZ:1 & HKTAN:6 | " + BALANCE);
+		bank = bank("HKSAL:1", b -> b.saysTAN = Set.of("HKKAZ"));
+		refused = Map.of("HKCAZ", NOT_ALLOWED);
+		MadeUpBank parts = bank;
+		bank.onOrder = () -> parts.gone = parts.orders.size() == 7;
+		String tan = "HKSAL:6, HKSAL:6, HKKAZ:5 & HKTAN:6, HKKAZ:5 & HKTAN:6, ", question = "HKKAZ:5 & HKTAN:6, HKKAZ:5 & HKTAN:6 | ";
+		expect("a connection that breaks between two parts leaves no half of the transactions", refresh(bank), tan + "HKCAZ:1, " + question + BALANCE);
+		bank.onOrder = () -> { };
+		bank.gone = false;
+		expect("and the next refresh asks for both again", refresh(bank), tan + question + GIRO + " 1234.56 2 rows, " + REST);
+		bank = bank("HKSAL:1", b -> OrdersSelfTest.text("</Document>", "").accept(b));
+		for (int i = 0; i < 2; i++) expect("an answer with transactions that does not read shows its error", refresh(bank), BALANCES + ", HKCAZ:1 | " + GIRO + " 1234.56 no rows unreadable, " + REST);
+		bank = bank("HKSAL:1", b -> { });
+		refresh(bank);
+		refused = Map.of("HKCAZ", "9999::Zurzeit nicht verf\u00fcgbar");
+		expect("an error of an order that the bank carried out before shows", refresh(bank), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKKAZ:5 | " + GIRO + " 1234.56 no rows 9999, " + REST);
 	}
 
 	/// Only the end of the dialog, a block, and a wrong PIN stop it, and no listed order comes after the question.
@@ -232,11 +276,23 @@ final class UnlistedOrdersSelfTest {
 		MadeUpBank bank = bank("HKSAL:1", b -> b.closes = "HKCAZ");
 		refused = Map.of("HKCAZ", NOT_ALLOWED);
 		expect("the bank refuses the order and ends the dialog (9800)", refresh(bank), BALANCES + ", HKCAZ:1 | " + BALANCE);
-		expect("the next refresh asks only for the other format", refresh(bank), BALANCES + ", HKKAZ:5, HKKAZ:5 | " + GIRO + " 1234.56 2 rows, " + REST);
+		expect("the next refresh asks only for the other format after 9800", refresh(bank), BALANCES + ", HKKAZ:5, HKKAZ:5 | " + GIRO + " 1234.56 2 rows, " + REST);
+		bank = bank("HKSAL:1", b -> { });
+		refused = Map.of("HKCAZ", NOT_ALLOWED + "+9800::Dialog abgebrochen");
+		expect("both codes at the order", refresh(bank), BALANCES + ", HKCAZ:1 | " + BALANCE);
+		expect("leave the other format open", refresh(bank), BALANCES + ", HKKAZ:5, HKKAZ:5 | " + GIRO + " 1234.56 2 rows, " + REST);
+		bank = bank("HKSAL:1", b -> b.closes = "HKCAZ");
+		refused = Map.of("HKCAZ", "9999::Zurzeit nicht verf\u00fcgbar");
+		expect("a temporary error beside 9800 does not show", refresh(bank), BALANCES + ", HKCAZ:1 | " + BALANCE);
+		expect("and the next refresh asks again after it", refresh(bank), BALANCES + ", HKCAZ:1 | " + BALANCE);
+		bank = bank("HKSAL:1", b -> b.closes = "HKCAZ");
+		expect("9800 without another error shows", refresh(bank), BALANCES + ", HKCAZ:1 | " + GIRO + " 1234.56 no rows 9800, " + REST);
 		bank = asking(b -> { });
 		refused = Map.of("HKCAZ", NOT_ALLOWED + "+9931::Der Zugang ist gesperrt");
 		expect("a block beside the refusal shows, and nothing more goes out", refresh(bank), BALANCES + ", HKCAZ:1 | " + GIRO + " 1234.56 no rows 9931, " + REST);
-		expect("no second login follows", bank.logins, 1);
+		expect("no second login follows a block", bank.logins, 1);
+		refused = Map.of();
+		expect("a refusal beside a block is no answer about the order", refresh(bank), BALANCES + ", HKCAZ:1 | " + WHOLE);
 	}
 
 	/// comdirect can ask to send an order again, with 9010 too, which is no refusal. A second login only for the question could ask for a TAN.
@@ -278,21 +334,29 @@ final class UnlistedOrdersSelfTest {
 		refused = Map.of("HKCAZ", NOT_ALLOWED, "HKKAZ", NOT_ALLOWED);
 		expect("fails as before after a refusal", refresh(bank), savings + ", HKCAZ:1, HKKAZ:5 | " + GIRO + " fails: noJobs, " + REST);
 		expect("and also later", refresh(bank), savings + " | " + GIRO + " fails: noJobs, " + REST);
+		bank = bank("HKSPA:1", b -> { });
+		expect("without another account the question is the first order", ProbeSelfTest.refreshes(bank, 1, ProbeSelfTest.requested(GIRO, GIRO)), "[HKCAZ:1, " + GIRO + " no balance 3 rows]");
 		bank = bank("HKWPD:1", b -> { });
 		expect("a securities account gets no question", refresh(bank), "HKWPD:5, " + savings + " | " + GIRO + " 1234.56 no rows, " + REST);
 	}
 
+	/// A card gets the card statements first, and then the orders of any account.
 	static void cards() throws Exception {
-		List<String> rows = new ArrayList<>();
-		for (List<String> offered : List.of(List.of("DKKKU"), List.of("HKKKU"), List.of("DKKKU", "HKKKU"))) {
-			MadeUpBank bank = bank("", b -> {
-				b.cardOrders = offered;
-				list(b, "50", "HKSAL:1");
-			});
-			refresh(bank, MadeUpBank.CARD, ProbeSelfTest.SINCE);
-			rows.add(offered + ": " + OrdersSelfTest.sent(bank));
-		}
-		expect("a card gets the card statement that the bank offers", rows, List.of("[DKKKU]: " + BALANCES + ", DKKKU:2", "[HKKKU]: " + BALANCES + ", HKKKU:1, HKKKU:1",
-			"[DKKKU, HKKKU]: " + BALANCES + ", DKKKU:2"));
+		expect("a card at a bank with DKKKU", card(List.of("DKKKU"), Map.of()), BALANCES + ", DKKKU:2");
+		expect("a card at a bank with HKKKU", card(List.of("HKKKU"), Map.of()), BALANCES + ", HKKKU:1, HKKKU:1");
+		expect("a card at a bank with both", card(List.of("DKKKU", "HKKKU"), Map.of()), BALANCES + ", DKKKU:2");
+		expect("HKKKU follows a refused DKKKU", card(List.of("DKKKU", "HKKKU"), Map.of("DKKKU", NOT_ALLOWED)), BALANCES + ", DKKKU:2, HKKKU:1, HKKKU:1");
+		expect("a card at a bank without card orders", card(List.of(), Map.of("HKCAZ", NOT_ALLOWED, "HKKAZ", NOT_ALLOWED)), BALANCES + ", HKKAZ:5");
+	}
+
+	private static String card(List<String> offered, Map<String, String> refusals) throws Exception {
+		MadeUpBank bank = bank("", b -> {
+			b.cardOrders = offered;
+			list(b, "50", "HKSAL:1");
+		});
+		refused = refusals;
+		String result = refresh(bank, MadeUpBank.CARD, ProbeSelfTest.SINCE);
+		if (result.contains(" 9")) return result;
+		return OrdersSelfTest.sent(bank);
 	}
 }
