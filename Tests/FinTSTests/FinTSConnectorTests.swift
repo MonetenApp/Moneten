@@ -737,17 +737,42 @@ struct FinTSConnectorTests {
 		// A pending row from 120 days ago, fetched yesterday.
 		let pending = AccountRequest(accountID: UUID(), name: "Card", remoteID: "C", since: today.adding(days: -120), lastFetched: today.adding(days: -1), currency: "EUR")
 		let recent = AccountRequest(accountID: UUID(), name: "Daily", remoteID: "D", since: today.adding(days: -10), lastFetched: today.adding(days: 4 - 14), currency: "EUR")
+		// A bank that offers 30 days: 60 days of pause leave a gap, and 10 days leave none.
+		let gap = AccountRequest(accountID: UUID(), name: "Short", remoteID: "E", since: today.adding(days: -74), lastFetched: today.adding(days: -60), currency: "EUR")
+		let covered = AccountRequest(accountID: UUID(), name: "Shorter", remoteID: "F", since: today.adding(days: -24), lastFetched: today.adding(days: -10), currency: "EUR")
 		let report = try await refresh("""
 			read cmd
 			echo '{"type":"result","account":"A","transactions":{"from":"\(today.adding(days: -90))","rows":[]},"errors":[]}'
 			echo '{"type":"result","account":"B","transactions":{"from":"\(today.adding(days: -90))","rows":[]},"errors":[]}'
 			echo '{"type":"result","account":"C","transactions":{"from":"\(today.adding(days: -90))","rows":[]},"errors":[]}'
 			echo '{"type":"result","account":"D","transactions":{"from":"\(today.adding(days: -10))","rows":[]},"errors":[]}'
-			""", accounts: [old, pause, pending, recent])
-		let missing = [old, pause, pending, recent].map { request -> Bool? in
+			echo '{"type":"result","account":"E","transactions":{"from":"\(today.adding(days: -30))","rows":[]},"errors":[]}'
+			echo '{"type":"result","account":"F","transactions":{"from":"\(today.adding(days: -24))","rows":[]},"errors":[]}'
+			""", accounts: [old, pause, pending, recent, gap, covered])
+		let missing = [old, pause, pending, recent, gap, covered].map { request -> Bool? in
 			if case let .fetched(result) = report.outcomes[request.accountID] { result.missesOlder } else { nil }
 		}
-		#expect(missing == [true, false, false, false])
+		#expect(missing == [true, false, false, false, true, false])
+	}
+
+	@Test("The full history of a bank that offers 30 days is complete, and keeps a pending row from before these days")
+	func fullHistoryOfThirtyDays() async throws {
+		let today = Day.today()
+		let account = Account(id: Self.giro.accountID, groupID: nil, position: 0, name: "Giro", kind: .giro, source: .bank, currency: "EUR", missesOlderTransactions: true)
+		func pending(_ days: Int) -> Transaction {
+			Transaction(accountID: account.id, bookingDate: today.adding(days: -days), amountMinor: -500_00, currency: "EUR", name: "Hotel Beispiel", purpose: "Reservierung", isPending: true)
+		}
+		let stored = [pending(40), pending(30), pending(10)]
+		let report = try await refresh("""
+			read cmd
+			echo '{"type":"result","account":"DE02120300000000202051","transactions":{"covers":"\(today.adding(days: -30))","rows":[]},"errors":[]}'
+			""", accounts: [Self.giro])
+		guard case let .fetched(result) = report.outcomes[account.id] else { Issue.record("giro not fetched"); return }
+		#expect(result.isComplete)
+		#expect(!result.missesOlder)
+		let merged = reconcile(.refresh(result), into: account, stored: stored, deleted: [], rules: Categorizer(ledger: Ledger(accounts: [account])), now: .now)
+		#expect(merged.dropped == [stored[1].id, stored[2].id])
+		#expect(merged.account?.missesOlderTransactions == false)
 	}
 
 	@Test("The state of the access is the passport alone: each result says what its own answer misses, and the account keeps the mark")

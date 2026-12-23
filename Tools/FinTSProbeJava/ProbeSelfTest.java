@@ -621,9 +621,12 @@ final class ProbeSelfTest {
 
 	static final String IBAN = MadeUpBank.IBAN;
 
+	/// The first day of a normal refresh. It is inside the days that the made-up bank offers.
+	static final String SINCE = java.time.LocalDate.now().minusDays(80).toString();
+
 	/// An account of the command "refresh" for the last days, with the IBAN that the app knows or null.
 	static Map<String, Object> requested(String id, String iban) {
-		return FinTSHelper.message("account", "id", id, "iban", iban, "from", "2026-10-01");
+		return FinTSHelper.message("account", "id", id, "iban", iban, "from", SINCE);
 	}
 
 	/// One account of a refresh request for an account of the app in `currency`.

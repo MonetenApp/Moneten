@@ -3,6 +3,9 @@
 // answers that do not read (issue #658).
 // ProbeSelfTest runs them, and no message leaves the process.
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
@@ -18,6 +21,8 @@ import org.kapott.hbci.passport.storage.PassportData;
 final class OrdersSelfTest {
 	static final String IBAN = MadeUpBank.IBAN, CARD = MadeUpBank.CARD, NATIONAL = "202051::280:12030000", NAMED = IBAN + ":BYLADEM1001";
 	static final String NEEDS_TAN = "9075::Starke Kundenauthentifizierung notwendig", RESEND = "9010::Bitte senden Sie die Anfrage erneut.";
+	/// The first day of a normal refresh, as an order holds it.
+	static final String SINCE = ProbeSelfTest.SINCE.replace("-", "");
 
 	static void run() throws Exception {
 		cards();
@@ -27,6 +32,7 @@ final class OrdersSelfTest {
 		approvalsAtComdirect();
 		consorsbank();
 		fullHistory();
+		offeredDays();
 		nationalNumber();
 		olderState();
 		unreadableAnswers();
@@ -69,7 +75,7 @@ final class OrdersSelfTest {
 		expect("a card with HKKKU and HKKKS gets its balance and the rows of both parts", refresh(bank, CARD), CARD + " -1234.56 5 rows");
 		String account = "::" + CARD + "::280:12030000+" + CARD;
 		expect("the orders of the card name it by its number and carry the first day", bank.orders,
-			List.of("HKKKS:1+" + account, "HKKKU:1+" + account + "++20261001", "HKKKU:1+" + account + "++20261001+++SEITE2-CARD"));
+			List.of("HKKKS:1+" + account, "HKKKU:1+" + account + "++" + SINCE, "HKKKU:1+" + account + "++" + SINCE + "+++SEITE2-CARD"));
 		expect("a debit is negative, a refund positive, and the mark of the bank decides about a signed amount", rows("amount"), "[-19.90, 25.00, -150.00, -3.69, -5.00]");
 		expect("a row that no bill of the card holds yet is booked", rows("pending"), "[false, false, false, false, false]");
 		expect("the days of the rows, the last one without a value date", rows("booked") + " " + rows("value"),
@@ -96,7 +102,7 @@ final class OrdersSelfTest {
 		MadeUpBank subaccount = withCard("HKKKU");
 		subaccount.cardSubnumber = "01";
 		expect("a subnumber of the account data goes with the card", refresh(subaccount, CARD + "/01") + " " + String.join(" & ", subaccount.orders.stream().limit(1).toList()),
-			CARD + "/01 -987.65 5 rows HKKKU:1+::" + CARD + ":01:280:12030000+" + CARD + "+01+20261001");
+			CARD + "/01 -987.65 5 rows HKKKU:1+::" + CARD + ":01:280:12030000+" + CARD + "+01+" + SINCE);
 
 		MadeUpBank named = withCard("HKSAL", "HKKKU");
 		expect("a card with HKSAL and HKKKU", refresh(named, CARD), "HKSAL:6, " + CARD + " -46.12 5 rows");
@@ -223,6 +229,69 @@ final class OrdersSelfTest {
 		String result = ProbeSelfTest.refreshes(bank, 1, FinTSHelper.message("account", "id", IBAN)).get(0);
 		expect("a refresh of the full history whose orders the bank wants with HKTAN", result, "HKSAL:6, HKCAZ:1, HKSAL:6, HKCAZ:1, " + IBAN + " 1234.56 3 rows");
 		expect("only the TAN of the transactions may be for older ones", ProbeSelfTest.challenges, "[login, download, download older transactions]");
+	}
+
+	/// A refresh asks for no more days than the bank offers, and names the first day that its answer covers (issue #659).
+	/// Each statement has bank parameters of its own.
+	static void offeredDays() throws Exception {
+		for (String order : List.of("HKCAZ", "HKKAZ", "DKKKU", "HKKKU")) {
+			boolean card = order.endsWith("KKU"), camt = order.equals("HKCAZ");
+			String account = card ? CARD : camt ? IBAN : SAVINGS;
+			java.util.function.Function<String, MadeUpBank> offering = days -> ProbeSelfTest.bankOf(b -> {
+				b.days = days;
+				if (card) b.cardOrders = List.of(order);
+			});
+			expect(order + " after 60 days without a refresh at a bank that offers 30", days(offering.apply("30"), account, 74), "order 30 from 30");
+			expect(order + " after 10 days without a refresh at a bank that offers 30", days(offering.apply("30"), account, 24), "order 24 from 24");
+			expect(order + " from the first day that the bank offers", days(offering.apply("30"), account, 30), "order 30 from 30");
+			expect(order + " at a bank that offers more days", days(offering.apply("360"), account, 74), "order 74 from 74");
+			expect(order + " at a bank that offers 0 days", days(offering.apply("0"), account, 74), "order 74 from 74");
+			// hbci4java itself gives CAMT the first day that the bank offers. The other orders name no day.
+			expect(order + " for the full history covers the days that the bank offers", days(offering.apply("30"), account, null),
+				(camt ? "order 30" : "order null") + " covers 30");
+			expect(order + " for the full history at a bank that offers 0 days", days(offering.apply("0"), account, null), camt ? "order 0 covers 0" : "order null");
+
+			MadeUpBank warning = offering.apply("30");
+			// The return codes of FinTS have none for a shorter range, so the parameters decide and not the warning.
+			warning.warnings = Map.of(order, "3000::Zeitraum verk\u00fcrzt");
+			expect(order + " with the warning of a shorter answer", days(warning, account, 74), "order 30 from 30");
+
+			MadeUpBank unknown = offering.apply("30");
+			refresh(unknown, account);
+			ProbeSelfTest.stored = withoutDays();
+			expect(order + " with bank parameters without a number of days", days(unknown, account, 74), "order 74 from 74");
+
+			MadeUpBank shorter = offering.apply("360");
+			refresh(shorter, account);
+			ProbeSelfTest.stored = ProbeSelfTest.lastState;
+			shorter.days = "30";
+			shorter.bankVersion = "79";
+			shorter.refusesAnonymous = true;
+			expect(order + " at a bank that offers fewer days than the stored parameters", days(shorter, account, 74), "order 30 from 30");
+		}
+	}
+
+	/// The first day of the last order for transactions, and the one that the result names for the app, each as the number
+	/// of days before today. `since` is the day that the app asks for, or null for the full history.
+	private static String days(MadeUpBank bank, String account, Integer since) throws Exception {
+		LocalDate today = LocalDate.now();
+		bank.orders.clear();
+		ProbeSelfTest.refreshes(bank, 1, FinTSHelper.message("account", "id", account, "from", since == null ? null : today.minusDays(since).toString()));
+		String order = bank.orders.stream().flatMap(m -> Arrays.stream(m.split(" & "))).filter(o -> o.matches("(HKCAZ|HKKAZ|DKKKU|HKKKU):.*")).reduce((a, b) -> b).orElse("");
+		String day = Arrays.stream(order.split("\\+")).filter(f -> f.matches("20[0-9]{6}")).findFirst().orElse(null);
+		Map<?, ?> transactions = (Map<?, ?>) result().get("transactions");
+		String days = "order " + (day == null ? null : ChronoUnit.DAYS.between(LocalDate.parse(day, DateTimeFormatter.BASIC_ISO_DATE), today));
+		for (String key : List.of("from", "covers")) {
+			if (transactions.get(key) != null) days += " " + key + " " + ChronoUnit.DAYS.between(LocalDate.parse(transactions.get(key).toString()), today);
+		}
+		return days;
+	}
+
+	/// The state of the last run, whose bank parameters say for no order how many days the bank offers.
+	private static String withoutDays() throws Exception {
+		FinTSHelper.Passport.State state = FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(ProbeSelfTest.lastState));
+		state.data().bpd.keySet().removeIf(k -> k.toString().endsWith(".timerange"));
+		return Base64.getEncoder().encodeToString(FinTSHelper.Passport.serialize(state.data(), state.tanMedium()));
 	}
 
 	/// An account whose IBAN neither the bank nor the app knows, at a bank whose orders all name the IBAN by their version.
@@ -498,6 +567,14 @@ final class OrdersSelfTest {
 		String from = java.time.LocalDate.now().minusDays(90).toString();
 		expect("their transactions start 90 days ago", ProbeSelfTest.lines.stream().filter(l -> l.contains("\"type\":\"result\""))
 			.map(l -> l.contains("\"from\":\"" + from + "\"")).toList(), "[false, true, true]");
+		MadeUpBank fewer = ProbeSelfTest.bankOf(b -> {
+			b.saysTAN = Set.of("HKCAZ");
+			b.days = "30";
+		});
+		brokenFull(fewer, breaks.andThen(b -> ProbeSelfTest.skips = true), HOLDINGS, SAVINGS, GIRO);
+		String offered = java.time.LocalDate.now().minusDays(30).toString();
+		expect("or on the first day that the bank offers", ProbeSelfTest.lines.stream().filter(l -> l.contains("\"type\":\"result\""))
+			.map(l -> l.contains("\"from\":\"" + offered + "\"")).toList(), "[false, true, true]");
 		MadeUpBank refused = ProbeSelfTest.bankOf(b -> b.saysTAN = Set.of("HKCAZ"));
 		expect("a refused login after that cancel keeps every answer", brokenFull(refused, breaks.andThen(b -> {
 			ProbeSelfTest.skips = true;
