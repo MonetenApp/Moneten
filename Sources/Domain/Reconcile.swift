@@ -113,7 +113,7 @@ public struct Reconciliation: Sendable, Equatable {
 /// Pure: the same input gives the same result, and merging the same delivery into the result gives
 /// nothing to write except the balance. `stored` must be all live rows of `account`, and `deleted` all
 /// its deleted rows, and `holdings` all its stored positions. Delivered rows are read for their bank fields
-/// and, from a file or a migration, the comment, the checkmark, and a category set by hand.
+/// and a category set by hand, which a refresh never sends. The comment and the checkmark count only from a file or a migration.
 public func reconcile(_ delivery: Delivery, into account: Account, stored: [Transaction], deleted: [DeletedTransaction],
 	holdings: [Holding] = [], split: Set<UUID> = [], rules: Categorizer, now: Date) -> Reconciliation {
 	reconcile(delivery, into: account, stored: stored, deleted: deleted, holdings: holdings, split: split, rules: rules, now: now, checkpoint: { _ in })
@@ -998,11 +998,16 @@ extension Transaction {
 			originalAmount: delivered.originalAmount, deviatingParty: delivered.deviatingParty)
 	}
 
-	/// The comment in the app, then the one of the import on a new line. A comment that contains the other one stands alone.
+	/// The comment in the app as it is, then each line of the import that it does not have yet. Whole lines compare, because
+	/// "Tax" is another comment than "Taxi". Blank lines and spaces at the ends of a line do not count.
 	static func joinedComment(_ own: String?, imported: String?) -> String? {
 		guard let imported, !imported.isEmpty else { return own }
-		guard let own, !own.isEmpty, !imported.contains(own) else { return imported }
-		return own.contains(imported) ? own : own + "\n" + imported
+		guard let own, !own.isEmpty else { return imported }
+		func lines(_ text: String) -> [String] {
+			text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+		}
+		let known = Set(lines(own))
+		return ([own] + lines(imported).filter { !known.contains($0) }).joined(separator: "\n")
 	}
 
 	func takingBankFields(of delivered: Transaction) -> Transaction {
