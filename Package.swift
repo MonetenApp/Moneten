@@ -57,7 +57,7 @@ let package = Package(
 		// LocalBank holds the made-up bank on https://localhost that the tests of ext record start.
 		.testTarget(name: "ExtToolTests", dependencies: ["ext", "ExtensionHost", "TestSupport"], exclude: ["LocalBank"]),
 		.testTarget(name: "ExtensionCatalogTests", dependencies: ["ExtensionCatalog", "Domain", "Storage", "StorageTestSupport", "TestSupport"]),
-		.testTarget(name: "FinTSTests", dependencies: ["FinTS", "TestSupport"], exclude: ["helper-lines.jsonl"]),
+		.testTarget(name: "FinTSTests", dependencies: ["FinTS", "Import", "TestSupport"], exclude: ["helper-lines.jsonl"]),
 	],
 	swiftLanguageModes: [.v6]
 )

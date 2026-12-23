@@ -46,7 +46,7 @@ final class CommerzbankGroupSelfTest {
 		answer.jobStatus.addRetVal(new HBCIRetVal(null, null, null, "0020", "Auftrag ausgeführt", null));
 		answer.appendMT942Data("\r\n:20:STARTUMS\r\n:25:12030000/0000202051\r\n:28C:1/1\r\n:34F:EURD0,\r\n:13D:2611141200+0100\r\n:61:" + line61
 			+ "\r\n:86:105?00LASTSCHRIFT?20SVWZ+Abschlag November?32Stadtwerke Musterstadt\r\n:90D:1EUR42,00\r\n:90C:0EUR0,\r\n-\r\n");
-		Map<String, Object> result = FinTSHelper.result("DE02120300000000202051", null, null, answer, false);
+		Map<String, Object> result = FinTSHelper.result("DE02120300000000202051", null, SelfTest.TODAY, null, answer, false);
 		return (List<Object>) ((Map<String, Object>) result.get("transactions")).get("rows");
 	}
 
@@ -190,7 +190,7 @@ final class CommerzbankGroupSelfTest {
 		List<String> lines = SelfTest.sent(() -> after.addAll(SecondDialog.run(bank, passport, all, callback, new HBCIExecStatus())));
 		StringBuilder results = new StringBuilder();
 		for (FinTSHelper.Jobs jobs : after) {
-			Map<String, Object> result = FinTSHelper.result(jobs.id(), jobs.from(), null, (GVRKUms) jobs.statements().getJobResult(), false);
+			Map<String, Object> result = FinTSHelper.result(jobs.id(), jobs.from(), jobs.today(), null, (GVRKUms) jobs.statements().getJobResult(), false);
 			results.append(" ").append(jobs.id()).append("=").append(FinTSHelper.Json.write(result.get("errors")));
 		}
 		return bank.dialogs + " " + lines + results;

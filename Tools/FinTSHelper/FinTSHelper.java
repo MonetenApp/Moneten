@@ -1680,12 +1680,75 @@ public class FinTSHelper {
 		}
 	}
 
+	/// The transactions in CAMT. hbci4java makes no row of an entry whose first details (NtryDtls) hold no transaction
+	/// (TxDtls), as of a collective booking with its batch (Btch) alone, and does not say so (issue #688). So it reads the
+	/// answer without such details, and an entry that has no others gets an empty transaction. Its row then has the text of the
+	/// entry as the booking text and no purpose, as the file import reads it, so the same booking from a file is the same row.
+	/// An entry without any details stays as it is: hbci4java gives it the text as the purpose too, and the app stored it so.
+	static final class CamtJob extends org.kapott.hbci.GV.GVKUmsAllCamt {
+		CamtJob(HBCIHandler handle) {
+			super(handle);
+		}
+
+		@Override
+		protected void extractResults(HBCIMsgStatus status, String header, int index) {
+			Properties data = status.getData();
+			for (String key : data.stringPropertyNames()) {
+				if (key.startsWith(header + ".booked.") || key.equals(header + ".notbooked")) data.setProperty(key, withTransactions(data.getProperty(key)));
+			}
+			super.extractResults(status, header, index);
+		}
+
+		/// An answer without such an entry stays as the bank sent it, and a document that does not read too, so that hbci4java
+		/// reports it.
+		static String withTransactions(String document) {
+			try {
+				org.w3c.dom.Document xml = xml(document);
+				org.w3c.dom.NodeList entries = xml.getElementsByTagNameNS("*", "Ntry");
+				boolean changed = false;
+				for (int i = 0; i < entries.getLength(); i++) {
+					List<org.w3c.dom.Element> details = children((org.w3c.dom.Element) entries.item(i), "NtryDtls");
+					List<org.w3c.dom.Element> empty = details.stream().filter(d -> children(d, "TxDtls").isEmpty()).toList();
+					if (empty.isEmpty()) continue;
+					changed = true;
+					if (empty.size() == details.size()) {
+						org.w3c.dom.Element first = empty.get(0);
+						first.appendChild(xml.createElementNS(first.getNamespaceURI(), first.getPrefix() == null ? "TxDtls" : first.getPrefix() + ":TxDtls"));
+					} else {
+						for (org.w3c.dom.Element d : empty) d.getParentNode().removeChild(d);
+					}
+				}
+				if (!changed) return document;
+				java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+				javax.xml.transform.TransformerFactory.newInstance().newTransformer()
+					.transform(new javax.xml.transform.dom.DOMSource(xml), new javax.xml.transform.stream.StreamResult(out));
+				return out.toString(Comm.ENCODING);
+			} catch (Exception e) {
+				return document;
+			}
+		}
+	}
+
+	/// A raw CAMT document, which holds the bytes of the answer as hbci4java keeps them, so they become bytes again in its
+	/// encoding, as it parses them.
+	static org.w3c.dom.Document xml(String document) throws Exception {
+		javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+		factory.setNamespaceAware(true);
+		factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+		factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+		factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+		factory.setXIncludeAware(false);
+		factory.setExpandEntityReferences(false);
+		return factory.newDocumentBuilder().parse(new ByteArrayInputStream(document.getBytes(Comm.ENCODING)));
+	}
+
 	/// A field `:61:` of raw MT940 text, up to the next field or the end of the statement.
 	static final Pattern MT940_ROW = Pattern.compile("(?m)^:61:(.*?)(?=\\r?\\n(?::[0-9]{2}[A-Z]?:|-))", Pattern.DOTALL);
 
 	/// A row of a raw statement: the original amount that it gives, or null, and what pairs it with a row of hbci4java,
 	/// its booked amount with its sign, and in MT940 its value date (yyMMdd) and its entry date (MMdd) when it has one.
-	record RawRow(String[] original, BigDecimal amount, String value, String entry) {
+	/// `undated` is a CAMT entry without any date. A row of MT940 always has its value date.
+	record RawRow(String[] original, BigDecimal amount, String value, String entry, boolean undated) {
 		/// Whether `l` is the row that hbci4java made from this one.
 		boolean pairs(UmsLine l) {
 			return amount != null && l.value != null && amount.compareTo(l.value.getBigDecimalValue()) == 0
@@ -1711,44 +1774,35 @@ public class FinTSHelper {
 			String[] original = lineBreak < 0 ? null : originalAmount(field.substring(lineBreak + 1));
 			Matcher line = MT940_LINE.matcher((lineBreak < 0 ? field : field.substring(0, lineBreak)).strip());
 			if (!line.matches()) {
-				rows.add(new RawRow(original, null, null, null));
+				rows.add(new RawRow(original, null, null, null, false));
 				continue;
 			}
 			boolean negative = line.group(3).isEmpty() ? line.group(4).equals("D") : line.group(4).equals("C");
 			String amount = line.group(5).replace(',', '.');
 			if (amount.endsWith(".")) amount = amount.substring(0, amount.length() - 1);
 			BigDecimal value = new BigDecimal(amount);
-			rows.add(new RawRow(original, negative ? value.negate() : value, line.group(1), line.group(2)));
+			rows.add(new RawRow(original, negative ? value.negate() : value, line.group(1), line.group(2), false));
 		}
 		return rows;
 	}
 
-	/// The original amount of each entry of raw CAMT documents, which hold the bytes of the answer as hbci4java keeps them,
-	/// so they become bytes again in its encoding, as it parses them. In the order in which hbci4java makes its rows: an entry
-	/// whose first transaction details hold no transaction makes none. hbci4java reads the instructed amount only for a
-	/// return. The amount of the entry wins, or else the sum of its transactions when each has one in the same currency.
+	/// The original amount of each entry of the raw CAMT documents that `CamtJob` gave to hbci4java, in the order of its rows.
+	/// hbci4java reads the instructed amount only for a return. The amount of the entry wins, or else the sum of its transactions when each has one in the same currency.
 	/// Null for an entry without one or with one that does not read in full, and null for the whole list when a document
 	/// does not read. An entry whose booked amount or sign hbci4java could not read fails (`readsAmount`, `readsMark`).
 	static List<RawRow> camtOriginals(List<String> documents) {
 		List<RawRow> originals = new ArrayList<>();
 		try {
-			javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
-			factory.setNamespaceAware(true);
-			factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-			factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-			factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-			factory.setXIncludeAware(false);
-			factory.setExpandEntityReferences(false);
 			for (String document : documents) {
-				org.w3c.dom.NodeList entries = factory.newDocumentBuilder().parse(new ByteArrayInputStream(document.getBytes(org.kapott.hbci.comm.Comm.ENCODING)))
-					.getElementsByTagNameNS("*", "Ntry");
+				org.w3c.dom.NodeList entries = xml(document).getElementsByTagNameNS("*", "Ntry");
 				for (int i = 0; i < entries.getLength(); i++) {
 					org.w3c.dom.Element entry = (org.w3c.dom.Element) entries.item(i);
-					if (!children(entry, "Amt").stream().allMatch(FinTSHelper::readsAmount) || !readsMark(entry))
+					String unread = unreadPart(entry);
+					if (unread != null) {
+						diagnostic("FinTSHelper: " + unread + " of a CAMT row does not read");
 						throw new Failure("unreadable", null, "The bank sent a transaction whose amount does not read or has no sign, so nothing of this account was stored.");
-					List<org.w3c.dom.Element> details = children(entry, "NtryDtls");
-					if (!details.isEmpty() && children(details.get(0), "TxDtls").isEmpty()) continue;
-					originals.add(new RawRow(instructed(entry, details), bookedAmount(entry), null, null));
+					}
+					originals.add(new RawRow(instructed(entry, children(entry, "NtryDtls")), bookedAmount(entry), null, null, undated(entry)));
 				}
 			}
 		} catch (Failure e) {
@@ -1757,6 +1811,18 @@ public class FinTSHelper {
 			return null;
 		}
 		return originals;
+	}
+
+	/// Whether the bank sent a CAMT entry with neither a booking date nor a value date. A date that hbci4java does not read,
+	/// such as one with a time only, is a date of the bank.
+	static boolean undated(org.w3c.dom.Element entry) {
+		return java.util.stream.Stream.of("BookgDt", "ValDt").flatMap(name -> children(entry, name).stream()).allMatch(date -> date.getTextContent().isBlank());
+	}
+
+	/// What hbci4java did not read in a CAMT entry, for the diagnostic, or null.
+	static String unreadPart(org.w3c.dom.Element entry) {
+		if (!children(entry, "Amt").stream().allMatch(FinTSHelper::readsAmount)) return "the amount";
+		return readsMark(entry) ? null : "the mark of debit or credit";
 	}
 
 	/// Whether hbci4java read the amount of a CAMT entry. It takes the text without the white space around it, reads a text
@@ -1776,10 +1842,14 @@ public class FinTSHelper {
 	/// entry without a mark of its own is right only when each of its transactions is a credit.
 	private static boolean readsMark(org.w3c.dom.Element entry) {
 		String mark = mark(entry);
-		if (mark.strip().equals("DBIT")) return mark.equals("DBIT");
-		if (mark.strip().equals("CRDT")) return true;
-		List<org.w3c.dom.Element> transactions = children(entry, "NtryDtls").stream().flatMap(d -> children(d, "TxDtls").stream()).toList();
-		return !transactions.isEmpty() && transactions.stream().allMatch(t -> mark(t).strip().equals("CRDT"));
+		return switch (mark.strip()) {
+			case "DBIT" -> mark.equals("DBIT");
+			case "CRDT" -> true;
+			default -> {
+				List<org.w3c.dom.Element> transactions = children(entry, "NtryDtls").stream().flatMap(d -> children(d, "TxDtls").stream()).toList();
+				yield !transactions.isEmpty() && transactions.stream().allMatch(t -> mark(t).strip().equals("CRDT"));
+			}
+		};
 	}
 
 	private static String mark(org.w3c.dom.Element from) {
@@ -1789,12 +1859,12 @@ public class FinTSHelper {
 
 	/// The amount of a CAMT entry with the sign of its `CdtDbtInd`, as hbci4java signs it, or null when it does not read.
 	static BigDecimal bookedAmount(org.w3c.dom.Element entry) {
-		org.w3c.dom.Element amount = path(entry, "Amt"), mark = path(entry, "CdtDbtInd");
+		org.w3c.dom.Element amount = path(entry, "Amt");
 		if (amount == null) return null;
 		String value = amount.getTextContent().strip();
 		if (!value.matches("[0-9]+(\\.[0-9]+)?")) return null;
 		BigDecimal booked = new BigDecimal(value);
-		return mark != null && mark.getTextContent().strip().equals("DBIT") ? booked.negate() : booked;
+		return mark(entry).strip().equals("DBIT") ? booked.negate() : booked;
 	}
 
 	static String[] instructed(org.w3c.dom.Element entry, List<org.w3c.dom.Element> details) {
@@ -2107,12 +2177,13 @@ public class FinTSHelper {
 
 		private HBCIJob newJob(String name) {
 			// The helper reads the rows and the balance of a card itself (cardRows, cardBalance), so hbci4java must not, and
-			// the MT940 statement keeps its raw text for the original amounts (mt940Originals).
+			// the MT940 statement keeps its raw text for the original amounts (mt940Originals). CamtJob loses no entry.
 			return switch (name) {
 				case "KreditkartenUmsatzDK" -> new CardJob(handle);
 				case "KreditkartenUmsatzHK" -> new CommonCardJob(handle);
 				case "KreditkartenSaldoHK" -> new CardBalanceJob(handle);
 				case "KUmsAll" -> new StatementJob(handle);
+				case "KUmsAllCamt" -> new CamtJob(handle);
 				default -> handle.newJob(name);
 			};
 		}
@@ -2704,7 +2775,7 @@ public class FinTSHelper {
 				continue;
 			}
 			send(alone(jobs.id(), () -> {
-				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
+				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.today(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
 					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && incomplete(statements));
 				addErrors(result, jobs.unbuilt());
 				return UnlistedOrders.noted(passport, jobs, checkAccount(covering(result, jobs, statements), jobs.balance(), jobs.account(), accounts));
@@ -2979,7 +3050,8 @@ public class FinTSHelper {
 
 	/// `incomplete` says that the dialog ended before the bank sent the last part (3040) of the
 	/// transactions. Such an account fails, so that no merge treats a part as the whole.
-	static Map<String, Object> result(String id, String from, GVRSaldoReq balanceResult, GVRKUms statementsResult, boolean incomplete) {
+	/// `today` is the day of the refresh, `Jobs.today`.
+	static Map<String, Object> result(String id, String from, LocalDate today, GVRSaldoReq balanceResult, GVRKUms statementsResult, boolean incomplete) {
 		if (incomplete) throw new Failure(null, "3040", "The bank sent only part of the transactions, so nothing of this account was stored.");
 		List<Object> errors = new ArrayList<>();
 		Map<String, Object> balance = null, transactions = null;
@@ -2991,8 +3063,8 @@ public class FinTSHelper {
 			if (reads(statementsResult)) {
 				try {
 					List<Object> rows = new ArrayList<>();
-					addRows(rows, statementsResult.getFlatData(), false, originals(statementsResult, false));
-					addRows(rows, statementsResult.getFlatDataUnbooked(), true, originals(statementsResult, true));
+					addRows(rows, statementsResult.getFlatData(), false, originals(statementsResult, false), today);
+					addRows(rows, statementsResult.getFlatDataUnbooked(), true, originals(statementsResult, true), today);
 					transactions = message("transactions", "from", from, "rows", rows);
 				} catch (RuntimeException e) {
 					// A row that does not read leaves the balance.
@@ -3017,11 +3089,19 @@ public class FinTSHelper {
 	/// The rows of `lines`, each with its original amount. The raw statement pairs with the rows of hbci4java by their
 	/// order, and each pair must agree on the booked amount and, in MT940, on the value date and the entry date. When the
 	/// count differs or one pair does not agree, no row gets an original amount from the statement, because a wrong one is
-	/// worse than none.
-	static void addRows(List<Object> rows, List<UmsLine> lines, boolean pending, List<RawRow> originals) {
+	/// worse than none. A pending row that the bank sent without any date gets `today` as its booking date and is `undated`,
+	/// so that the app can tell this day from one of the bank (issue #684). A booked row without a date fails.
+	static void addRows(List<Object> rows, List<UmsLine> lines, boolean pending, List<RawRow> originals, LocalDate today) {
 		boolean paired = originals != null && originals.size() == lines.size();
 		for (int i = 0; paired && i < lines.size(); i++) paired = originals.get(i).pairs(lines.get(i));
-		for (int i = 0; i < lines.size(); i++) rows.add(row(lines.get(i), pending, paired ? originals.get(i).original() : null));
+		for (int i = 0; i < lines.size(); i++) {
+			UmsLine l = lines.get(i);
+			boolean undated = pending && paired && originals.get(i).undated();
+			if (undated) l.bdate = date(today.toString());
+			Map<String, Object> row = row(l, pending, paired ? originals.get(i).original() : null);
+			if (undated) row.put("undated", true);
+			rows.add(row);
+		}
 	}
 
 	/// The result of the card statement DKKKU or HKKKU from its answer, which hbci4java keeps as raw data: the

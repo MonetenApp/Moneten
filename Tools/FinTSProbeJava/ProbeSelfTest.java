@@ -83,6 +83,7 @@ final class ProbeSelfTest {
 		UnlistedOrdersSelfTest.run();
 		SmallFailuresSelfTest.run();
 		AmountsSelfTest.run();
+		CamtRowsSelfTest.run();
 		replays(dialogs);
 	}
 

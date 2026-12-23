@@ -717,6 +717,12 @@ The app SHALL import a CAMT entry that bundles several payments as one transacti
 - **THEN** the account has one transaction of -150,00 € on 3 November 2026 with the purpose "Miete November Abschlag Strom"
 - **AND** the transaction has no counterparty name and no IBAN, so the rule `name:"Stadtwerke"` does not match it
 
+#### Scenario: Batch entry without transaction details
+
+- **GIVEN** a camt.053 file with three entries, of which the second one is -300,00 € with the text "Sammelauftrag" and the number of its payments, and without a transaction detail
+- **WHEN** the user imports the file
+- **THEN** the account has 3 new transactions, the second one of -300,00 € with the booking text "Sammelauftrag"
+
 #### Scenario: Batch entry to one counterparty
 
 - **GIVEN** a camt.053 entry of -120,00 € with two transaction details of -60,00 € each to "Stadtwerke Musterstadt" with the IBAN DE02120300000000202051

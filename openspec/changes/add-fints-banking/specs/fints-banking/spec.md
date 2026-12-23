@@ -904,6 +904,22 @@ The app SHALL take over the transactions that a bank reports as not yet booked a
 - **THEN** the pending transaction has the name "PayPal"
 - **AND** a purpose of several words without " / ", a booked row, a row with a counterparty, and a row of another bank keep the name that the bank sent
 
+### Requirement: Date a pending transaction without a date by the refresh
+
+The app SHALL give a pending transaction that the bank sends with neither a booking date nor a value date the day of the refresh as its date.
+
+#### Scenario: Pending CAMT entry without a date
+
+- **GIVEN** the bank sends a pending CAMT entry of -77,77 € to "Hotel Beispiel" with neither a booking date nor a value date
+- **WHEN** "Giro" refreshes on 10.11.2026
+- **THEN** the list shows the pending transaction of -77,77 € with the date 10.11.2026 and no value date
+- **AND** the list shows the other transactions of the answer
+
+#### Scenario: Refresh over midnight
+
+- **WHEN** a refresh asks for the transactions on 10.11.2026 at 23:59 and gets a pending CAMT entry of -77,77 € without a date on 11.11.2026 at 00:01
+- **THEN** the pending transaction of -77,77 € has the date 10.11.2026
+
 ### Requirement: Store a pending card debit of Targobank as a debit
 
 The app SHALL store a pending transaction of Targobank with a positive amount and no name, no purpose, no booking text, and no IBAN, on an account whose account number has 16 digits, as a pending debit of the same amount with the name "Abbuchung". An access belongs to Targobank by the Bankleitzahl 30020900 or by the FinTS host `fints.targobank.de`.
@@ -1162,6 +1178,27 @@ The app SHALL store the original amount and currency of a transaction that the b
 - **WHEN** the user opens the transaction details
 - **THEN** the details show "Erika Mustermann" as the deviating originator
 - **AND** the list still shows the name "Zahlungsdienst Muster GmbH"
+
+### Requirement: CAMT entry without transaction details
+
+The app SHALL store a CAMT entry of the bank that holds no transaction detail, such as a collective booking of which the bank sends only the number of the payments, as one transaction with the amount, the sign, the dates, and the text of the entry.
+
+#### Scenario: Collective booking between two transactions
+
+- **GIVEN** the bank sends a CAMT document for "Giro" with -46,12 €, -300,00 €, and 1.234,56 € in this order, and the entry of -300,00 € has the text "Sammelauftrag", the number of its 3 payments, and no transaction detail
+- **WHEN** the refresh ends
+- **THEN** "Giro" shows 3 new transactions, the second one of -300,00 € with the booking text "Sammelauftrag" and no purpose
+
+#### Scenario: Collective booking from a file and from the bank
+
+- **GIVEN** a camt.053 file and the bank both have the entry of -300,00 € with the text "Sammelauftrag", the number of its 3 payments, and no transaction detail
+- **WHEN** the user imports the file and refreshes "Giro", in either order
+- **THEN** "Giro" shows one transaction of -300,00 €
+
+#### Scenario: Collective booking with transaction details
+
+- **WHEN** the bank sends an entry of -300,00 € with the transaction details -100,00 € to "Stadtwerke Musterstadt" and -200,00 € to "Hausverwaltung Muster"
+- **THEN** the list shows one transaction of -300,00 € to "Stadtwerke Musterstadt"
 
 ### Requirement: Original amount of a CAMT batch
 
@@ -1801,7 +1838,7 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 #### Scenario: Transaction without a date
 
 - **GIVEN** the bank refuses the balance of "Savings" with the code 9210
-- **WHEN** one of the 4 transactions of "Savings" has neither a booking date nor a value date
+- **WHEN** one of the 4 booked transactions of "Savings" has neither a booking date nor a value date
 - **THEN** the app stores none of the 4 transactions
 - **AND** "Savings" shows "Moneten could not read the answer of the bank."
 

@@ -217,9 +217,11 @@ final class UnreadableAnswer {
 	/// Whether the amount of the balance (HISAL) in an answer that parses is a number as a whole. hbci4java reads it up to the
 	/// first character that does not fit, so it takes "1.234,56" for 1 and "1234.56" for 1234, and does not say so (issue
 	/// #666). A number of FinTS has a decimal comma and no separator of thousands. The balance is the fifth field in every
-	/// version, and its amount comes after the mark of debit or credit.
-	private static boolean readsBalance(String raw) {
-		return segments(raw).stream().filter(s -> s.get(0).get(0).equals("HISAL")).allMatch(s -> s.get(4).get(1).strip().matches("-?[0-9]*,?[0-9]*"));
+	/// version, and its amount comes after the mark of debit or credit. Only the first balance of each order counts,
+	/// because `FinTSHelper.balance` stores no other one. The head of the segment names the order that it answers.
+	static boolean readsBalance(String raw) {
+		java.util.Set<String> answered = new java.util.HashSet<>();
+		return segments(raw).stream().filter(s -> s.get(0).get(0).equals("HISAL") && answered.add(s.get(0).size() > 3 ? s.get(0).get(3) : "")).allMatch(s -> s.get(4).get(1).strip().matches("-?[0-9]*,?[0-9]*"));
 	}
 
 	/// The diagnostic of an answer that does not read: the order, the classes of the errors, the place in the code where the

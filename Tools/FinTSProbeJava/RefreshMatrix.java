@@ -306,12 +306,14 @@ final class RefreshMatrix {
 		}
 		all.add(new Case("an empty list of TAN media").bank(l -> l.bank.media = "0"));
 
-		// The transactions. The owner decides whether a pending row without a date gets a day (#684).
+		// The transactions.
 		for (Kind k : List.of(Kind.GIRO, Kind.SUBACCOUNT)) {
 			String amount = k.balance.substring(2).replace(',', '.');
 			all.add(new Case("a pending CAMT transaction of " + k + " without a date").later(l -> l.bank.sends = (code, fields) ->
-				code.equals("text") && fields.contains("PDNG") && fields.contains(">" + amount + "<") ? fields.replace(BOOKED, "").replace(VALUE, "") : fields).gets(amount + " no rows unreadable", k));
+				code.equals("text") && fields.contains("PDNG") && fields.contains(">" + amount + "<") ? fields.replace(BOOKED, "").replace(VALUE, "") : fields));
 		}
+		all.add(new Case("a CAMT transaction whose details hold only a batch").later(l -> l.bank.sends = (code, fields) ->
+			code.equals("text") ? fields.replaceAll("<TxDtls>.*?</TxDtls>", "<Btch><NbOfTxs>3</NbOfTxs></Btch>") : fields));
 		all.add(new Case("pending CAMT transactions with a value date alone").later(l -> l.bank.sends = (code, fields) ->
 			code.equals("text") && fields.contains("PDNG") ? fields.replace(BOOKED, "") : fields));
 		all.add(new Case("a normal refresh at a bank that offers 0 days").bank(l -> l.bank.days = "0"));

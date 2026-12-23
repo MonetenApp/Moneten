@@ -133,9 +133,9 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 	// and from then on the row is a booking of that file, which the refresh pairs.
 	// The scan comes first, because a copy of 50,000 rows on each refresh costs more than it.
 	let stored = delivery.isFetched && all.contains(where: \.isOnlyManual) ? all.filter { !$0.isOnlyManual } : all
-	let rows = delivery.rows
 	let fetched = delivery.isFetched
 	let honored = deleted.filter(delivery.honors)
+	let rows = UndatedPending.keepingDays(delivery.rows, of: delivery, stored: stored, deleted: honored)
 	let today = Day(now)
 	// A source that moves bookings pairs on a fixed order of the rows, so that no order decides a move (`MovedBookings`).
 	let partners = delivery.maxBookingShift > 0

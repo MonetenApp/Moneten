@@ -495,6 +495,35 @@ The app SHALL keep a fetched pending transaction whose day a refresh does not co
 - **WHEN** a refresh on 23.12.2026 covers the days from 01.11.2026 on and delivers only a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026
 - **THEN** the pending transaction is gone from the list, and the booked transaction has no mark for review
 
+### Requirement: Keep the day of a pending transaction without a date
+
+The app SHALL keep the date of a pending transaction from the first refresh that delivered it, when the bank sends it again without a date.
+
+#### Scenario: Next refreshes
+
+- **GIVEN** the bank sends a pending transaction of -500,00 € to "Hotel Beispiel" without a date, the refresh on 10.11.2026 stored it, and it has the comment "Trip"
+- **WHEN** the refreshes on 11.11.2026 and on 30.11.2026 deliver it again without a date
+- **THEN** the list shows one pending transaction of -500,00 € with the date 10.11.2026 and the comment "Trip"
+
+#### Scenario: Another payment to the same counterparty
+
+- **GIVEN** the refresh on 01.11.2026 stored a pending transaction of -3,20 € to "Café Beispiel" with the purpose "Kartenzahlung 1", without a date of the bank, and it has the comment "with Max"
+- **WHEN** the refresh on 28.11.2026 delivers its booking from 03.11.2026 and a pending transaction of -3,20 € to "Café Beispiel" with the purpose "Kartenzahlung 2" without a date
+- **THEN** the booked transaction has the comment "with Max"
+- **AND** the pending transaction has the date 28.11.2026 and no comment
+
+#### Scenario: Booking after a pending transaction without a date
+
+- **GIVEN** the refresh on 10.11.2026 stored a pending transaction of -500,00 € to "Hotel Beispiel" without a date of the bank, and it has the comment "Trip"
+- **WHEN** the refresh on 15.11.2026 delivers a booked transaction of -500,00 € to "Hotel Beispiel" from 14.11.2026 and no pending one
+- **THEN** the list shows one transaction of -500,00 €, booked on 14.11.2026, with the comment "Trip"
+
+#### Scenario: Two equal pending transactions without a date
+
+- **GIVEN** the refresh on 10.11.2026 delivered two pending transactions of -3,20 € to "Café Beispiel" without a date
+- **WHEN** the refresh on 11.11.2026 delivers both again without a date
+- **THEN** the list shows two pending transactions of -3,20 € with the date 10.11.2026
+
 ### Requirement: Do not guess between several pending transactions
 
 The app SHALL keep all rows and mark them for review when more than one pending transaction matches a booked transaction, and it SHALL not move a comment or a category in that case.
