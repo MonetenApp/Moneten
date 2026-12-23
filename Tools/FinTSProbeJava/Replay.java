@@ -135,8 +135,9 @@ final class Replay {
 		HBCIUtils.init(props, callback);
 	}
 
-	/// The lines that the helper sends to the app when it refreshes every account of the recorded login. The lines
-	/// "alive" are left out, and the passport in "state", which holds the time of the run.
+	/// The lines that the helper sends to the app when it refreshes every account of the recorded login, and the report
+	/// about the bank parameters of the login (`Risks`). The lines "alive" are left out, and the passport in "state", which
+	/// holds the time of the run.
 	static List<String> lines(List<Recorder.Message> messages) {
 		List<String> differences = new ArrayList<>();
 		bank = recorded(messages, differences);
@@ -169,11 +170,14 @@ final class Replay {
 		start(callback);
 		FinTSHelper.Passport.loaded = null;
 		FinTSHelper.Passport.user = user;
+		Properties parameters = new Properties();
+		List<String> lines;
 		try {
-			List<String> lines = new ArrayList<>(SelfTest.sent(() -> {
+			lines = new ArrayList<>(SelfTest.sent(() -> {
 				try {
 					FinTSHelper.dialog("refresh", command, callback, passport -> {
 						FinTSHelper.Orders orders = new FinTSHelper.Bank(passport);
+						parameters.putAll(passport.getBPD());
 						for (Konto k : orders.accounts()) {
 							String id = k.iban != null ? k.iban : FinTSHelper.present(k.subnumber) ? k.number + "/" + k.subnumber : k.number;
 							accounts.add(FinTSHelper.message("account", "id", id, "from", "2011-01-01"));
@@ -189,10 +193,11 @@ final class Replay {
 			// The bank offers the last days before today, so the first day of an answer differs each day.
 			lines.replaceAll(l -> l.replaceFirst("(\"type\":\"transactions\",\"from\":)\"[0-9-]+\"", "$1\"2011-01-01\""));
 			lines.addAll(differences);
-			return lines;
 		} finally {
 			FinTSHelper.Passport.user = null;
 			HBCIUtils.done();
 		}
+		lines.addAll(Risks.lines(parameters));
+		return lines;
 	}
 }

@@ -3,7 +3,7 @@
 # It gets the jars of hbci4java through scripts/hbci4java-jars.sh and compiles the probe with a JDK
 # 17 or later.
 # The arguments go to the probe. Its source file explains them. With --build-only the script compiles
-# the probe and runs its self-test, which contacts no bank, as CI does.
+# the probe and runs its self-test, which contacts no bank, as CI does. The output has the risks of each recording.
 set -e
 
 # A relative folder of --record belongs to the folder of the caller, and not to the repository.
@@ -34,6 +34,8 @@ if [ "$(cat "$OUT/built" 2>/dev/null)" != "$STAMP" ]; then
 fi
 if [ "$1" = "--build-only" ]; then
 	echo "Built $OUT/FinTSProbeJava.class with $("$JDK/bin/javac" -version 2>&1)"
+	# The script that asks the banks of a list through this probe, with a script in place of the probe.
+	python3 scripts/test-record-banks.py
 	# The self-test may not reach a bank (issue #668): the helper refuses, and the closed port is the second layer.
 	exec "$JDK/bin/java" -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -cp "$OUT:$CP" FinTSProbeJava --self-test Tools/FinTSProbeJava/Dialogs 2>/dev/null
 fi

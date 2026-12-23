@@ -387,7 +387,7 @@ public class FinTSProbeJava {
 		}
 		FinTSHelper.Passport.mayConnect = true;
 		try {
-			if (options.anonymous) return anonymous(options, product, recorder);
+			if (options.anonymous) return anonymous(options, product, recorder) != null;
 			login(options, product, pin, prompt, recorder);
 			return true;
 		} finally {
@@ -437,8 +437,9 @@ public class FinTSProbeJava {
 	}
 
 	/// Reads the bank parameters in an anonymous dialog and prints them. HBCIHandler does the same before each first
-	/// login, but it keeps a refusal to itself, so the steps of HBCIInstitute.fetchBPD are here.
-	static boolean anonymous(Options options, String product, Recorder recorder) {
+	/// login, but it keeps a refusal to itself, so the steps of HBCIInstitute.fetchBPD are here. It returns them, or null
+	/// when the bank gave none.
+	static Properties anonymous(Options options, String product, Recorder recorder) {
 		Callback callback = new Callback(options, "", question -> null, recorder);
 		HBCIUtils.init(settings(options, product), callback);
 		try {
@@ -461,14 +462,14 @@ public class FinTSProbeJava {
 			}
 			if (parameters.isEmpty()) {
 				System.out.println("The bank took the anonymous dialog but sent no bank parameters.");
-				return false;
+				return null;
 			}
 			passport.setBPD(parameters);
 			printParameters(passport, Anonymizer.parse(callback.firstAnswer).flat());
-			return true;
+			return parameters;
 		} catch (RuntimeException e) {
 			System.out.println(refusal(e));
-			return false;
+			return null;
 		} finally {
 			HBCIUtils.done();
 		}

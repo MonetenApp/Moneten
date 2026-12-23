@@ -108,6 +108,43 @@ A recording enters the public repository only in this order:
 
 `made-up.txt` in that folder is made up and no recording of a bank.
 
+## Record the large banks
+
+`scripts/record-banks.py` records the bank parameters of the large banks without a login, one bank after the other (issue #661). Only the owner runs it, once, in a terminal:
+
+```sh
+scripts/record-banks.py --list
+export FINTS_PRODUCT_ID="$(security find-generic-password -s 'Moneten FinTS product ID' -w)"
+scripts/record-banks.py ~/fints-bank-parameters
+```
+
+The first line contacts nobody. It prints each bank with its Bankleitzahl and its address, which come from the bank directory of the repository: one savings bank for each server of the savings banks, one cooperative bank for each of the two servers of Atruvia, apoBank, and the large direct and private banks.
+
+The last line asks each bank once, in one anonymous dialog. The script refuses a folder inside a git checkout, never prints the product ID, and goes on after a bank that fails. At the end it prints a table: the bank group, recorded or failed, and the reason. The same line again asks only the banks that are still missing. To ask a bank again, remove its file. An old server of the savings banks (`hbci-pintan-...` or `banking.s-fints-pt-...`) may answer no more, and then its row stays failed.
+
+The folder holds one file for each bank, such as `dkb.txt`. A bank that gave no parameters has its answer in the subfolder `failed`, which never goes into the repository. Each file has two requests and two answers. What stays readable is the versions and the limits of each order, the marks for a TAN, the CAMT formats, and the TAN methods with their numbers, technical names, and status limits. The product ID, the Bankleitzahl, the ID of the dialog, the name of the bank, and every text of the bank are X and 1. The name of the file tells the bank.
+
+Before a file enters the repository, read it from its first to its last line:
+
+1. In the segment `HKVVB` of the first request, the product ID is a row of X. In `HKIDN`, the Bankleitzahl is `11111111`, the customer is `9999999999`, the constant for a dialog without a login, and the ID of the system is `0`.
+2. In `HIRMG`, `HIRMS`, `HIBPA`, and `HIPINS` of the answers, every text is a row of X. No name, address, or sentence of the bank is there.
+3. No line holds a word other than a code, a format such as `camt.052.001.08`, or a TAN method such as `pushTAN 2.0`. Report one in issue #661, without the word.
+
+Then copy the files to `Tools/FinTSProbeJava/Dialogs` and go on with step 3 of "Record a dialog".
+
+### The risks in a recording
+
+`scripts/fints-probe-java.sh --build-only`, which CI runs too, lets the helper build its orders with the parameters of each recording. It prints these risks and writes them as the last lines of `<bank>.lines`:
+
+- An account without an IBAN gets no balance: the bank offers HKSAL only from version 7 on and forbids the national account number.
+- The bank offers fewer than 90 days of transactions.
+- The balance or the transactions need a TAN.
+- Cards work only through HKKKU.
+- The app reads no CAMT version that the bank offers.
+- A TAN method limits the status requests for an approval in the app.
+
+A risk is information and does not fail the check. The check fails when a recording does not read, or when its lines differ from `<bank>.lines`, so a change of the helper or of a bank shows in the review. The parameters without a login can differ from the ones with a login, so the report finds many problems and not all. A recording does not name the server, so the report leaves out the rules of the helper for the server of Consorsbank.
+
 ## Test plan for the bank runs of issue #11
 
 The recordings for the tests come from these runs: after a run, record the same access once with the probe ("Record a dialog" above).

@@ -18,7 +18,10 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.function.BinaryOperator;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
@@ -30,6 +33,8 @@ import org.kapott.hbci.manager.HBCIUtils;
 final class ProbeSelfTest {
 	static final List<String> failures = new ArrayList<>();
 	static int checks;
+	/// The risks of each recording (`Risks`), for the output of CI. They are information and no failure.
+	static final List<String> reports = new ArrayList<>();
 
 	static void expect(String name, Object actual, Object expected) {
 		checks++;
@@ -47,6 +52,7 @@ final class ProbeSelfTest {
 			failures.add("the self-test stopped: " + e);
 			e.printStackTrace(report);
 		}
+		for (String r : reports) report.println(r);
 		for (String f : failures) report.println("FAILED " + f);
 		report.println("FinTSProbeJava self-test: " + (checks - failures.size()) + " of " + checks + " checks passed");
 		System.exit(failures.isEmpty() ? 0 : 1);
@@ -68,6 +74,8 @@ final class ProbeSelfTest {
 		lengthOfSecrets();
 		sizeOfAmounts();
 		anonymousDialog();
+		textsOfAnAnonymousDialog();
+		risks();
 		options();
 		accountsWithoutIBAN();
 		OrdersSelfTest.run();
@@ -499,10 +507,16 @@ final class ProbeSelfTest {
 	}
 
 	static String anonymousOutput(Replay.Bank bank, Recorder recorder) throws Exception {
+		return anonymousOutput(bank, recorder, new Properties());
+	}
+
+	/// The same, with the bank parameters added to `parameters`.
+	static String anonymousOutput(Replay.Bank bank, Recorder recorder, Properties parameters) throws Exception {
 		Replay.bank = bank;
-		boolean[] read = {false};
+		Properties[] read = {null};
 		String text = printed(() -> read[0] = FinTSProbeJava.anonymous(anonymous(), MadeUpBank.PRODUCT, recorder));
-		return read[0] + ": " + text;
+		if (read[0] != null) parameters.putAll(read[0]);
+		return (read[0] != null) + ": " + text;
 	}
 
 	/// Before `Replay.install` neither dialog of the probe opens a connection (issue #668). Only `run` allows one.
@@ -591,6 +605,106 @@ final class ProbeSelfTest {
 		expect("a parameter segment without a number as its version is left out",
 			FinTSProbeJava.versions(Anonymizer.parse("HISALS:4:5:3+1+1'HISALS:5+1+1'HISALS:6::3+1'HISALS:7:X:3+1'HISALS:8:99999999999:3+1'HISALS:9:7:3+1+1+0'").flat(), "HISALS"), "[5, 7]");
 		expect("an answer that is no FinTS message", anonymousOutput(request -> "<html>Wartung</html>", null).startsWith("false: The answer of the server does not read as FinTS"), true);
+	}
+
+	/// No text of the bank and no identifier stays in an anonymous recording, wherever the bank puts it, and `save` finds
+	/// nothing to refuse.
+	static void textsOfAnAnonymousDialog() throws Exception {
+		String values = MadeUpBank.PRODUCT + " SYS?:4711815 Guten Tag Erika Mustermann 202051";
+		MadeUpBank bank = bankOf(b -> b.sends = (code, fields) -> switch (code) {
+			case "HIRMG" -> "0010::" + values + ":" + MadeUpBank.PRODUCT + ":SYS?:4711815";
+			case "HIRMS" -> "0020::" + values + ":" + MadeUpBank.PRODUCT + "+9078:3,4:" + values;
+			case "HIBPA" -> "78+280:" + MadeUpBank.CODE + "+" + values + "+3+1+300+9999'HIKIM:98:2:3+" + values + "+" + values + "'HIKOM:97:4:3+280:" + MadeUpBank.CODE + "+1+3:Musterbank eG:"
+				+ values + "'HISYN:96:4:3+SYS?:4711815'HIXYZS:95:1:3+1+1+1+" + values;
+			case "HITANS" -> fields.replace("mobileTAN:mobileTAN", MadeUpBank.PRODUCT + ":" + values).replace("smsTAN", values).replace("TAN-Nummer", values);
+			case "HIPINS" -> fields.replace("Benutzername:Kundennummer", values + ":" + values);
+			default -> fields;
+		});
+		Recorder recorder = new Recorder();
+		String raw = String.join("", recordRaw(bank, recorder));
+		List<String> sent = List.of(MadeUpBank.PRODUCT, "SYS:4711815", "Guten Tag Erika", "Mustermann", "202051", MadeUpBank.CODE, "Musterbank eG");
+		expect("the bank sends each value in an anonymous dialog", sent.stream().filter(v -> !Recorder.holds(raw, v)).toList(), "[]");
+		String recorded = String.join("\n", recorder.messages().stream().map(Recorder.Message::text).toList());
+		expect("no text of the bank and no identifier in an anonymous recording", sent.stream().filter(v -> Recorder.holds(recorded, v)).toList(), "[]");
+		Recorder refused = new Recorder();
+		recordRaw(new MadeUpBank(MadeUpBank.Mode.UNKNOWN_PRODUCT), refused);
+		expect("no product ID in the recording of a refusal", Recorder.holds(String.join("\n", refused.messages().stream().map(Recorder.Message::text).toList()), MadeUpBank.PRODUCT), false);
+	}
+
+	/// Records an anonymous dialog with `bank`, and returns its messages as they were sent.
+	static List<String> recordRaw(MadeUpBank bank, Recorder recorder) throws Exception {
+		List<String> raw = new ArrayList<>();
+		anonymousOutput(request -> {
+			raw.add(request);
+			raw.add(bank.answer(request));
+			return raw.get(raw.size() - 1);
+		}, recorder);
+		return raw;
+	}
+
+	/// The risks in an anonymous recording of `bank`, written and read back as a file.
+	static List<String> risks(java.util.function.Consumer<MadeUpBank> rules) throws Exception {
+		Recorder recorder = new Recorder();
+		recordRaw(bankOf(rules), recorder);
+		return replayed(Recorder.read(Recorder.write(Recorder.NOTE, recorder.messages()))).stream().filter(l -> l.startsWith("risk")).toList();
+	}
+
+	/// The parameters `code` of the bank hold `after` in place of `before`.
+	static BinaryOperator<String> with(String code, String before, String after) {
+		return (c, fields) -> c.equals(code) ? fields.replace(before, after) : fields;
+	}
+
+	static void risks() throws Exception {
+		List<String> none = List.of("risks: none");
+		expect("a bank without a risk", risks(b -> { }), none);
+
+		expect("a balance that always needs the IBAN", risks(b -> b.balanceVersions = List.of(7, 8)),
+			"[risk: no balance for an account without an IBAN: the bank offers no version of HKSAL up to 6 and forbids the national account number]");
+		expect("the same at a bank that allows the account number", risks(b -> {
+			b.balanceVersions = List.of(7, 8);
+			b.allowsNationalNumber = true;
+		}), none);
+		expect("an older version of the balance beside the new ones", risks(b -> b.balanceVersions = List.of(6, 7, 8)), none);
+
+		expect("a short range in MT940", risks(b -> b.sends = with("HIKAZS", "360", "89")), "[risk: only 89 days of transactions: HKKAZ 5]");
+		expect("a short range in CAMT", risks(b -> b.sends = with("HICAZS", "360", "30")), "[risk: only 30 days of transactions: HKCAZ 1]");
+		expect("a range of 90 days", risks(b -> b.sends = with("HIKAZS", "360", "90")), none);
+		expect("a short range only in the version for an account without an IBAN", risks(b -> b.sends = with("HIKAZS", "1+1+360:J:N", "1+1+60:J:N'HIKAZS:99:7:3+1+1+1+360:J:N")),
+			"[risk: only 60 days of transactions: HKKAZ 5]");
+		expect("a short range of a card", risks(b -> {
+			b.cardOrders = List.of("DKKKU");
+			b.sends = with("DIKKUS", "360", "60");
+		}), "[risk: only 60 days of transactions: DKKKU 2]");
+
+		expect("a TAN for the balance", risks(b -> b.saysTAN = Set.of("HKSAL")), "[risk: a TAN for the balance or the transactions: HKSAL]");
+		expect("a TAN for the transactions", risks(b -> b.saysTAN = Set.of("HKKAZ", "HKCAZ")), "[risk: a TAN for the balance or the transactions: HKKAZ, HKCAZ]");
+		expect("a TAN for the holdings alone", risks(b -> b.saysTAN = Set.of("HKWPD")), none);
+
+		expect("cards only through HKKKU", risks(b -> b.cardOrders = List.of("HKKKU", "HKKKS")), "[risk: cards only through HKKKU]");
+		expect("cards through DKKKU and HKKKU", risks(b -> b.cardOrders = List.of("DKKKU", "HKKKU", "HKKKS")), none);
+
+		expect("only a CAMT version that the app cannot read", risks(b -> b.sends = with("HICAZS", "camt.052.001.08", "camt.052.001.99")),
+			"[risk: the app reads no CAMT version that the bank offers: camt.052.001.99]");
+		expect("a CAMT version that the app reads beside one that it cannot read", risks(b -> b.sends = with("HICAZS", "camt.052.001.08", "camt.052.001.99:" + MadeUpBank.CAMT_FORMAT)), none);
+
+		expect("a limit for status requests", risks(b -> {
+			b.approvalRequests = 40;
+			b.sends = with("HITANS", ":40:0:0:", ":40:5:2:");
+		}), "[risk: TAN method 922 allows 40 status requests for an approval, the first after 5 s and the next after 2 s]");
+		expect("no limit for status requests", risks(b -> b.approvalRequests = 0), none);
+
+		expect("a login without bank parameters is not free of risks", Risks.lines(new Properties()), "[risks: unknown, because the dialog ended before its bank parameters]");
+		expect("a recording of a refusal does not read", SelfTest.thrown(() -> {
+			try {
+				Recorder recorder = new Recorder();
+				recordRaw(new MadeUpBank(MadeUpBank.Mode.REFUSES), recorder);
+				replayed(recorder.messages());
+			} catch (RuntimeException e) {
+				throw e;
+			} catch (Exception e) {
+				throw new IllegalStateException(e);
+			}
+		}) instanceof IllegalArgumentException, true);
 	}
 
 	static Replay.Bank failing(IOException e) {
@@ -1408,9 +1522,20 @@ final class ProbeSelfTest {
 		return inOrder ? a + ", " + b : b + ", " + a;
 	}
 
+	/// The lines that a replay of the dialog reads, and the risks of its bank parameters. A dialog without parameters fails.
+	static List<String> replayed(List<Recorder.Message> messages) throws Exception {
+		if (messages.stream().anyMatch(m -> m.text().contains("HNVSD"))) return Replay.lines(messages);
+		List<String> read = new ArrayList<>();
+		Properties parameters = new Properties();
+		read.add(0, anonymousOutput(Replay.recorded(messages, read), null, parameters));
+		if (parameters.isEmpty()) throw new IllegalArgumentException(read.get(0));
+		read.addAll(Risks.lines(parameters));
+		return read;
+	}
+
 	/// Replays every dialog of `folder`, one with a login through the helper and an anonymous one through the probe, and
-	/// compares the lines with the file "<name>.lines" next to it. A difference writes the new lines there and fails, so that
-	/// the change shows in git.
+	/// compares the lines and the risks of the bank parameters with the file "<name>.lines" next to it. A difference writes the
+	/// new lines there and fails, so that the change shows in git. A recording that does not read fails without lines.
 	static void replays(Path folder) throws Exception {
 		String note = """
 			# A made-up dialog and no recording of a bank: Tools/FinTSProbeJava/MadeUpBank.java, anonymized as a recording.
@@ -1426,12 +1551,17 @@ final class ProbeSelfTest {
 		try (Stream<Path> files = Files.list(folder)) {
 			for (Path file : files.filter(f -> f.toString().endsWith(".txt")).sorted().toList()) {
 				Path expected = Path.of(file.toString().replaceAll("\\.txt$", ".lines"));
-				List<Recorder.Message> messages = Recorder.read(Files.readString(file));
-				List<String> read = new ArrayList<>();
-				if (messages.stream().anyMatch(m -> m.text().contains("HNVSD"))) read = Replay.lines(messages);
-				else read.add(0, anonymousOutput(Replay.recorded(messages, read), null));
-				String lines = String.join("\n", read) + "\n";
 				checks++;
+				List<String> read;
+				try {
+					read = replayed(Recorder.read(Files.readString(file)));
+				} catch (RuntimeException e) {
+					failures.add(file + " does not read: " + e.getMessage());
+					continue;
+				}
+				String name = file.getFileName().toString().replaceAll("\\.txt$", "");
+				read.stream().filter(l -> l.startsWith("risk")).forEach(l -> reports.add(name + ": " + l));
+				String lines = String.join("\n", read) + "\n";
 				if (Files.exists(expected) && Files.readString(expected).equals(lines)) continue;
 				Files.writeString(expected, lines);
 				failures.add("other lines come from " + file + ", see git diff " + expected);

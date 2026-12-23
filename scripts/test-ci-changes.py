@@ -43,6 +43,8 @@ MENTIONS = {
 	("scripts/release.sh", "docs/releasing.md", 'no FinTS product ID. See docs/releasing.md."'),
 	("scripts/release.sh", "docs/releasing.md", 'publish by hand as docs/releasing.md describes."'),
 	("scripts/check-localization.py", "CONTRIBUTING.md", 'CONTRIBUTING.md explains it.")'),
+	# The help text of the script.
+	("scripts/record-banks.py", "docs/research/bank-access.md", 'docs/research/bank-access.md, "Record the large banks". It starts'),
 }
 
 # A comment line of Swift, Java, Lua, YAML, and the scripts. "#expect(" in Swift is code.
