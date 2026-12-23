@@ -129,6 +129,39 @@ final class AutoRefreshTests {
 		#expect(runs.isEmpty)
 	}
 
+	@Test("Launch, unlock, wake, the connection back, and the setting on fetch no account before its six hours passed", arguments: [
+		"launch", "unlock", "wake", "online", "setting",
+	])
+	func noTriggerBeforeTheInterval(trigger: String) {
+		let access = UUID()
+		func account(_ name: String, _ interval: RefreshInterval) -> Account {
+			Account(position: 0, name: name, kind: .giro, source: .bank, accessID: access, remoteID: name, refreshedAt: start, refreshInterval: interval)
+		}
+		let ledger = Ledger(accounts: [account("Giro", .fourTimesADay), account("Card", .onceADay)])
+		var fetched: [[String]] = []
+		func fire() {
+			let auto = AutoRefresh(settings: settings, now: { [unowned self] in clock })
+			if trigger != "launch" { auto.isOnline = true; auto.isUnlocked = true }
+			auto.run = { fetched.append((ledger.dueAccounts(at: $0)[access] ?? []).map(\.name)) }
+			switch trigger {
+			case "launch": auto.isOnline = true; auto.isUnlocked = true
+			case "unlock": auto.isUnlocked = false; auto.isUnlocked = true
+			case "wake": auto.isUserPresent = false; auto.isUserPresent = true
+			case "online": auto.isOnline = false; auto.isOnline = true
+			default:
+				settings.defaults.set(false, forKey: RefreshSettings.automaticRefreshKey)
+				auto.tick()
+				settings.defaults.set(true, forKey: RefreshSettings.automaticRefreshKey)
+				auto.tick()
+			}
+		}
+		clock = start + 5.9 * 3600
+		fire()
+		clock = start + 6 * 3600
+		fire()
+		#expect(fetched == [[], ["Giro"]])
+	}
+
 	// MARK: One notification for each run
 
 	static func access(_ bank: String) -> Access {
@@ -267,10 +300,10 @@ final class AutoRefreshTests {
 		#expect(bank.ledger.account(giro.id)?.refreshError == nil)
 		#expect(bank.coordinator.states[kartenbank.id] == .failed(.needsUser(.secondFactor)))
 
-		// Two hours later the same rows come again: nothing new, so no second notification, and the access with the TAN stays out.
+		// Six hours later the same rows come again: nothing new, so no second notification, and the access with the TAN stays out.
 		// The coordinator records the end of the first refresh with the real time, which on a busy runner lies minutes after
-		// `start`, so the two hours count from now.
-		clock = Date() + 2 * 3600 + 120
+		// `start`, so the six hours count from now.
+		clock = Date() + 6 * 3600 + 120
 		#expect(bank.ledger.dueAccounts(at: clock).keys.sorted() == [musterbank.id, beispielbank.id].sorted())
 		let firstRefresh = bank.ledger.account(giro.id)?.refreshedAt
 		auto.tick()

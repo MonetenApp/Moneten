@@ -52,7 +52,8 @@ None.
 
 ### Decided for Moneten
 
-- "Automatically refresh accounts" is on for a new installation, and a new account starts with "every two hours". The defaults of MoneyMoney were inferred from one installation.
+- "Automatically refresh accounts" is on for a new installation, and a new account starts with "four times a day". The defaults of MoneyMoney were inferred from one installation.
+- "four times a day" is the shortest interval, and the app does not offer the "every two hours" of MoneyMoney. The rules of PSD2 limit an access without the user to four a day, and a bank can block a client that asks more often. An account of an earlier version with "every two hours" gets "four times a day". The commands of the user have no limit (#690).
 - The app also runs the automatic refresh after launch and after the Mac wakes, for accounts that are due. This was not observed.
 - A transaction is identified by the ID of the source when there is one. Otherwise it is identified by account, booking date, amount, currency, counterparty account, end-to-end reference, and the purpose without regard to case and spacing. MoneyMoney's rule is not public.
 - A pending transaction is replaced by a booked one only when exactly one pending transaction fits. When several fit, the app keeps all rows and marks them for review. This follows issue #7.

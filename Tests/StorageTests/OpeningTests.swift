@@ -126,6 +126,13 @@ struct OpeningTests {
 		#expect(try files() == ["Moneten-Backup.sqlite", "Moneten.sqlite"])
 	}
 
+	@Test("A backup of a version with every two hours opens and gives four times a day")
+	func backupWithOldInterval() throws {
+		try earlierDatabase(upTo: "v38")
+		let store = try Vault(testing: folder, version: "0.2.0").open(password: Self.password)
+		#expect(try store.loadLedger().accounts.map(\.refreshInterval) == [.fourTimesADay])
+	}
+
 	@Test("An upgrade keeps the rows that an earlier version saved right before a stop")
 	func upgradeAfterStop() throws {
 		let fm = FileManager.default

@@ -252,10 +252,11 @@ enum Schema {
 			}
 			try db.execute(sql: "UPDATE account SET initialBalanceIsSet = 0 WHERE source = 'bank' AND initialBalanceMinor = 0 AND sourceID IS NULL")
 		}
-		// "Refresh" in the account settings. Every account starts with the interval of a new account.
+		// "Refresh" in the account settings. Every account starts with the interval that a new account had then. The enum
+		// has no such value any more, so the text stands here. v39 replaces it.
 		m.registerMigration("v12") { db in
 			try db.alter(table: "account") { t in
-				t.add(column: "refreshInterval", .text).notNull().defaults(to: RefreshInterval.everyTwoHours.rawValue)
+				t.add(column: "refreshInterval", .text).notNull().defaults(to: "everyTwoHours")
 			}
 		}
 		// A migrated account shows its computed balance (PR #142). Its initial balance is the balance of the source
@@ -506,6 +507,18 @@ enum Schema {
 		m.registerMigration("v38") { db in
 			try db.alter(table: "account") { t in
 				t.add(column: "bankBalanceIsOutdated", .boolean).notNull().defaults(to: false)
+			}
+		}
+		// The shortest interval of the automatic refresh is "four times a day" (#690), so "every two hours" becomes it and
+		// every other interval stays. The default of v12 still names the old value, which `RefreshInterval` no longer reads,
+		// and SQLite cannot change the default of a column. So a new column with the new default takes its place, and no
+		// insert can store the old value again. It comes after v38.
+		m.registerMigration("v39") { db in
+			try db.alter(table: "account") { t in t.add(column: "newInterval", .text).notNull().defaults(to: "fourTimesADay") }
+			try db.execute(sql: "UPDATE account SET newInterval = refreshInterval WHERE refreshInterval <> 'everyTwoHours'")
+			try db.alter(table: "account") { t in
+				t.drop(column: "refreshInterval")
+				t.rename(column: "newInterval", to: "refreshInterval")
 			}
 		}
 		return m
