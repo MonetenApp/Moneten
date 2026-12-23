@@ -1610,6 +1610,20 @@ The app SHALL send no further order of a refresh and not log in again after an a
 - **THEN** the bank gets no other order, and it sees one login
 - **AND** "Savings" shows "Moneten did not ask the bank for this account, because the connection ended before."
 
+#### Scenario: End of the dialog beside the request for a TAN
+
+- **GIVEN** a refresh of "Giro" and "Savings" in one dialog
+- **WHEN** the bank answers the transaction request of "Giro" with the text "Bitte Auftrag freigeben" for a TAN and with the code 9800
+- **THEN** the app asks the user for no TAN and no approval
+- **AND** "Giro" shows the error "Dialog abgebrochen"
+- **AND** "Savings" shows "Moneten did not ask the bank for this account, because the connection ended before."
+
+#### Scenario: End of the dialog beside the request for the TAN of the login
+
+- **WHEN** the bank answers the login of a refresh with the text "Bitte Auftrag freigeben" for a TAN and with the code 9800
+- **THEN** the app asks the user for no TAN and no approval
+- **AND** the refresh fails with the error "Dialog abgebrochen"
+
 #### Scenario: Block after a question mark
 
 - **GIVEN** a refresh of "Giro" and "Holiday" in one dialog

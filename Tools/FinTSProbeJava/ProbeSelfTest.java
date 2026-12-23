@@ -80,6 +80,7 @@ final class ProbeSelfTest {
 		accountsWithoutIBAN();
 		OrdersSelfTest.run();
 		RefreshMatrix.run();
+		SmallFailuresSelfTest.run();
 		replays(dialogs);
 	}
 
