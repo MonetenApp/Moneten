@@ -96,6 +96,9 @@ The helper sends the passport of hbci4java as the new state after a successful r
 
 Some servers fail the TLS handshake now and then with "Tag mismatch" (#662). `Connection` in `Tools/FinTSHelper/Connection.java` sends the message once more when the trace of the error proves that it came from the call `connect` of `CommPinTan.ping`, which ends before hbci4java writes the first byte of the message. A wrong tag later, in the message or in its answer, leaves open whether the bank has the PIN or the TAN, so it gets no second try. No other error gets one either.
 
+### Names in UTF-8
+
+hbci4java reads each answer as ISO 8859-1, as FinTS defines it. `Utf8Name` reads the name of an MT940 row as UTF-8 only when every character outside ASCII is part of a letter from "À" to "ſ" in UTF-8. The purpose stays as it came, because it is part of the identity of a stored transaction, so a change would store the transactions of the last days twice.
 
 ### An answer that does not read
 

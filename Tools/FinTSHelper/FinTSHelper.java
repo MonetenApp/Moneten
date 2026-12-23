@@ -1814,6 +1814,7 @@ public class FinTSHelper {
 		if ("NOTPROVIDED".equals(endToEnd)) endToEnd = null;
 		if (!present(purpose) && endToEnd != null) purpose = endToEnd;
 		Konto other = l.other;
+		String name = other == null ? null : l.isCamt ? text(other.name) : Utf8Name.read(text(other.name));
 		// hbci4java reads no date from a CAMT entry that has a date and time only.
 		if (l.bdate == null && l.valuta == null) throw new Failure("unreadable", null, "The bank sent a transaction without a booking date, so nothing of this account was stored.");
 		// The deviating party of the counterparty: hbci4java keeps the ultimate debtor of a CAMT credit or the ultimate creditor
@@ -1823,7 +1824,7 @@ public class FinTSHelper {
 		return message("row",
 			"booked", day(PendingDates.booked(l, pending, Callback.server)), "value", day(l.valuta),
 			"amount", l.value.getBigDecimalValue().toPlainString(), "currency", text(l.value.getCurr()),
-			"name", DeutscheBankGroup.name(Callback.server, pending, other == null ? null : text(other.name), text(l.text), purpose),
+			"name", DeutscheBankGroup.name(Callback.server, pending, name, text(l.text), purpose),
 			"iban", other == null ? null : text(other.iban), "bic", other == null ? null : text(other.bic),
 			"purpose", purpose, "endToEnd", endToEnd, "mandate", text(present(l.mandateId) ? l.mandateId : tags.get("MREF")),
 			"creditor", text(other != null && present(other.creditorid) ? other.creditorid : tags.get("CRED")),

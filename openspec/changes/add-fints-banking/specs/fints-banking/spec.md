@@ -996,6 +996,20 @@ The app SHALL store for each transaction the booking date and the value date tha
 - **WHEN** the bank reports a transaction booked on 02.11.2026 with the value date 30.10.2026
 - **THEN** the transaction details show both dates
 
+### Requirement: Name of an MT940 transaction in UTF-8
+
+The app SHALL show the letters of a name that the bank sent in UTF-8 in an MT940 statement, and change no name that mixes UTF-8 with ISO 8859-1 or holds no letter in UTF-8.
+
+#### Scenario: Name in UTF-8
+
+- **WHEN** an MT940 statement holds the name "Müller & Söhne" in UTF-8
+- **THEN** the transaction shows the name "Müller & Söhne"
+
+#### Scenario: Name with a real tilde
+
+- **WHEN** an MT940 statement holds the name "SÃO PAULO" in ISO 8859-1
+- **THEN** the transaction shows the name "SÃO PAULO"
+
 ### Requirement: Split the structured purpose into fields
 
 The app SHALL take the counterparty name, the counterparty IBAN and BIC, the booking text, the end-to-end reference, the mandate reference, the creditor ID, and the purpose text from a transaction as separate fields, also when an MT940 statement delivers them as tagged text inside the purpose.

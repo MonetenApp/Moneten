@@ -25,6 +25,7 @@ final class SmallFailuresSelfTest {
 		newSystemID();
 		systemIDWithoutAState();
 		handshake();
+		names();
 	}
 
 	static void expect(String name, Object actual, Object expected) {
@@ -169,5 +170,24 @@ final class SmallFailuresSelfTest {
 			connection(e -> e.add(other), "connect", bank);
 			expect("no second try after " + other, bank.messages.contains("HKSAL"), false);
 		}
+	}
+
+	/// The names of a statement in MT940 whose name fields are `fields`.
+	private static List<?> names(String fields) throws Exception {
+		OrdersSelfTest.broken(OrdersSelfTest.usual(), OrdersSelfTest.text("?32M\u00fcller & S\u00f6hne", fields), SAVINGS);
+		return OrdersSelfTest.rows("name").subList(1, 2);
+	}
+
+	/// The bytes of `text` in UTF-8, read as ISO 8859-1, as hbci4java reads every answer.
+	private static String misread(String text) {
+		return new String(text.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1);
+	}
+
+	static void names() throws Exception {
+		expect("a name in ISO 8859-1", names("?32M\u00fcller & S\u00f6hne"), "[M\u00fcller & S\u00f6hne]");
+		expect("a name in UTF-8", names("?32" + misread("M\u00fcller & S\u00f6hne")), "[M\u00fcller & S\u00f6hne]");
+		expect("a name in UTF-8 with a capital and a sharp s", names("?32" + misread("\u00d6zg\u00fcr Gro\u00df")), "[\u00d6zg\u00fcr Gro\u00df]");
+		for (String right : List.of("JO\u00c3O", "S\u00c3O PAULO", "\u00c3", "Caf\u00e9 M\u00fcller", "M\u00fcller " + misread("S\u00f6hne")))
+			expect("a name that stays as it is: " + right, names("?32" + right), List.of(right));
 	}
 }
