@@ -280,10 +280,14 @@ public struct FetchedTransactions: Sendable {
 	/// direction, as a DKB card may move a payment between the day of the purchase and the day of the settlement. Zero for
 	/// a source that never moves one ("Keep a moved card booking as one transaction").
 	public var maxBookingShift: Int
+	/// The IDs of the pending rows in `rows` that the bank sent without any date. Their booking date is the day of this
+	/// refresh, so a stored row keeps the day of the first one ("Keep the day of a pending transaction without a date").
+	public var undated: Set<UUID>
 
-	public init(rows: [Transaction], from: Day?, maxBookingShift: Int = 0) {
+	public init(rows: [Transaction], from: Day?, maxBookingShift: Int = 0, undated: Set<UUID> = []) {
 		self.rows = rows
 		self.from = from
 		self.maxBookingShift = maxBookingShift
+		self.undated = undated
 	}
 }

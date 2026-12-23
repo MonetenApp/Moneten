@@ -1706,7 +1706,8 @@ public class FinTSHelper {
 
 	/// A row of a raw statement: the original amount that it gives, or null, and what pairs it with a row of hbci4java,
 	/// its booked amount with its sign, and in MT940 its value date (yyMMdd) and its entry date (MMdd) when it has one.
-	record RawRow(String[] original, BigDecimal amount, String value, String entry) {
+	/// `undated` is a CAMT entry without any date. A row of MT940 always has its value date.
+	record RawRow(String[] original, BigDecimal amount, String value, String entry, boolean undated) {
 		/// Whether `l` is the row that hbci4java made from this one.
 		boolean pairs(UmsLine l) {
 			return amount != null && l.value != null && amount.compareTo(l.value.getBigDecimalValue()) == 0
@@ -1732,14 +1733,14 @@ public class FinTSHelper {
 			String[] original = lineBreak < 0 ? null : originalAmount(field.substring(lineBreak + 1));
 			Matcher line = MT940_LINE.matcher((lineBreak < 0 ? field : field.substring(0, lineBreak)).strip());
 			if (!line.matches()) {
-				rows.add(new RawRow(original, null, null, null));
+				rows.add(new RawRow(original, null, null, null, false));
 				continue;
 			}
 			boolean negative = line.group(3).isEmpty() ? line.group(4).equals("D") : line.group(4).equals("C");
 			String amount = line.group(5).replace(',', '.');
 			if (amount.endsWith(".")) amount = amount.substring(0, amount.length() - 1);
 			BigDecimal value = new BigDecimal(amount);
-			rows.add(new RawRow(original, negative ? value.negate() : value, line.group(1), line.group(2)));
+			rows.add(new RawRow(original, negative ? value.negate() : value, line.group(1), line.group(2), false));
 		}
 		return rows;
 	}
@@ -1760,7 +1761,7 @@ public class FinTSHelper {
 						diagnostic("FinTSHelper: " + unread + " of a CAMT row does not read");
 						throw new Failure("unreadable", null, "The bank sent a transaction whose amount does not read or has no sign, so nothing of this account was stored.");
 					}
-					originals.add(new RawRow(instructed(entry, children(entry, "NtryDtls")), bookedAmount(entry), null, null));
+					originals.add(new RawRow(instructed(entry, children(entry, "NtryDtls")), bookedAmount(entry), null, null, undated(entry)));
 				}
 			}
 		} catch (Failure e) {
@@ -1769,6 +1770,12 @@ public class FinTSHelper {
 			return null;
 		}
 		return originals;
+	}
+
+	/// Whether the bank sent a CAMT entry with neither a booking date nor a value date. A date that hbci4java does not read,
+	/// such as one with a time only, is a date of the bank.
+	static boolean undated(org.w3c.dom.Element entry) {
+		return java.util.stream.Stream.of("BookgDt", "ValDt").flatMap(name -> children(entry, name).stream()).allMatch(date -> date.getTextContent().isBlank());
 	}
 
 	/// What hbci4java did not read in a CAMT entry, for the diagnostic, or null.
@@ -2688,7 +2695,7 @@ public class FinTSHelper {
 				continue;
 			}
 			send(alone(jobs.id(), () -> {
-				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
+				Map<String, Object> result = result(jobs.id(), jobs.from(), jobs.today(), jobs.balance() == null ? null : (GVRSaldoReq) jobs.balance().getJobResult(),
 					statements == null ? null : (GVRKUms) statements.getJobResult(), statements != null && incomplete(statements));
 				addErrors(result, jobs.unbuilt());
 				return checkAccount(covering(result, jobs, statements), jobs.balance(), jobs.account(), accounts);
@@ -2963,7 +2970,8 @@ public class FinTSHelper {
 
 	/// `incomplete` says that the dialog ended before the bank sent the last part (3040) of the
 	/// transactions. Such an account fails, so that no merge treats a part as the whole.
-	static Map<String, Object> result(String id, String from, GVRSaldoReq balanceResult, GVRKUms statementsResult, boolean incomplete) {
+	/// `today` is the day of the refresh, `Jobs.today`.
+	static Map<String, Object> result(String id, String from, LocalDate today, GVRSaldoReq balanceResult, GVRKUms statementsResult, boolean incomplete) {
 		if (incomplete) throw new Failure(null, "3040", "The bank sent only part of the transactions, so nothing of this account was stored.");
 		List<Object> errors = new ArrayList<>();
 		Map<String, Object> balance = null, transactions = null;
@@ -2975,8 +2983,8 @@ public class FinTSHelper {
 			if (reads(statementsResult)) {
 				try {
 					List<Object> rows = new ArrayList<>();
-					addRows(rows, statementsResult.getFlatData(), false, originals(statementsResult, false));
-					addRows(rows, statementsResult.getFlatDataUnbooked(), true, originals(statementsResult, true));
+					addRows(rows, statementsResult.getFlatData(), false, originals(statementsResult, false), today);
+					addRows(rows, statementsResult.getFlatDataUnbooked(), true, originals(statementsResult, true), today);
 					transactions = message("transactions", "from", from, "rows", rows);
 				} catch (RuntimeException e) {
 					// A row that does not read leaves the balance.
@@ -3001,11 +3009,19 @@ public class FinTSHelper {
 	/// The rows of `lines`, each with its original amount. The raw statement pairs with the rows of hbci4java by their
 	/// order, and each pair must agree on the booked amount and, in MT940, on the value date and the entry date. When the
 	/// count differs or one pair does not agree, no row gets an original amount from the statement, because a wrong one is
-	/// worse than none.
-	static void addRows(List<Object> rows, List<UmsLine> lines, boolean pending, List<RawRow> originals) {
+	/// worse than none. A pending row that the bank sent without any date gets `today` as its booking date and is `undated`,
+	/// so that the app can tell this day from one of the bank (issue #684). A booked row without a date fails.
+	static void addRows(List<Object> rows, List<UmsLine> lines, boolean pending, List<RawRow> originals, LocalDate today) {
 		boolean paired = originals != null && originals.size() == lines.size();
 		for (int i = 0; paired && i < lines.size(); i++) paired = originals.get(i).pairs(lines.get(i));
-		for (int i = 0; i < lines.size(); i++) rows.add(row(lines.get(i), pending, paired ? originals.get(i).original() : null));
+		for (int i = 0; i < lines.size(); i++) {
+			UmsLine l = lines.get(i);
+			boolean undated = pending && paired && originals.get(i).undated();
+			if (undated) l.bdate = date(today.toString());
+			Map<String, Object> row = row(l, pending, paired ? originals.get(i).original() : null);
+			if (undated) row.put("undated", true);
+			rows.add(row);
+		}
 	}
 
 	/// The result of the card statement DKKKU or HKKKU from its answer, which hbci4java keeps as raw data: the

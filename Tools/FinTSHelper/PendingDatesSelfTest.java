@@ -69,7 +69,7 @@ final class PendingDatesSelfTest {
 		answer.jobStatus.addRetVal(new HBCIRetVal(null, null, null, "0020", "Auftrag ausgeführt", null));
 		answer.appendMT940Data("\r\n:20:STARTUMS\r\n:25:12030000/0000202051\r\n:28C:1/1\r\n:60F:C261113EUR100,00\r\n:61:2611141115D42,00NTRFNONREF"
 			+ "\r\n:86:105?00LASTSCHRIFT?20SVWZ+Abschlag November?32Stadtwerke Musterstadt\r\n:62F:C261115EUR58,00\r\n-\r\n");
-		Map<String, Object> result = FinTSHelper.result("DE02120300000000202051", null, null, answer, false);
+		Map<String, Object> result = FinTSHelper.result("DE02120300000000202051", null, SelfTest.TODAY, null, answer, false);
 		@SuppressWarnings("unchecked")
 		List<Object> rows = (List<Object>) ((Map<String, Object>) result.get("transactions")).get("rows");
 		SelfTest.expect("booked MT940 row of another bank on its entry date", ((Map<?, ?>) rows.get(0)).get("booked") + " " + ((Map<?, ?>) rows.get(0)).get("pending"),

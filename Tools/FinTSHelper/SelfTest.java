@@ -160,7 +160,7 @@ final class SelfTest {
 			+ "\r\n-:61:2611021102D30,00NMSCNONREF\r\n/OCMT/USD33,00/\r\n:86:106?00KARTENZAHLUNG?20Laden?32Laden"
 			+ "\r\n:62F:C261102EUR940,00\r\n-\r\n");
 		List<String> wrong = new ArrayList<>();
-		for (Object o : (List<?>) ((Map<?, ?>) FinTSHelper.result("1", null, null, mixed, false).get("transactions")).get("rows")) {
+		for (Object o : (List<?>) ((Map<?, ?>) FinTSHelper.result("1", null, TODAY, null, mixed, false).get("transactions")).get("rows")) {
 			Map<?, ?> row = (Map<?, ?>) o;
 			Object original = row.get("originalAmount");
 			String expected = Map.of("-10", "11.00", "-20", "22.00", "-30", "33.00").get(String.valueOf(row.get("amount")));
@@ -184,7 +184,7 @@ final class SelfTest {
 		GVRKUms pending = statements(String.join("\r\n", ":20:STARTUMS", ":25:12030000/0000202051", ":28C:00000/001", ":60F:C261101EUR1000,00",
 			":62F:C261101EUR1000,00", "-") + "\r\n", "\r\n:20:STARTUMS\r\n:25:12030000/0000202051\r\n:28C:1/1\r\n:34F:EURD0,\r\n:13D:2611141200+0100"
 			+ "\r\n:61:2611141114D10,00NMSCNONREF\r\n/OCMT/USD11,00/\r\n:86:106?00KARTENZAHLUNG?20Laden?32Laden\r\n:90D:1EUR10,00\r\n:90C:0EUR0,\r\n-\r\n");
-		Map<?, ?> pendingRow = (Map<?, ?>) ((List<?>) ((Map<?, ?>) FinTSHelper.result("1", null, null, pending, false).get("transactions")).get("rows")).get(0);
+		Map<?, ?> pendingRow = (Map<?, ?>) ((List<?>) ((Map<?, ?>) FinTSHelper.result("1", null, TODAY, null, pending, false).get("transactions")).get("rows")).get(0);
 		expect("pending MT942 row through the real MT940 job gets the original amount of its :61:",
 			pendingRow.get("pending") + " " + pendingRow.get("originalAmount") + " " + pendingRow.get("originalCurrency"), "true 11.00 USD");
 
@@ -230,7 +230,7 @@ final class SelfTest {
 	/// The original amounts of the rows of `result`, as the helper sends them.
 	static String originals(GVRKUms result) {
 		List<String> all = new ArrayList<>();
-		for (Object o : (List<?>) ((Map<?, ?>) FinTSHelper.result("1", null, null, result, false).get("transactions")).get("rows")) {
+		for (Object o : (List<?>) ((Map<?, ?>) FinTSHelper.result("1", null, TODAY, null, result, false).get("transactions")).get("rows")) {
 			Map<?, ?> row = (Map<?, ?>) o;
 			all.add(row.get("originalAmount") == null ? "null" : row.get("originalAmount") + " " + row.get("originalCurrency"));
 		}
@@ -285,6 +285,9 @@ final class SelfTest {
 		}
 		expect("every cut of " + cuts + " reads the references and the purpose apart from spaces as the helper before", differences, "[]");
 	}
+
+	/// The day of a refresh in the checks, which is not the one of the clock.
+	static final java.time.LocalDate TODAY = java.time.LocalDate.of(2026, 11, 15);
 
 	/// The lines that Tests/FinTSTests/helper-lines.jsonl holds, which FinTSConnectorTests decodes.
 	static final List<String> fixture = new ArrayList<>();
@@ -462,8 +465,9 @@ final class SelfTest {
 
 		HBCIUtils.init(new Properties(), new FinTSHelper.Callback(Map.of()));
 		try {
-			fixture.add(FinTSHelper.Json.write(FinTSHelper.result("DE02120300000000202051", "2026-10-01", balance("1096.20", "2026-11-03"), mt940(), false)));
-			fixture.add(FinTSHelper.Json.write(FinTSHelper.result("1234567890", null, null, camt(), false)));
+			fixture.add(FinTSHelper.Json.write(FinTSHelper.result("DE02120300000000202051", "2026-10-01", TODAY, balance("1096.20", "2026-11-03"), mt940(), false)));
+			fixture.add(FinTSHelper.Json.write(FinTSHelper.result("1234567890", null, TODAY, null, camt(), false)));
+			undatedCamt();
 			GVRKUms undated = new GVRKUms();
 			undated.jobStatus.addRetVal(new HBCIRetVal(null, null, null, "0020", "ok", null));
 			GVRKUms.BTag day = new GVRKUms.BTag();
@@ -472,7 +476,7 @@ final class SelfTest {
 			pending.valuta = null;
 			day.addLine(pending);
 			undated.getDataPerDay().add(day);
-			String undatedLine = FinTSHelper.Json.write(FinTSHelper.alone("4711", () -> FinTSHelper.result("4711", null, null, undated, false)));
+			String undatedLine = FinTSHelper.Json.write(FinTSHelper.alone("4711", () -> FinTSHelper.result("4711", null, TODAY, null, undated, false)));
 			fixture.add(undatedLine);
 			expect("account without booking date fails alone", undatedLine,
 				"{\"type\":\"accountFailed\",\"kind\":\"unreadable\",\"text\":\"The bank sent a transaction without a booking date, so nothing of this account was stored.\",\"account\":\"4711\"}");
@@ -515,7 +519,7 @@ final class SelfTest {
 			GVRKUms partial = new GVRKUms();
 			partial.jobStatus.addRetVal(new HBCIRetVal(null, null, null, "3040", "Weitere Daten folgen", new String[] {"4711"}));
 			expect("transactions in part fail the account", FinTSHelper.Json.write(FinTSHelper.alone("DE02120300000000202051",
-				() -> FinTSHelper.result("DE02120300000000202051", null, null, partial, true))),
+				() -> FinTSHelper.result("DE02120300000000202051", null, TODAY, null, partial, true))),
 				"{\"type\":\"accountFailed\",\"code\":\"3040\",\"text\":\"The bank sent only part of the transactions, so nothing of this account was stored.\",\"account\":\"DE02120300000000202051\"}");
 
 			securities();
@@ -726,6 +730,16 @@ final class SelfTest {
 
 	/// A camt.052 report with one booked and one pending entry and made-up data, as hbci4java
 	/// parses it.
+	/// The day of a pending CAMT entry without a date is the one of the orders, whatever the clock says when the answer comes.
+	static void undatedCamt() {
+		GVRKUms answer = camtStatements(List.of(), report("PDNG", "2026-11-10", "8.50", "DBIT", "Bäckerei Muster", "NOTPROVIDED", "Kartenzahlung Bäckerei")
+			.replaceAll("<BookgDt>.*</ValDt>", ""));
+		String line = FinTSHelper.Json.write(FinTSHelper.result("1234567899", null, TODAY, null, answer, false));
+		fixture.add(line);
+		expect("day of a pending CAMT entry without a date", line,
+			"{\"type\":\"result\",\"account\":\"1234567899\",\"transactions\":{\"type\":\"transactions\",\"rows\":[{\"type\":\"row\",\"booked\":\"2026-11-15\",\"amount\":\"-8.5\",\"currency\":\"EUR\",\"name\":\"Bäckerei Muster\",\"iban\":\"DE02120300000000202051\",\"purpose\":\"Kartenzahlung Bäckerei\",\"mandate\":\"M-1\",\"pending\":true,\"undated\":true}]},\"errors\":[]}");
+	}
+
 	static GVRKUms camt() {
 		return camtStatements(List.of(report("BOOK", "2026-11-09", "46.12", "DBIT", "Coffee Shop", "SW-778899", "Kartenzahlung")),
 			report("PDNG", "2026-11-10", "8.50", "DBIT", "Bäckerei Muster", "NOTPROVIDED", "Kartenzahlung Bäckerei"));
@@ -1364,7 +1378,7 @@ final class SelfTest {
 		}
 		String id = "1234567890123456", other = "DE02120300000000202051";
 		Map<String, Object> cardResult = FinTSHelper.alone(id, () -> FinTSHelper.card(id, null, (GVRKreditkartenUmsatzDK) cardJob.getJobResult(), false, "EUR"));
-		Map<?, ?> balance = (Map<?, ?>) FinTSHelper.result(other, null, (GVRSaldoReq) balanceJob.getJobResult(), null, false).get("balance");
+		Map<?, ?> balance = (Map<?, ?>) FinTSHelper.result(other, null, TODAY, (GVRSaldoReq) balanceJob.getJobResult(), null, false).get("balance");
 		return "exceptions " + exceptions + " | card " + (cardResult.containsKey("transactions") ? rows(cardResult) : FinTSHelper.Json.write(cardResult))
 			+ " | other account " + (balance == null ? "nothing" : balance.get("amount") + " " + balance.get("currency"));
 	}

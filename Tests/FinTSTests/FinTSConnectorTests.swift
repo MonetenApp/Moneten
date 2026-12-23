@@ -836,7 +836,8 @@ struct FinTSConnectorTests {
 		let depots = ["7654321", "7654322", "7654323", "7654324", "7654325", "7654326", "7654328", "7654329", "7654330", "7654331", "7654332"]
 			.map { AccountRequest(accountID: UUID(), name: "Depot", remoteID: $0, currency: "EUR") }
 		let creditCard = AccountRequest(accountID: UUID(), name: "Visa", remoteID: "1234567890123456", since: Day(year: 2026, month: 10, day: 1), currency: "EUR")
-		let report = try await refresh("read cmd; cat '\(lines.path)'", accounts: [Self.giro, Self.savings, card, creditCard] + depots)
+		let undated = AccountRequest(accountID: UUID(), name: "Undated", remoteID: "1234567899", currency: "EUR")
+		let report = try await refresh("read cmd; cat '\(lines.path)'", accounts: [Self.giro, Self.savings, card, creditCard, undated] + depots)
 
 		guard case let .fetched(depot) = report.outcomes[depots[0].accountID] else { Issue.record("depot not fetched"); return }
 		#expect(depot.balance == Money(minorUnits: 2_451_837, currency: "EUR"))
@@ -938,6 +939,12 @@ struct FinTSConnectorTests {
 		#expect(camt.map(\.name) == ["Coffee Shop", "Bäckerei Muster"])
 		#expect(camt.map(\.endToEndReference) == ["SW-778899", nil])
 		#expect(camt.last?.bookingDate == Day(year: 2026, month: 11, day: 10))
+		#expect(savings.transactions?.undated == [])
+
+		guard case let .fetched(dayless) = report.outcomes[undated.accountID] else { Issue.record("undated not fetched"); return }
+		let hold = try #require(dayless.transactions?.rows.first)
+		#expect(hold.bookingDate == Day(year: 2026, month: 11, day: 15) && hold.valueDate == nil && hold.isPending)
+		#expect(dayless.transactions?.undated == [hold.id])
 
 		guard case let .failed(failure) = report.outcomes[card.accountID] else { Issue.record("card not failed"); return }
 		#expect(failure == .answerNotRead)
@@ -953,6 +960,21 @@ struct FinTSConnectorTests {
 		#expect(statement.transactions?.rows.map { [$0.bookingDate, $0.valueDate] }
 			== [[Day(year: 2026, month: 11, day: 9), Day(year: 2026, month: 11, day: 8)], [Day(year: 2026, month: 11, day: 10), Day(year: 2026, month: 11, day: 10)]])
 		#expect(statement.transactionFailure == nil)
+	}
+
+	@Test("A pending row that the bank sent without a date carries the day of the refresh, and the result names it, also for a Targobank card",
+		arguments: ["10010010", Targobank.bankCode])
+	func undatedPendingRow(bankCode: String) async throws {
+		let card = AccountRequest(accountID: UUID(), name: "Card", remoteID: "1234567890123456", currency: "EUR")
+		let report = try await refresh(#"""
+			read cmd
+			echo '{"type":"result","account":"1234567890123456","transactions":{"rows":[{"type":"row","booked":"2026-11-10","amount":"-8.5","currency":"EUR","name":"Hotel Beispiel","pending":true},{"type":"row","booked":"2026-11-15","amount":"-8.5","currency":"EUR","name":"Hotel Beispiel","pending":true,"undated":true}]},"errors":[]}'
+			"""#, accounts: [card])
+		let outcome = Targobank.outcome(try #require(report.outcomes[card.accountID]), account: card.remoteID, bankCode: bankCode, server: nil)
+		guard case let .fetched(result) = outcome else { Issue.record("not fetched"); return }
+		let transactions = try #require(result.transactions)
+		#expect(transactions.rows.map(\.bookingDate) == [Day(year: 2026, month: 11, day: 10), Day(year: 2026, month: 11, day: 15)])
+		#expect(transactions.rows.map { transactions.undated.contains($0.id) } == [false, true])
 	}
 
 	@Test("A row without a currency gets the currency of the account")

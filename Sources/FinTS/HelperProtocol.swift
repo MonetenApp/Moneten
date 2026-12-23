@@ -366,6 +366,8 @@ struct AccountResult: Decodable {
 		let originalCurrency: String?
 		let deviatingParty: String?
 		let pending: Bool
+		/// True for a pending row that the bank sent without any date. `booked` is then the day of the refresh.
+		let undated: Bool?
 	}
 
 	/// The outcome of the account, and the error of a balance request that failed beside transactions
@@ -385,7 +387,9 @@ struct AccountResult: Decodable {
 		}
 		let money = try balance.map { try Self.money($0.amount, try Self.currency($0.currency, String(localized: "balance currency")) ?? account.currency) }
 		let fetched = try transactions.map { t in
-			FetchedTransactions(rows: try t.rows.map { try $0.transaction(of: account) }, from: try (t.from ?? t.covers).map(Self.day))
+			let rows = try t.rows.map { try $0.transaction(of: account) }
+			return FetchedTransactions(rows: rows, from: try (t.from ?? t.covers).map(Self.day),
+				undated: Set(zip(rows, t.rows).filter { $1.undated == true }.map(\.0.id)))
 		}
 		let transactionFailure = shownError?.failure
 		// Older transactions may be missing when the answer starts after the last successful fetch: the 90 days of a

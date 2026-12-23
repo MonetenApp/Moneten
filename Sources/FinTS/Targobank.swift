@@ -27,7 +27,8 @@ enum Targobank {
 	static func outcome(_ outcome: AccountOutcome, account remoteID: String, bankCode: String?, server: URL?) -> AccountOutcome {
 		guard case var .fetched(result) = outcome, let fetched = result.transactions, isCardNumber(remoteID),
 			isTargobank(bankCode: bankCode, server: server) else { return outcome }
-		result.transactions = FetchedTransactions(rows: fetched.rows.map(debit), from: fetched.from, maxBookingShift: fetched.maxBookingShift)
+		result.transactions = FetchedTransactions(rows: fetched.rows.map(debit), from: fetched.from, maxBookingShift: fetched.maxBookingShift,
+			undated: fetched.undated)
 		return .fetched(result)
 	}
 

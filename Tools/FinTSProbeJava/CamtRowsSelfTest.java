@@ -1,6 +1,8 @@
-// CAMT rows that hbci4java leaves out: an entry whose details hold no transaction (issue #688). ProbeSelfTest runs them,
-// and no message leaves the process.
+// CAMT rows that hbci4java leaves out or gives no day: an entry whose details hold no transaction (issue #688), and a
+// pending entry without a booking date and without a value date (issue #684). ProbeSelfTest runs them, and no message leaves
+// the process.
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -9,12 +11,15 @@ import java.util.function.Consumer;
 final class CamtRowsSelfTest {
 	private static final String GIRO = OrdersSelfTest.GIRO, ONE_LOGIN = " | logins 1 approvals 0", UNREAD = GIRO + " 1234.56 no rows unreadable" + ONE_LOGIN;
 	private static final String BATCH = "<NtryDtls><Btch><NbOfTxs>3</NbOfTxs></Btch></NtryDtls>", EMPTY = "<NtryDtls/>";
+	private static final String BOOKED = RefreshMatrix.BOOKED, VALUE = RefreshMatrix.VALUE;
 
 	static void run() throws Exception {
 		withoutTransactions();
 		transactionsStay();
 		formats();
 		unreadParts();
+		pendingWithoutADay();
+		otherRowsWithoutADay();
 	}
 
 	private static void expect(String name, Object actual, Object expected) {
@@ -90,5 +95,36 @@ final class CamtRowsSelfTest {
 		for (List<String> c : List.of(List.of(entry, "null"), List.of(entry.replace("300.00", "abc"), "the amount"), List.of(entry.replace("300.00", ""), "the amount"),
 			List.of(entry.replace("DBIT", "XXXX"), "the mark of debit or credit")))
 			expect("what does not read in " + c.get(0), FinTSHelper.unreadPart(FinTSHelper.xml(c.get(0)).getDocumentElement()), c.get(1));
+	}
+
+	/// The document with the `status` loses its dates and has `days` in their place.
+	private static Consumer<MadeUpBank> dated(String status, String days) {
+		return b -> b.sends = (code, fields) -> code.equals("text") && fields.contains(status) ? fields.replace(BOOKED + VALUE, days) : fields;
+	}
+
+	/// The day is the one of the refresh, and the row says that the bank sent none.
+	private static void pendingWithoutADay() throws Exception {
+		for (String days : List.of("", "<BookgDt/><ValDt/>", "<BookgDt><Dt></Dt></BookgDt>")) {
+			LocalDate before = LocalDate.now();
+			String result = OrdersSelfTest.broken(OrdersSelfTest.usual(), dated("PDNG", days), GIRO);
+			String name = "a pending row with the dates \"" + days + "\"";
+			expect(name, result, GIRO + " 1234.56 3 rows" + ONE_LOGIN);
+			List<?> booked = OrdersSelfTest.rows("booked");
+			// The day can change while the check runs.
+			String day = !booked.isEmpty() && String.valueOf(booked.get(booked.size() - 1)).equals(before.toString()) ? before.toString() : LocalDate.now().toString();
+			expect(name + " gets the day of the refresh", booked, "[2026-11-03, 2026-11-03, " + day + "]");
+			expect(name + " has no value date", OrdersSelfTest.rows("value"), "[2026-11-03, 2026-11-03, null]");
+			expect(name + " says that the bank sent no day", OrdersSelfTest.rows("undated"), "[null, null, true]");
+		}
+		String undated = entry("PDNG", BATCH).replaceAll("<BookgDt>.*</ValDt>", "");
+		rows(with("PDNG", undated + undated));
+		expect("two equal pending rows without a date", OrdersSelfTest.rows("amount") + " " + OrdersSelfTest.rows("undated"), "[-46.12, 1234.56, -77.77, -300, -300] [null, null, null, true, true]");
+	}
+
+	/// A booked row needs a date of the bank. A date that hbci4java does not read is no missing one.
+	private static void otherRowsWithoutADay() throws Exception {
+		expect("a booked row without a date", OrdersSelfTest.broken(OrdersSelfTest.usual(), dated("BOOK", ""), GIRO), UNREAD);
+		for (String days : List.of("<BookgDt><DtTm>2026-11-03T10:15:59+01:00</DtTm></BookgDt>", "<ValDt><Dt>03.11.2026</Dt></ValDt>"))
+			expect("a pending row with the date " + days, OrdersSelfTest.broken(OrdersSelfTest.usual(), dated("PDNG", days), GIRO), UNREAD);
 	}
 }
