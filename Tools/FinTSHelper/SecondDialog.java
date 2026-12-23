@@ -274,10 +274,13 @@ final class SecondDialog {
 
 	/// Whether the bank refused the access or a TAN, so that the user must act first, or ended the dialog (9800).
 	static boolean refused(HBCIStatus... statuses) {
-		for (HBCIRetVal r : FinTSHelper.errors(statuses)) {
-			if ("9800".equals(r.code) || FinTSHelper.URGENT.contains(r.code) || FinTSHelper.blocking(r) || FinTSHelper.kind(r.code, r.text) != null) return true;
-		}
-		return false;
+		return !refusals(statuses).isEmpty();
+	}
+
+	/// The errors of `refused`.
+	static List<HBCIRetVal> refusals(HBCIStatus... statuses) {
+		return FinTSHelper.errors(statuses).stream()
+			.filter(r -> "9800".equals(r.code) || FinTSHelper.URGENT.contains(r.code) || FinTSHelper.blocking(r) || FinTSHelper.kind(r.code, r.text) != null).toList();
 	}
 
 	/// The name of the job in `slot` of FinTSHelper.Jobs (the balance, the transactions, the card statement, the holdings)

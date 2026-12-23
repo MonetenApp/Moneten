@@ -1828,12 +1828,14 @@ public class FinTSHelper {
 		return message("error", "kind", "unreadable", "text", UnreadableAnswer.TEXT);
 	}
 
-	/// The error of a job, or of the message when the job has none. A refusal of the bank comes before what the helper noted.
+	/// The error of a job, or of the message when the job has none. A refusal of the bank comes before what the helper noted,
+	/// unless that is a more urgent code of the same answer: a block can name the signature and not the order.
 	static Map<String, Object> problem(HBCIJobResult result) {
 		HBCIRetVal r = relevant(errors(result.getJobStatus(), result.getGlobStatus()));
-		if (r != null) return message("error", "kind", kind(r.code, r.text), "code", r.code, "text", Out.withoutSecrets(r.text));
 		Map<String, Object> marked = UnreadableAnswer.error(result);
-		return marked != null ? marked : message("error", "text", "The bank did not answer the request.");
+		if (r == null) return marked != null ? marked : message("error", "text", "The bank did not answer the request.");
+		if (marked != null && marked.get("code") instanceof String code && relevant(List.of(r, new HBCIRetVal(null, null, null, code, (String) marked.get("text"), null))) != r) return marked;
+		return message("error", "kind", kind(r.code, r.text), "code", r.code, "text", Out.withoutSecrets(r.text));
 	}
 
 	/// The meaning of an error that only the helper knows: an app that the user blocked in the online banking of a

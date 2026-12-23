@@ -1483,7 +1483,7 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 
 ### Requirement: Send nothing more after the bank ended the dialog
 
-The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, and after an answer that does not read and in which the bank blocks the access.
+The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, blocks the access, or refuses the PIN or a TAN.
 
 #### Scenario: Transactions with the end of the dialog
 
@@ -1498,6 +1498,27 @@ The app SHALL send no further order of a refresh and not log in again after an a
 - **GIVEN** a refresh of "Savings" and "Depot", in which the balance and the first part of the transactions of "Savings" arrived
 - **WHEN** the bank answers the request for "Depot" with the code 9800
 - **THEN** "Savings" shows its new balance and keeps its transactions
+
+#### Scenario: Block in the first answer
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot" in one dialog
+- **WHEN** the bank answers the balance request of "Giro" with the code 9930 and the text "Zugang gesperrt"
+- **THEN** the bank gets no other order, and it sees one login
+- **AND** "Giro" shows that the bank blocked the access
+- **AND** "Savings" and "Depot" show "Moneten did not ask the bank for this account, because the connection ended before."
+
+#### Scenario: Block in the last answer
+
+- **GIVEN** a refresh of "Giro" and "Depot", in which the balance and the transactions of "Giro" arrived
+- **WHEN** the bank answers the request for "Depot" with the code 9930
+- **THEN** "Giro" shows its new balance and its new transactions, and "Depot" shows that the bank blocked the access
+- **AND** the bank sees one login
+
+#### Scenario: Error of one order
+
+- **GIVEN** a refresh of "Giro" and "Savings" in one dialog
+- **WHEN** the bank answers the balance request of "Giro" with the code 9010, because the account does not allow it
+- **THEN** the bank gets the transaction request of "Giro" and both requests of "Savings"
 
 #### Scenario: Code 9800 at the normal end
 

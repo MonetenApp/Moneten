@@ -21,7 +21,6 @@ import org.kapott.hbci.GV_Result.HBCIJobResult;
 import org.kapott.hbci.GV_Result.HBCIJobResultImpl;
 import org.kapott.hbci.dialog.DialogContext;
 import org.kapott.hbci.dialog.HBCIMessage;
-import org.kapott.hbci.dialog.KnownReturncode;
 import org.kapott.hbci.exceptions.HBCI_Exception;
 import org.kapott.hbci.status.HBCIMsgStatus;
 import org.kapott.hbci.status.HBCIRetVal;
@@ -90,15 +89,16 @@ final class UnreadableAnswer {
 		status.segStatus = segments;
 	}
 
-	/// The bank ended the dialog (9800) in an answer that reads. hbci4java would still send the later orders (issue #669), so
-	/// an error in the status ends the loop, as after such an answer that does not read. The order fails with the words of
-	/// the bank, also when the answer asks for its next part. The answer to the end of a dialog (HKEND) never comes here, so
-	/// a bank may send 9800 in it.
+	/// The bank ended the dialog (9800, issue #669) or refused the access or a TAN (issue #675) in an answer that reads.
+	/// hbci4java would still send the later orders, so an error in the status ends the loop, as after such an answer that does
+	/// not read. The order fails with the words of the bank, also when the answer asks for its next part. An error of the
+	/// order alone, such as 9010, is none of these codes, and the dialog goes on. The answer to the end of a dialog (HKEND)
+	/// never comes here, so a bank may send 9800 in it.
 	private static void endOfDialog(HBCIJob order, HBCIMsgStatus status) {
-		List<HBCIRetVal> ends = KnownReturncode.E9800.searchReturnValues(status);
-		if (ends.isEmpty()) return;
-		mark(order.getJobResult(), null, ends.get(0).code, Out.withoutSecrets(ends.get(0).text));
-		status.addException(new HBCI_Exception("the bank ended the dialog"));
+		HBCIRetVal end = FinTSHelper.relevant(SecondDialog.refusals(status.globStatus, status.segStatus));
+		if (end == null) return;
+		mark(order.getJobResult(), FinTSHelper.kind(end.code, end.text), end.code, Out.withoutSecrets(end.text));
+		status.addException(new HBCI_Exception("the bank ended the dialog or refused the access"));
 	}
 
 	/// An order whose result hbci4java cannot read, with `stack`, the trace of the error. The order asks for no further

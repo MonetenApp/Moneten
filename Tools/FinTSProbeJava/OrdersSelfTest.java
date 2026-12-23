@@ -505,6 +505,7 @@ final class OrdersSelfTest {
 			}), GIRO, SAVINGS), GIRO + " no balance 3 rows 9050, " + SAVINGS + WHOLE.get(SAVINGS) + " | logins 2 approvals 0");
 		expect("no order goes twice after it", sent(other), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKKAZ:5");
 		endOfTheBankThatReads();
+		blockThatReads();
 	}
 
 	/// The same in an answer that reads (issue #669). The order of that answer fails with the words of the bank, as before,
@@ -565,6 +566,43 @@ final class OrdersSelfTest {
 			b.closes = "HKCAZ";
 		}, GIRO, SAVINGS), GIRO + " no balance no rows unreadable 9800, " + SAVINGS + " no balance no rows notAsked notAsked | logins 2 approvals 0");
 		expect("sends nothing after it either", sent(later), "HKSAL:6, HKCAZ:1");
+	}
+
+	/// The bank blocks the access in an answer that reads (issue #675), so nothing more goes out and no second login starts.
+	/// The codes are the ones of an answer that does not read (`SecondDialog.refused`).
+	static void blockThatReads() throws Exception {
+		String login = "HKIDN HKVVB HKTAN", after = ", " + SAVINGS + " no balance no rows notAsked notAsked, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 0";
+		for (String refusal : new String[] {BLOCKED, "9931::Zugang gesperrt", "9942::PIN falsch", "9941::TAN falsch"}) {
+			String code = refusal.substring(0, 4);
+			MadeUpBank first = usual();
+			expect("the code " + code + " in the first answer", broken(first, b -> b.refusals.put("HKSAL", List.of(refusal)), GIRO, SAVINGS, HOLDINGS),
+				GIRO + " no balance no rows " + code + " notAsked" + after);
+			expect("sends no order after the code " + code, first.messages, List.of(login, "HKSAL", "HKEND"));
+			expect("asks the user nothing after the code " + code, ProbeSelfTest.lines.stream().filter(l -> l.contains("\"type\":\"ask\"")).count(), 0L);
+		}
+		MadeUpBank message = usual();
+		expect("a block of the whole message", broken(message, b -> b.sends = (code, fields) -> code.equals("HIRMG") && b.messages.size() == 2 ? BLOCKED : fields, GIRO, SAVINGS, HOLDINGS),
+			GIRO + " no balance no rows 9930 notAsked" + after);
+		expect("sends no order after it", message.messages, List.of(login, "HKSAL", "HKEND"));
+		// The bank can name the signature as the reason (HIRMS for segment 2) and refuse the order with another code.
+		MadeUpBank signature = usual();
+		expect("a block beside another error of the order", broken(signature, b -> b.refusals.put("HKSAL", List.of("9010::Abgelehnt'HIRMS:4:2:2+" + BLOCKED)), GIRO, SAVINGS, HOLDINGS),
+			GIRO + " no balance no rows 9930 notAsked" + after);
+		expect("sends no order after that one", signature.messages, List.of(login, "HKSAL", "HKEND"));
+		MadeUpBank second = usual();
+		expect("a block in the second answer keeps the first one", broken(second, b -> b.refusals.put("HKCAZ", List.of(BLOCKED)), GIRO, SAVINGS, HOLDINGS), GIRO + " 1234.56 no rows 9930" + after);
+		expect("sends no order after the second answer", second.messages, List.of(login, "HKSAL", "HKCAZ", "HKEND"));
+		MadeUpBank last = usual();
+		expect("a block in the last answer", broken(last, b -> b.refusals.put("HKWPD", List.of(BLOCKED)), GIRO, HOLDINGS),
+			GIRO + WHOLE.get(GIRO) + ", " + HOLDINGS + " no balance no rows 9930 | logins 1 approvals 0");
+		expect("comes after every order of the refresh, and no login follows", last.messages, List.of(login, "HKSAL", "HKCAZ", "HKWPD", "HKEND"));
+
+		MadeUpBank order = usual();
+		expect("an error of one order leaves the others", broken(order, b -> {
+			b.refusals.put("HKSAL", List.of("9010::Auftrag f\u00fcr dieses Konto nicht erlaubt"));
+			b.sends = (code, fields) -> code.equals("HIRMG") && b.messages.size() == 2 ? "9050::Teilweise fehlerhaft" : fields;
+		}, GIRO, SAVINGS, HOLDINGS), results(PLACES[0], Map.of(GIRO, " no balance 3 rows 9010")) + " | logins 1 approvals 0");
+		expect("sends every order after an error of one order", sent(order), ORDERS.get(GIRO));
 	}
 
 	/// The return codes of an answer that does not parse, by the rules of FinTS for "?" and for binary data.
