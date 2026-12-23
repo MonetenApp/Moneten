@@ -1006,7 +1006,7 @@ The app SHALL treat a new booked transaction of a file or a migration like a new
 #### Scenario: Booking in a file 39 days later
 
 - **GIVEN** "Giro" has an initial balance of 1.000,00 € and one transaction, a fetched pending one of -500,00 € to "Hotel Beispiel" from 13.11.2026 without an end-to-end reference
-- **WHEN** the user imports a file with a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026 on 23.12.2026
+- **WHEN** the user imports on 23.12.2026 a file with a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026
 - **THEN** the list shows both transactions, each marked for review
 - **AND** the computed balance of "Giro" is 500,00 €
 

@@ -501,6 +501,13 @@ enum Schema {
 				t.column("color", .text).notNull()
 			}
 		}
+		// The mark of a bank balance that is older than a booked row up to its day (#667). It is false for every stored
+		// account, because the database does not tell which refresh brought the balance. It comes after v37.
+		m.registerMigration("v38") { db in
+			try db.alter(table: "account") { t in
+				t.add(column: "bankBalanceIsOutdated", .boolean).notNull().defaults(to: false)
+			}
+		}
 		return m
 	}
 

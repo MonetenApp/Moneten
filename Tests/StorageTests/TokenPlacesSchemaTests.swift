@@ -37,11 +37,15 @@ extension SchemaTests {
 			accruedInterest: Money(minorUnits: 7, currency: "ETH"))
 		let old = AllData(exportedAt: at, accounts: [closed, euros, depot], transactions: [bought, euro, closing], deletedTransactions: [deleted],
 			portfolioValues: [PortfolioValue(accountID: depot.id, day: day, minorUnits: 300)], holdings: [holding], splitParts: parts)
-		// The holding as v33 stores it, without the columns that later migrations add.
-		var withoutHolding = old
-		withoutHolding.holdings = []
-		try store.importAllData(withoutHolding)
-		try queue.write { db in try HoldingRecord(holding).insertOld(db) }
+		// The accounts and the holding as v33 stores them, without the columns that later migrations add.
+		try queue.write { db in
+			for a in old.accounts { try a.insertOld(db) }
+			for t in old.transactions { try t.insert(db) }
+			try deleted.insert(db)
+			for v in old.portfolioValues { try v.insert(db) }
+			try HoldingRecord(holding).insertOld(db)
+			for part in parts { try part.insert(db) }
+		}
 
 		try Schema.migrator.migrate(queue)
 		let migrated = try store.exportAllData(at: at)
@@ -76,7 +80,7 @@ extension SchemaTests {
 		defer { try? queue.close() }
 		try Schema.migrator.migrate(queue, upTo: "v33")
 		let account = Account(position: 0, name: "Wallet", kind: .giro, source: .offline, currency: "ETH")
-		try Store(queue: queue).save(accounts: [account])
+		try queue.write { db in try account.insertOld(db) }
 		try queue.write { db in
 			for (minor, day) in [(Int64.max / 10_000_000 + 1, 1), (Int64.min, 2), (-Int64.max, 3), (100_000_000, 4), (100_000_001, 5), (-100_000_001, 6)] {
 				try db.execute(sql: """
@@ -117,7 +121,12 @@ extension SchemaTests {
 			SplitPart(transactionID: wide.id, position: 0, amountMinor: 200_000_000), SplitPart(transactionID: wide.id, position: 1, amountMinor: -199_995_000),
 			SplitPart(transactionID: fitting.id, position: 0, amountMinor: 3_000), SplitPart(transactionID: fitting.id, position: 1, amountMinor: 2_000),
 		]
-		try store.importAllData(AllData(exportedAt: at, accounts: [wallet], categories: [food], transactions: [huge, converted, wide, fitting], splitParts: parts))
+		try queue.write { db in
+			try wallet.insertOld(db)
+			try food.insert(db)
+			for t in [huge, converted, wide, fitting] { try t.insert(db) }
+			for part in parts { try part.insert(db) }
+		}
 
 		try Schema.migrator.migrate(queue)
 		let migrated = try store.exportAllData(at: at)
@@ -154,7 +163,7 @@ extension SchemaTests {
 		defer { try? queue.close() }
 		try Schema.migrator.migrate(queue, upTo: "v33")
 		let account = Account(position: 0, name: "Wallet", kind: .giro, source: .offline, currency: "BTC")
-		try Store(queue: queue).save(accounts: [account])
+		try queue.write { db in try account.insertOld(db) }
 		try queue.write { db in
 			try db.execute(sql: """
 				INSERT INTO deletedTransaction (accountID, bookingDate, amountMinor, currency, isPending, purpose, wasFetched, deletedAt, fileIdentity)

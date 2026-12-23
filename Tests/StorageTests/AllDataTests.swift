@@ -251,7 +251,7 @@ struct AllDataTests {
 		let giro = Account(groupID: privat.id, position: 2, name: "Girokonto", kind: .giro, source: .bank, iban: "DE02120300000000202051", bankBalanceMinor: 250_000,
 			refreshedAt: Date(timeIntervalSince1970: 1_794_650_000.5),
 			refreshError: RefreshError(failure: .pinRejected(BankMessage(code: "9931", text: "Die PIN ist falsch.")), date: Date(timeIntervalSince1970: 1_794_660_000), notices: ["Wartung am Sonntag"]),
-			refreshInterval: .onceADay, missesOlderTransactions: true, otherBankBalances: [Money(minorUnits: 3_500, currency: "USD")], bonusPoints: 12_400)
+			refreshInterval: .onceADay, missesOlderTransactions: true, bankBalanceIsOutdated: true, otherBankBalances: [Money(minorUnits: 3_500, currency: "USD")], bonusPoints: 12_400)
 		let linked = try store.add(access, state: AccessState(Data("bank parameters".utf8)), accounts: [giro])
 		try store.savePIN(Secret("24680"), for: linked.access.id)
 		let bank = try #require(linked.accounts.first)
@@ -460,6 +460,22 @@ struct AllDataTests {
 		let imported = try older.loadLedger().accounts
 		#expect(imported.count == 4)
 		#expect(imported.allSatisfy { !$0.missesOlderTransactions })
+	}
+
+	@Test("The mark of an old bank balance goes with the account, and a file without it imports the account without the mark")
+	func oldBankBalanceMark() throws {
+		let exported = try filledStore().exportAllData(at: exportedAt).json()
+		var json = try #require(try JSONSerialization.jsonObject(with: exported) as? [String: Any])
+		var accounts = try #require(json["accounts"] as? [[String: Any]])
+		#expect(accounts.compactMap { $0["bankBalanceIsOutdated"] as? Bool } == [true])
+		let marked = try emptyStore("marked")
+		try marked.importAllData(try AllData(json: exported))
+		#expect(try marked.loadLedger().accounts.filter(\.bankBalanceIsOutdated).map(\.name) == ["Girokonto"])
+		for i in accounts.indices { accounts[i].removeValue(forKey: "bankBalanceIsOutdated") }
+		json["accounts"] = accounts
+		let older = try emptyStore("older")
+		try older.importAllData(try AllData(json: try JSONSerialization.data(withJSONObject: json)))
+		#expect(try older.loadLedger().accounts.map(\.bankBalanceIsOutdated) == [false, false, false, false])
 	}
 
 	@Test("Amounts are decimal text with a currency, and nothing is rounded")
