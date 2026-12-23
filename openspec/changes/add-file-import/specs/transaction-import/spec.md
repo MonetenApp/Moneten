@@ -1049,7 +1049,7 @@ The app SHALL treat a new booked transaction of a file or a migration like a new
 
 ### Requirement: Comment of an imported booking
 
-The app SHALL keep the comment of the imported row when a booked transaction of a file or a migration replaces a pending transaction. When both have a comment, the comment in the app comes first and the comment of the import follows on a new line. When one comment contains the other, the app keeps only the longer one. A pending transaction that an earlier migration stored keeps the comment, the checkmark, and the category that it has in the app when the source books it, because the changes that the user made since the earlier run stay.
+The app SHALL keep the comment of the imported row when a booked transaction of a file or a migration replaces a pending transaction. When both have a comment, the comment in the app comes first and the comment of the import follows on a new line. When one comment contains the other, the app keeps only the longer one.
 
 #### Scenario: Only the import has a comment
 
@@ -1076,6 +1076,10 @@ The app SHALL keep the comment of the imported row when a booked transaction of 
 - **GIVEN** a fetched pending transaction of -500,00 € to "Hotel Beispiel" from 13.11.2026 with the end-to-end reference "RES-4711" and without a comment
 - **WHEN** a migration on 23.12.2026 brings a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026 with the reference "RES-4711" and the comment "Tax 2026"
 - **THEN** the list shows one booked transaction of -500,00 € with the comment "Tax 2026"
+
+### Requirement: Booking of a transaction from an earlier migration
+
+The app SHALL keep the comment, the checkmark, and the category that a pending transaction of an earlier migration has in the app when a later run brings its booking under the same identifier of the source.
 
 #### Scenario: The source books a transaction of an earlier migration
 
