@@ -1559,6 +1559,22 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 - **THEN** the app stores none of the 4 transactions
 - **AND** "Savings" shows "Moneten could not read the answer of the bank."
 
+### Requirement: Keep the system ID of a failed refresh
+
+The app SHALL store a new system ID that the bank gave during a refresh, also when that refresh fails later, and change nothing else in the stored state of the access.
+
+#### Scenario: System ID that the bank no longer knows
+
+- **GIVEN** the app logs in with the system ID "4711815"
+- **WHEN** the bank refuses the login with the code 9391, gives the system ID "4711816", and the refresh fails
+- **THEN** the next refresh logs in with the system ID "4711816"
+- **AND** the TAN method and the bank parameters of the access stay
+
+#### Scenario: Failure before the bank gave a system ID
+
+- **WHEN** the bank refuses the login of a refresh with the code 9800 and gives no system ID
+- **THEN** the stored state of the access stays as it was
+
 ### Requirement: Send nothing more after the bank ended the dialog
 
 The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, blocks the access, or refuses the PIN.

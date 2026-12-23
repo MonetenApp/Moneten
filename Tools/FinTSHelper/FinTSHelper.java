@@ -3145,6 +3145,7 @@ public class FinTSHelper {
 			// A cancel for older transactions that crossed a refusal of the bank ends the dialog for one of 90 days.
 			callback.takeSkip();
 			if (!callback.restarts()) {
+				if ("refresh".equals(type)) keepSystemID(command, passport);
 				HBCIRetVal refusal = oneStepRefusal(passport, e);
 				throw refusal != null ? noTanMethod(refusal, e) : e;
 			}
@@ -3160,6 +3161,27 @@ public class FinTSHelper {
 				diagnostic("FinTSHelper: closing the dialog failed: " + e.getMessage());
 			}
 		}
+	}
+
+	/// Sends the state of a refresh that failed when the bank gave a new system ID in it, or else the bank sees a new device
+	/// with each refresh that fails. hbci4java gets one when the bank no longer knows the old one (9391), and for an access
+	/// without a state. Only the system ID changes: the bank parameters, the accounts, and the TAN method can come from a
+	/// login that did not finish. "0" stands for a login without a system ID.
+	private static void keepSystemID(Map<?, ?> command, Passport passport) throws IOException {
+		String id = passport.getSysId(), stored = string(command, "state");
+		if (!present(id) || "0".equals(id)) return;
+		Passport.State before = stored == null ? null : Passport.deserialize(Base64.getDecoder().decode(stored));
+		if (before != null && id.equals(before.data().sysId)) return;
+		PassportData data = before == null ? passport.data() : before.data();
+		data.sysId = id;
+		if (before == null) {
+			// hbci4java needs the bank parameters with a system ID. The next login asks for the rest again.
+			if (data.bpd == null) return;
+			data.upd = null;
+			data.tanMethod = null;
+			data.twostepMechs = new ArrayList<>();
+		}
+		send(message("state", "data", Base64.getEncoder().encodeToString(Passport.serialize(data, before == null ? null : before.tanMedium()))));
 	}
 
 	/// The rest of a dialog after `HBCIHandler` logged in: the accounts of the setup, or the refresh, and then

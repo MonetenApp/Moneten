@@ -1245,6 +1245,21 @@ struct FinTSConnectorTests {
 		#expect(failure.notices == [BankMessage(text: "Wartungsarbeiten bis 5 Uhr")])
 	}
 
+	@Test("A refresh that fails after the helper sent a state keeps the state with the failure, and a notice of the bank with both", arguments: [false, true])
+	func stateBeforeFailure(noticed: Bool) async throws {
+		let error = await failure(of: #"""
+			read cmd
+			\#(noticed ? #"echo '{"type":"notice","text":"Wartungsarbeiten bis 5 Uhr"}'"# : "")
+			echo '{"type":"state","data":"Bw=="}'
+			echo '{"type":"failed","code":"9800","text":"Dialog abgebrochen"}'
+			"""#)
+		let failure = try #require(error as? FailureWithState)
+		#expect(failure.state == AccessState(Data([7])))
+		let split = FailureWithNotices.split(failure.failure)
+		#expect(split.failure as? SyncFailure == .bank(BankMessage(code: "9800", text: "Dialog abgebrochen")))
+		#expect(split.notices == (noticed ? [BankMessage(text: "Wartungsarbeiten bis 5 Uhr")] : []))
+	}
+
 	@Test("A login of the setup that fails after a notice of the bank keeps the notice with the failure")
 	func noticeBeforeFailedSetupLogin() async throws {
 		let error = await #expect(throws: FailureWithNotices.self) {

@@ -85,4 +85,21 @@ struct FailureWithStateTests {
 		let expected: SyncState = failure is CancellationError ? .cancelled : .failed(.needsUser(.secondFactor))
 		#expect(coordinator.states[Self.access.id] == expected)
 	}
+
+	@Test func stateAndNoticesOfOneFailureAreKept() async {
+		let coordinator = SyncCoordinator()
+		let stored = Mutex<AccessState?>(nil)
+		let noticed = Mutex<[BankMessage]>([])
+		coordinator.storeState = { _, state, _ in stored.withLock { $0 = state } }
+		coordinator.noticed = { _, notices in noticed.withLock { $0 = notices } }
+		let bank = SyncFailure.bank(BankMessage(code: "9800", text: "Dialog abgebrochen"))
+		let failing = Failing(failure: FailureWithNotices(bank, notices: [BankMessage(text: "Wartungsarbeiten bis 5 Uhr")]))
+		coordinator.refresh(RefreshRequest(access: Self.access, accounts: [Self.giro]), with: failing, attended: false)
+		for _ in 0..<200 where coordinator.isRefreshing {
+			try? await Task.sleep(for: .milliseconds(10))
+		}
+		#expect(stored.withLock { $0 } == AccessState(Data([7])))
+		#expect(noticed.withLock { $0 } == [BankMessage(text: "Wartungsarbeiten bis 5 Uhr")])
+		#expect(coordinator.states[Self.access.id] == .failed(bank))
+	}
 }

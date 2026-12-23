@@ -22,6 +22,8 @@ final class SmallFailuresSelfTest {
 	static void run() throws Exception {
 		challengeOfAnEndedDialog();
 		challengeOfAnEndedLogin();
+		newSystemID();
+		systemIDWithoutAState();
 	}
 
 	static void expect(String name, Object actual, Object expected) {
@@ -60,6 +62,54 @@ final class SmallFailuresSelfTest {
 				b.closes = "HKVVB";
 			}, GIRO), "failed: Dialog abgebrochen | logins 1 approvals 0");
 			expect("sends no TAN after it" + kind, bank.messages.stream().filter(m -> m.equals("HKTAN")).count(), 0);
+		}
+	}
+
+	private static PassportData data(String state) {
+		return FinTSHelper.Passport.deserialize(Base64.getDecoder().decode(state)).data();
+	}
+
+	private static String system() {
+		return data(ProbeSelfTest.lastState).sysId;
+	}
+
+	/// The bank no longer knows the system ID (9391), so hbci4java gets a new one, and the refresh fails all the same. The app
+	/// keeps the new ID, or else the bank sees a new device with each refresh.
+	static void newSystemID() throws Exception {
+		MadeUpBank bank = OrdersSelfTest.usual();
+		String[] before = new String[1];
+		String failed = OrdersSelfTest.broken(bank, b -> {
+			before[0] = ProbeSelfTest.lastState;
+			b.unknownSystem = "SYS:4711815";
+			b.newSystems.add("4711816");
+			b.newSystems.add("4711817");
+			b.systems.clear();
+		}, GIRO);
+		expect("a refresh with a system ID that the bank does not know", failed, "failed: Die Nachricht enth\u00e4lt Fehler | logins 1 approvals 0");
+		expect("keeps the new system ID", system(), "SYS:4711816");
+		PassportData old = data(before[0]), kept = data(ProbeSelfTest.lastState);
+		expect("and changes nothing else in the state", kept.bpd.equals(old.bpd) + " " + kept.upd.equals(old.upd) + " " + kept.tanMethod + " " + kept.customerId,
+			"true true " + old.tanMethod + " " + old.customerId);
+		expect("the next refresh logs in with it", ProbeSelfTest.goOn(bank, 1, false, ProbeSelfTest.requested(GIRO, null)).get(0), "HKSAL:6, HKCAZ:1, " + GIRO + " 1234.56 3 rows");
+		expect("and the bank gives no other one", bank.systems + " " + bank.newSystems, "[SYS:4711815, 0, SYS:4711816] [4711817]");
+		OrdersSelfTest.broken(OrdersSelfTest.usual(), b -> b.closesLogins = 1, GIRO);
+		expect("a failed refresh without a new system ID stores nothing", ProbeSelfTest.lines.stream().filter(l -> l.contains("\"state\"")).count(), 0);
+	}
+
+	/// The first refresh of an access without a state, such as one from a backup, logs in once for the system ID and then for
+	/// the parameters or the orders.
+	static void systemIDWithoutAState() throws Exception {
+		for (int refused : new int[] {1, 2, 4}) {
+			MadeUpBank bank = ProbeSelfTest.bankOf(b -> {
+				b.newSystems.addAll(List.of("4711816", "4711817"));
+				b.closesLogins = refused;
+			});
+			String login = " (login " + refused + " fails)";
+			expect("a first refresh that fails" + login, OrdersSelfTest.refresh(bank, GIRO), "failed: Dialog abgebrochen");
+			expect("keeps the system ID, if the bank gave one" + login, ProbeSelfTest.lastState == null ? null : system(), refused == 1 ? null : "SYS:4711816");
+			bank.closesLogins = 0;
+			expect("the next refresh works" + login, ProbeSelfTest.goOn(bank, 1, false, ProbeSelfTest.requested(GIRO, null)).get(0), "HKSAL:6, HKCAZ:1, " + GIRO + " 1234.56 3 rows");
+			expect("and needs no second system ID" + login, bank.newSystems, "[4711817]");
 		}
 	}
 }

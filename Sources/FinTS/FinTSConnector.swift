@@ -212,8 +212,11 @@ public struct FinTSConnector: BankConnector {
 		}
 		do {
 			try await run(command, session: session, handle)
-		} catch where !notices.isEmpty {
-			throw FailureWithNotices(error, notices: notices)
+		} catch {
+			let failure = notices.isEmpty ? error : FailureWithNotices(error, notices: notices)
+			// The helper sends the state before the failure when the bank gave a new system ID.
+			guard let state else { throw failure }
+			throw FailureWithState(failure, state: state)
 		}
 		return ConnectorReport(outcomes: outcomes, state: state, notices: notices)
 	}
