@@ -1194,9 +1194,13 @@ public class FinTSHelper {
 					}
 					Inbox.check();
 				}
-				// Whether hbci4java ignores an error in the result of an order. An empty answer means yes.
+				// Whether hbci4java ignores an error at the end of a dialog or in the result of an order. An empty answer means yes.
 				case HAVE_ERROR -> {
-					if (lastOrder == null || passport instanceof Passport p && p.approvalEnd != null) set(retData, "no");
+					HBCIMsgStatus end = endStatus;
+					endStatus = null;
+					if (end != null) {
+						if (!onlyEnded(end)) set(retData, "no");
+					} else if (lastOrder == null || passport instanceof Passport p && p.approvalEnd != null) set(retData, "no");
 					else UnreadableAnswer.result(lastOrder, msg);
 				}
 				case HAVE_INST_MSG -> send(message("notice", "text", Out.withoutSecrets(msg)));
@@ -1208,6 +1212,8 @@ public class FinTSHelper {
 		public void status(HBCIPassport passport, int statusTag, Object[] o) {
 			if (statusTag == STATUS_MSG_SEND || statusTag == STATUS_MSG_RAW_RECV_ENCRYPTED) send(message("alive"));
 			if (statusTag == STATUS_DIALOG_END_DONE && passport instanceof Passport p) p.open = null;
+			if (statusTag == STATUS_MSG_CREATE) endStatus = null;
+			if (statusTag == STATUS_DIALOG_END_DONE && o != null && o.length > 0 && o[0] instanceof HBCIMsgStatus s) endStatus = s;
 			if (passport instanceof Passport p) {
 				if (statusTag == STATUS_MSG_CREATE) p.answer = null;
 				if (statusTag == STATUS_MSG_RECV) p.answer = "";
@@ -1230,6 +1236,15 @@ public class FinTSHelper {
 			withdrawApproval();
 			lastProgress = index;
 			send(message("progress", "done", index, "of", jobCount));
+		}
+
+		/// The answer to the end of a dialog, until the next message.
+		private HBCIMsgStatus endStatus;
+
+		/// Whether 9800 is the only error of an answer to the end of a dialog, which ends there anyway. hbci4java would fail the
+		/// setup of an access after it.
+		private static boolean onlyEnded(HBCIMsgStatus end) {
+			return end.getExceptions().length == 0 && errors(end.globStatus, end.segStatus).stream().allMatch(r -> "9800".equals(r.code));
 		}
 
 		/// The requests that end the dialog once the user changed the TAN method or canceled the challenge for
@@ -1774,18 +1789,22 @@ public class FinTSHelper {
 			"deviatingParty", deviating, "pending", pending);
 	}
 
+	/// The codes with which the bank refuses the access as a whole: a block, and then a wrong PIN. After one of them no order
+	/// goes out in the dialog (`SecondDialog.endsDialog`).
+	static final List<String> ACCESS_REFUSED = List.of("9930", "9933", "3938", "9931", "9942", "9340");
+
+	/// The codes of a TAN that the bank refused, or that came too late. After an approval in the app they mean that the
+	/// approval did not happen.
+	static final List<String> TAN_REFUSED = List.of("9941", "9943", "9948", "9951");
+
 	/// The errors that the user must act on, in this order: a blocked access, a wrong PIN, an app that
 	/// the bank does not know, no TAN method, and a TAN that the bank refused. They come first, whatever
 	/// their place in the answer. HelperError in Sources/FinTS/HelperProtocol.swift names the meaning of each code.
-	static final List<String> URGENT = List.of("9930", "9933", "3938", "9931", "9942", "9340", "9078", "9955", "9941", "9943", "9948", "9951");
+	static final List<String> URGENT = java.util.stream.Stream.of(ACCESS_REFUSED, List.of("9078", "9955"), TAN_REFUSED).flatMap(List::stream).toList();
 
 	/// The warning that blocks the access until the PIN block is lifted, which the helper treats as an error.
 	/// 3931 stays a warning, because it also names a TAN generator that needs a synchronization.
 	static final Set<String> BLOCKING_WARNINGS = Set.of("3938");
-
-	/// The codes of a TAN that the bank refused. After an approval in the app they mean that the approval
-	/// did not happen.
-	static final Set<String> TAN_REFUSED = Set.of("9941", "9943", "9948", "9951");
 
 	/// The error of the bank that the app shows: an app that the user blocked at a savings bank, a login of the Deutsche
 	/// Bank group that a new login replaced, the first urgent one, or else the first one.
@@ -1828,12 +1847,17 @@ public class FinTSHelper {
 		return message("error", "kind", "unreadable", "text", UnreadableAnswer.TEXT);
 	}
 
-	/// The error of a job, or of the message when the job has none. A refusal of the bank comes before what the helper noted.
+	/// The error of a job, or of the message when the job has none. A refusal of the bank comes before what the helper noted,
+	/// unless that is a more urgent code of the same answer: a block can name the signature and not the order.
 	static Map<String, Object> problem(HBCIJobResult result) {
 		HBCIRetVal r = relevant(errors(result.getJobStatus(), result.getGlobStatus()));
-		if (r != null) return message("error", "kind", kind(r.code, r.text), "code", r.code, "text", Out.withoutSecrets(r.text));
 		Map<String, Object> marked = UnreadableAnswer.error(result);
-		return marked != null ? marked : message("error", "text", "The bank did not answer the request.");
+		if (r == null) return marked != null ? marked : message("error", "text", "The bank did not answer the request.");
+		if (marked != null && marked.get("code") instanceof String code) {
+			HBCIRetVal noted = new HBCIRetVal(null, null, null, code, (String) marked.get("text"), null);
+			if (relevant(List.of(r, noted)) == noted) return marked;
+		}
+		return message("error", "kind", kind(r.code, r.text), "code", r.code, "text", Out.withoutSecrets(r.text));
 	}
 
 	/// The meaning of an error that only the helper knows: an app that the user blocked in the online banking of a
@@ -3057,6 +3081,8 @@ public class FinTSHelper {
 			passport.callback = callback;
 			// hbci4java asks the callback (HAVE_ERROR) before an answer that does not read ends the dialog.
 			HBCIUtils.setParam("client.errors.ignoreJobResultStoreErrors", "callback");
+			// And before an error at the end of a dialog of the setup fails it.
+			HBCIUtils.setParam("client.errors.ignoreDialogEndErrors", "callback");
 			handle = open.apply(passport);
 			loggedIn(type, command, callback, handle, passport);
 			return true;
@@ -3158,16 +3184,22 @@ public class FinTSHelper {
 		return message("failed", "text", Out.withoutSecrets(String.valueOf(e.getMessage())));
 	}
 
-	/// The exception, its causes, and the exceptions that hbci4java keeps in the status of a message.
+	/// The exception, its causes, and the exceptions that hbci4java keeps in the status of a message, each one once: an error
+	/// at the end of a dialog is in the status that it holds itself.
 	static List<Throwable> causes(Throwable e) {
-		List<Throwable> all = new ArrayList<>();
-		for (Throwable t = e; t != null && !all.contains(t); t = t.getCause()) {
+		Set<Throwable> all = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+		List<Throwable> ordered = new ArrayList<>();
+		addCauses(e, all, ordered);
+		return ordered;
+	}
+
+	private static void addCauses(Throwable e, Set<Throwable> seen, List<Throwable> all) {
+		for (Throwable t = e; t != null && seen.add(t); t = t.getCause()) {
 			all.add(t);
 			if (t instanceof ProcessException p && p.getMsgStatus() != null) {
-				for (Exception x : p.getMsgStatus().getExceptions()) all.addAll(causes(x));
+				for (Exception x : p.getMsgStatus().getExceptions()) addCauses(x, seen, all);
 			}
 		}
-		return all;
 	}
 
 	static boolean canceled(Throwable e) {

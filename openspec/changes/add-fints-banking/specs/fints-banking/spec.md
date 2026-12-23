@@ -1483,7 +1483,47 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 
 ### Requirement: Send nothing more after the bank ended the dialog
 
-The app SHALL send no further order of a refresh and not log in again after an answer that does not read and in which the bank blocks the access or ends the dialog.
+The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, blocks the access, or refuses the PIN.
+
+#### Scenario: Transactions with the end of the dialog
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot" in one dialog, in which the balance of "Giro" arrived
+- **WHEN** the bank answers the transaction request of "Giro" with the code 9800 and the text "Dialog abgebrochen"
+- **THEN** the bank gets no other order, and it sees one login
+- **AND** "Giro" shows its new balance and the error "Dialog abgebrochen"
+- **AND** "Savings" and "Depot" show "Moneten did not ask the bank for this account, because the connection ended before."
+
+#### Scenario: End of the dialog between two parts of the transactions
+
+- **GIVEN** a refresh of "Savings" and "Depot", in which the balance and the first part of the transactions of "Savings" arrived
+- **WHEN** the bank answers the request for "Depot" with the code 9800
+- **THEN** "Savings" shows its new balance and keeps its transactions
+
+#### Scenario: Block in the first answer
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot" in one dialog
+- **WHEN** the bank answers the balance request of "Giro" with the code 9930 and the text "Zugang gesperrt"
+- **THEN** the bank gets no other order, and it sees one login
+- **AND** "Giro" shows that the bank blocked the access
+- **AND** "Savings" and "Depot" show "Moneten did not ask the bank for this account, because the connection ended before."
+
+#### Scenario: Block in the last answer
+
+- **GIVEN** a refresh of "Giro" and "Depot", in which the balance and the transactions of "Giro" arrived
+- **WHEN** the bank answers the request for "Depot" with the code 9930
+- **THEN** "Giro" shows its new balance and its new transactions, and "Depot" shows that the bank blocked the access
+- **AND** the bank sees one login
+
+#### Scenario: Error of one order
+
+- **GIVEN** a refresh of "Giro" and "Savings" in one dialog
+- **WHEN** the bank answers the balance request of "Giro" with the code 9010, because the account does not allow it
+- **THEN** the bank gets the transaction request of "Giro" and both requests of "Savings"
+
+#### Scenario: Code 9800 at the normal end
+
+- **WHEN** the bank answers every order of a refresh, and then answers the end of the dialog with the code 9800
+- **THEN** every account shows its new balance and its new transactions, and no account shows an error
 
 #### Scenario: Balance that does not read with the end of the dialog
 
@@ -1497,6 +1537,33 @@ The app SHALL send no further order of a refresh and not log in again after an a
 - **GIVEN** a refresh of "Giro" and "Holiday" in one dialog
 - **WHEN** the bank answers the balance request of "Giro" with a balance without its date, the code 9050 with the text "Fehler?", and the code 9930 with the text "Zugang gesperrt"
 - **THEN** the bank gets no other order, and "Giro" shows that the bank blocked the access
+
+### Requirement: Go on after a refused TAN
+
+The app SHALL send the other orders of a refresh after an answer that reads and in which the bank refuses the TAN or the approval of one order.
+
+#### Scenario: Declined approval
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot", in which the bank asks for an approval of the transactions of "Giro" and of "Savings"
+- **WHEN** the user declines the approval for "Giro", and the bank answers with the code 9941
+- **THEN** "Giro" shows its new balance and that the user did not approve
+- **AND** the app asks for the approval for "Savings", and "Savings" and "Depot" show their new data
+
+### Requirement: Set up an access whose bank ends a dialog with 9800
+
+The app SHALL go on with the setup of an access when the code 9800 is the only error in the answer to the end of a dialog.
+
+#### Scenario: 9800 after the login for the system ID
+
+- **GIVEN** the user adds an access that Moneten does not know yet
+- **WHEN** the bank sends the system ID, and then answers the end of that dialog with the code 9800 and the text "Dialog abgebrochen"
+- **THEN** the app lists the accounts of the login, and the first refresh gets their data
+
+#### Scenario: Block at the end of a dialog
+
+- **GIVEN** the user adds an access that Moneten does not know yet
+- **WHEN** the bank answers the end of the dialog for the system ID with the code 9930 and the text "Zugang gesperrt"
+- **THEN** the setup fails and shows that the bank blocked the access
 
 ### Requirement: Keep the part of an account that reads
 
@@ -1550,6 +1617,23 @@ The app SHALL fetch the last 90 days of an account when the user cancels the TAN
 - **GIVEN** the second dialog brought the balance of 1.234,56 € for "Giro"
 - **WHEN** the user cancels the TAN for the older transactions of "Giro", and the bank refuses the next login with the code 9800
 - **THEN** "Giro" shows the balance of 1.234,56 € and the error of the bank
+
+### Requirement: Change the TAN method in the second dialog
+
+The app SHALL send only the orders without a complete answer again when the user changes the TAN method in the second dialog, and keep every answer that the bank already gave in the refresh.
+
+#### Scenario: Change at the login
+
+- **GIVEN** a refresh of "Giro" and "Depot", in which the user approved the transactions of "Giro" before the first dialog ended
+- **WHEN** the bank asks for a TAN for the login of the second dialog, and the user changes from "mobileTAN" to "pushTAN 2.0"
+- **THEN** the app logs in with "pushTAN 2.0" and sends the request for "Depot"
+- **AND** it asks for no second approval of the transactions of "Giro"
+
+#### Scenario: Change at the transactions
+
+- **GIVEN** the second dialog brought the balance of 1.234,56 € for "Giro"
+- **WHEN** the bank asks for a TAN for the transactions of "Giro", and the user changes the TAN method
+- **THEN** the app sends the transaction request of "Giro" again, and not its balance request
 
 ### Requirement: No second dialog after a refusal
 

@@ -484,6 +484,14 @@ final class SelfTest {
 			expect("the error that needs action", FinTSHelper.Json.write(FinTSHelper.failure(new ProcessException("init", rejected))),
 				"{\"type\":\"failed\",\"code\":\"9942\",\"text\":\"PIN falsch\"}");
 
+			// hbci4java puts the error at the end of a dialog into the status that the error holds.
+			HBCIMsgStatus ended = new HBCIMsgStatus();
+			ProcessException circle = new ProcessException("end", ended);
+			ended.addException(new HBCI_Exception("outer", new IOException("inside")));
+			ended.addException(circle);
+			expect("the causes of an error that its own status holds, each one once",
+				String.join(", ", FinTSHelper.causes(new HBCI_Exception("run", circle)).stream().map(Throwable::getMessage).toList()), "run, end, outer, inside");
+
 			errorsOfTheBank();
 
 			HBCIExecStatus loginFailed = new HBCIExecStatus();
