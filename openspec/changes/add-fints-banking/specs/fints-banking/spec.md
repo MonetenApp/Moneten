@@ -1575,6 +1575,26 @@ The app SHALL store a new system ID that the bank gave during a refresh, also wh
 - **WHEN** the bank refuses the login of a refresh with the code 9800 and gives no system ID
 - **THEN** the stored state of the access stays as it was
 
+### Requirement: Start the encrypted connection once more after a wrong tag
+
+The app SHALL connect once more when the TLS handshake with the FinTS server fails with a wrong authentication tag. The app never sends a message again that the bank may have received.
+
+#### Scenario: Wrong tag in one handshake
+
+- **GIVEN** a refresh of "Giro"
+- **WHEN** the TLS handshake for the balance request fails with "Tag mismatch", and the next handshake works
+- **THEN** the bank gets the balance request once, and "Giro" shows its new balance
+
+#### Scenario: Wrong tag in two handshakes
+
+- **WHEN** the TLS handshake for the balance request of "Giro" fails with "Tag mismatch" twice in a row
+- **THEN** the app does not connect a third time, and "Giro" shows a network error
+
+#### Scenario: Wrong tag after the handshake
+
+- **WHEN** the connection fails with "Tag mismatch" while the bank sends its answer to the balance request
+- **THEN** the app does not send the balance request again
+
 ### Requirement: Send nothing more after the bank ended the dialog
 
 The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, blocks the access, or refuses the PIN.

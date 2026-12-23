@@ -92,6 +92,10 @@ A cancel or a failure sends the cancel line, terminates the helper after 5 secon
 
 The helper sends the passport of hbci4java as the new state after a successful run: bank parameters, user parameters, system ID, the TAN method, and the TAN medium. It holds no PIN. A failed run sends no state, so the next run starts from the last good one. The only exception is a new system ID (#662): hbci4java gets one when the bank no longer knows the old one (9391), and the login fails all the same. Without it, the bank would see a new device with each refresh. `FinTSHelper.keepSystemID` then sends the state that the run started with, with only the system ID changed. For an access without a state it adds the bank parameters, which hbci4java needs with a system ID, and the next login asks for the rest. The app stores this state through `FailureWithState`. The setup has no access yet, so it keeps nothing.
 
+### A TLS handshake that fails now and then
+
+Some servers fail the TLS handshake now and then with "Tag mismatch" (#662). `Connection` in `Tools/FinTSHelper/Connection.java` sends the message once more when the trace of the error proves that it came from the call `connect` of `CommPinTan.ping`, which ends before hbci4java writes the first byte of the message. A wrong tag later, in the message or in its answer, leaves open whether the bank has the PIN or the TAN, so it gets no second try. No other error gets one either.
+
 
 ### An answer that does not read
 

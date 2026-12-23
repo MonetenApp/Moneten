@@ -24,6 +24,7 @@ final class SmallFailuresSelfTest {
 		challengeOfAnEndedLogin();
 		newSystemID();
 		systemIDWithoutAState();
+		handshake();
 	}
 
 	static void expect(String name, Object actual, Object expected) {
@@ -110,6 +111,63 @@ final class SmallFailuresSelfTest {
 			bank.closesLogins = 0;
 			expect("the next refresh works" + login, ProbeSelfTest.goOn(bank, 1, false, ProbeSelfTest.requested(GIRO, null)).get(0), "HKSAL:6, HKCAZ:1, " + GIRO + " 1234.56 3 rows");
 			expect("and needs no second system ID" + login, bank.newSystems, "[4711817]");
+		}
+	}
+
+	private static IOException badTag() {
+		SSLException e = new SSLException("Tag mismatch");
+		e.initCause(new AEADBadTagException("Tag mismatch"));
+		return e;
+	}
+
+	/// Fails the step with the next of `errors` once `after` steps went well.
+	private static Replay.Step failing(int after, List<IOException> errors) {
+		int[] step = {0};
+		List<IOException> left = new ArrayList<>(errors);
+		return () -> {
+			if (step[0]++ < after || left.isEmpty()) return;
+			IOException e = left.remove(0);
+			e.fillInStackTrace();
+			throw e;
+		};
+	}
+
+	private static String connection(Consumer<List<IOException>> errors, String step, MadeUpBank bank) throws Exception {
+		List<IOException> thrown = new ArrayList<>();
+		errors.accept(thrown);
+		try {
+			return OrdersSelfTest.broken(bank, b -> {
+				Replay.Step failing = failing(1, thrown);
+				switch (step) {
+					case "connect" -> Replay.connecting = failing;
+					case "send" -> Replay.sending = failing;
+					default -> Replay.receiving = failing;
+				}
+			}, GIRO);
+		} finally {
+			Replay.connecting = Replay.sending = Replay.receiving = () -> { };
+		}
+	}
+
+	/// The TLS handshake fails now and then with a wrong tag (hbci4j/hbci4java#143). Nothing of the message went out then, so
+	/// it goes once more over a new connection. After any other error the bank may have the message, or a new try is no help.
+	static void handshake() throws Exception {
+		MadeUpBank once = OrdersSelfTest.usual();
+		expect("a wrong tag in the handshake", connection(e -> e.add(badTag()), "connect", once), GIRO + " 1234.56 3 rows | logins 1 approvals 0");
+		expect("sends each message once", once.messages, List.of(LOGIN, "HKSAL", "HKCAZ", "HKEND"));
+		MadeUpBank twice = OrdersSelfTest.usual();
+		expect("a wrong tag in two handshakes in a row", connection(e -> e.addAll(List.of(badTag(), badTag())), "connect", twice),
+			GIRO + " no balance no rows network notAsked | logins 1 approvals 0");
+		MadeUpBank sending = OrdersSelfTest.usual();
+		connection(e -> e.add(badTag()), "send", sending);
+		expect("a wrong tag while the message goes out sends it not again", sending.messages.stream().filter(m -> m.equals("HKSAL")).count(), 0);
+		MadeUpBank receiving = OrdersSelfTest.usual();
+		connection(e -> e.add(badTag()), "receive", receiving);
+		expect("a wrong tag in the answer sends the message not again", receiving.messages.stream().filter(m -> m.equals("HKSAL")).count(), 1);
+		for (IOException other : List.of(new SSLHandshakeException("PKIX path building failed"), new java.net.ConnectException("Connection refused"), new SSLException("Tag mismatch"))) {
+			MadeUpBank bank = OrdersSelfTest.usual();
+			connection(e -> e.add(other), "connect", bank);
+			expect("no second try after " + other, bank.messages.contains("HKSAL"), false);
 		}
 	}
 }

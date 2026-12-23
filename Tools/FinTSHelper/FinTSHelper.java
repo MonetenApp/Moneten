@@ -662,7 +662,7 @@ public class FinTSHelper {
 		/// because hbci4java goes on after an exception of the anonymous dialog. `failure` reads the cause.
 		@Override
 		public Comm getCommInstance() {
-			if (mayConnect) return super.getCommInstance();
+			if (mayConnect) return new Connection(this, super.getCommInstance());
 			String text = "The FinTS helper may not open a connection, because it was started without --connect. Nothing was sent to the bank.";
 			throw new AssertionError(text, new Failure("unsupported", null, text));
 		}
