@@ -552,6 +552,28 @@ struct FileImportTests {
 		#expect(t.creditorID == nil)
 	}
 
+	@Test("A CAMT entry without a transaction detail is one transaction between its neighbors, with the amount, the days, and the text of the entry",
+		arguments: ["<NtryDtls><Btch><NbOfTxs>3</NbOfTxs></Btch></NtryDtls>", "<NtryDtls/>", ""])
+	func camtEntryWithoutDetails(details: String) throws {
+		func entry(_ amount: String, _ text: String, _ details: String) -> String {
+			"""
+			<Ntry><Amt Ccy="EUR">\(amount)</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-04</Dt></BookgDt><ValDt><Dt>2026-11-05</Dt></ValDt>
+			\(details)<AddtlNtryInf>\(text)</AddtlNtryInf></Ntry>
+			"""
+		}
+		let ordinary = "<NtryDtls><TxDtls><RmtInf><Ustrd>Abschlag</Ustrd></RmtInf></TxDtls></NtryDtls>"
+		let xml = """
+		<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
+		\(entry("46.12", "Lastschrift", ordinary))\(entry("300.00", "Sammelauftrag", details))\(entry("5.00", "Entgelt", ordinary))
+		</Stmt></BkToCstmrStmt></Document>
+		"""
+		let rows = try TransactionFileImporter.parse(Data(xml.utf8), currency: "EUR").transactions
+		#expect(rows.map(\.amountMinor) == [-4_612, -30_000, -500])
+		#expect(rows.map(\.bookingText) == ["Lastschrift", "Sammelauftrag", "Entgelt"])
+		#expect(rows.map(\.bookingDate) == Array(repeating: Day(year: 2026, month: 11, day: 4), count: 3))
+		#expect(rows.map(\.valueDate) == Array(repeating: Day(year: 2026, month: 11, day: 5), count: 3))
+	}
+
 	@Test("The IBAN of a counterparty loses its spaces only when it is valid, and other text stays as it is", arguments: [
 		("de02 1203 0000 0000 2020 51", "DE02120300000000202051"),
 		("DE03120300000000202051", "DE03120300000000202051"),

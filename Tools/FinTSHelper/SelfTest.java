@@ -198,9 +198,9 @@ final class SelfTest {
 			camtEntry("92.24", "", "<TxDtls>" + usd50 + "</TxDtls><TxDtls><AmtDtls><InstdAmt><Amt Ccy=\"CHF\">50.00</Amt></InstdAmt></AmtDtls></TxDtls>"),
 			camtEntry("46.12", "", "<TxDtls><AmtDtls><InstdAmt><Amt Ccy=\"US1\">50.00</Amt></InstdAmt></AmtDtls></TxDtls>"),
 			camtEntry("46.12", "", "<TxDtls>" + usd50 + "</TxDtls><TxDtls></TxDtls>"))), null);
-		expect("original amount of CAMT through the real job: of the entry, of one detail, the sum of two, an entry without transactions that makes no row, "
+		expect("original amount of CAMT through the real job: of the entry, of one detail, the sum of two, none of an entry without transactions, "
 			+ "not one that reads in part, not one of two currencies, not a currency that is no code, not when a detail lacks one",
-			originals(camt), "77.00 USD | 50.00 USD | 100.00 USD | null | null | null | null");
+			originals(camt), "77.00 USD | 50.00 USD | 100.00 USD | null | null | null | null | null");
 		expect("a CAMT document that does not read gives no original amounts", FinTSHelper.camtOriginals(List.of("<Document")) == null, true);
 	}
 
@@ -693,13 +693,13 @@ final class SelfTest {
 		return (GVRKUms) job.getJobResult();
 	}
 
-	/// The result of a real CAMT job of hbci4java, filled from an answer with the camt.052 documents `booked`, as in a dialog.
+	/// The result of a real CAMT job of the helper, `CamtJob`, filled from an answer with the camt.052 documents `booked`, as in a dialog.
 	static GVRKUms camtStatements(List<String> booked, String notBooked) {
 		FinTSHelper.Passport passport = passport();
 		passport.getBPD().setProperty("Params_3.KUmsZeitCamtPar1.SegHead.code", "HKCAZ");
 		passport.getBPD().setProperty("Params_3.KUmsZeitCamtPar1.ParKUmsZeitCamt.SupportedFormats.format", "urn:iso:std:iso:20022:tech:xsd:camt.052.001.08");
 		org.kapott.hbci.manager.HBCIHandler handle = new org.kapott.hbci.manager.HBCIHandler("300", passport, true);
-		org.kapott.hbci.GV.HBCIJobImpl<?> job = (org.kapott.hbci.GV.HBCIJobImpl<?>) handle.newJob("KUmsAllCamt");
+		FinTSHelper.CamtJob job = new FinTSHelper.CamtJob(handle);
 		job.setIdx(3);
 		HBCIMsgStatus answer = answer(3);
 		Properties data = answer.getData();

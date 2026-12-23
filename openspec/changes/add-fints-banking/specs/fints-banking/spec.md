@@ -1163,6 +1163,21 @@ The app SHALL store the original amount and currency of a transaction that the b
 - **THEN** the details show "Erika Mustermann" as the deviating originator
 - **AND** the list still shows the name "Zahlungsdienst Muster GmbH"
 
+### Requirement: CAMT entry without transaction details
+
+The app SHALL store a CAMT entry of the bank that holds no transaction detail, such as a collective booking of which the bank sends only the number of the payments, as one transaction with the amount, the sign, the dates, and the text of the entry.
+
+#### Scenario: Collective booking between two transactions
+
+- **GIVEN** the bank sends a CAMT document for "Giro" with -46,12 €, -300,00 €, and 1.234,56 € in this order, and the entry of -300,00 € has the text "Sammelauftrag", the number of its 3 payments, and no transaction detail
+- **WHEN** the refresh ends
+- **THEN** "Giro" shows 3 new transactions, the second one of -300,00 € with the booking text and the purpose "Sammelauftrag"
+
+#### Scenario: Collective booking with transaction details
+
+- **WHEN** the bank sends an entry of -300,00 € with the transaction details -100,00 € to "Stadtwerke Musterstadt" and -200,00 € to "Hausverwaltung Muster"
+- **THEN** the list shows one transaction of -300,00 € to "Stadtwerke Musterstadt"
+
 ### Requirement: Original amount of a CAMT batch
 
 The app SHALL give a CAMT entry the instructed amount of the entry as its original amount. Without one, an entry with several transaction details gets the sum of their original amounts when each detail has one in the same currency, and no original amount otherwise.

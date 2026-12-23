@@ -311,6 +311,8 @@ final class RefreshMatrix {
 			all.add(new Case("a pending CAMT transaction of " + k + " without a date").later(l -> l.bank.sends = (code, fields) ->
 				code.equals("text") && fields.contains("PDNG") && fields.contains(">" + amount + "<") ? fields.replace(BOOKED, "").replace(VALUE, "") : fields).gets(amount + " no rows unreadable", k));
 		}
+		all.add(new Case("a CAMT transaction whose details hold only a batch").later(l -> l.bank.sends = (code, fields) ->
+			code.equals("text") ? fields.replaceAll("<TxDtls>.*?</TxDtls>", "<Btch><NbOfTxs>3</NbOfTxs></Btch>") : fields));
 		all.add(new Case("pending CAMT transactions with a value date alone").later(l -> l.bank.sends = (code, fields) ->
 			code.equals("text") && fields.contains("PDNG") ? fields.replace(BOOKED, "") : fields));
 		all.add(new Case("a normal refresh at a bank that offers 0 days").bank(l -> l.bank.days = "0"));

@@ -1650,6 +1650,57 @@ public class FinTSHelper {
 		}
 	}
 
+	/// The transactions in CAMT. hbci4java makes no row of an entry whose first details (NtryDtls) hold no transaction
+	/// (TxDtls), as of a collective booking with its batch (Btch) alone, and does not say so (issue #688). An entry without
+	/// details becomes a row with its own text. So hbci4java reads the answer without such details, which say nothing about a
+	/// transaction, and an answer without any of them as the bank sent it.
+	static final class CamtJob extends org.kapott.hbci.GV.GVKUmsAllCamt {
+		CamtJob(HBCIHandler handle) {
+			super(handle);
+		}
+
+		@Override
+		protected void extractResults(HBCIMsgStatus status, String header, int index) {
+			Properties data = status.getData();
+			for (String key : data.stringPropertyNames()) {
+				if (key.startsWith(header + ".booked.") || key.equals(header + ".notbooked")) data.setProperty(key, withoutEmptyDetails(data.getProperty(key)));
+			}
+			super.extractResults(status, header, index);
+		}
+
+		/// A document that does not read stays as it is, so that hbci4java reports it.
+		static String withoutEmptyDetails(String document) {
+			try {
+				org.w3c.dom.Document xml = xml(document);
+				org.w3c.dom.NodeList details = xml.getElementsByTagNameNS("*", "NtryDtls");
+				List<org.w3c.dom.Node> empty = new ArrayList<>();
+				for (int i = 0; i < details.getLength(); i++) if (children((org.w3c.dom.Element) details.item(i), "TxDtls").isEmpty()) empty.add(details.item(i));
+				if (empty.isEmpty()) return document;
+				for (org.w3c.dom.Node e : empty) e.getParentNode().removeChild(e);
+				java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+				javax.xml.transform.Transformer writer = javax.xml.transform.TransformerFactory.newInstance().newTransformer();
+				writer.setOutputProperty(javax.xml.transform.OutputKeys.ENCODING, "UTF-8");
+				writer.transform(new javax.xml.transform.dom.DOMSource(xml), new javax.xml.transform.stream.StreamResult(out));
+				return out.toString(Comm.ENCODING);
+			} catch (Exception e) {
+				return document;
+			}
+		}
+	}
+
+	/// A raw CAMT document, which holds the bytes of the answer as hbci4java keeps them, so they become bytes again in its
+	/// encoding, as it parses them.
+	static org.w3c.dom.Document xml(String document) throws Exception {
+		javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+		factory.setNamespaceAware(true);
+		factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+		factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+		factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+		factory.setXIncludeAware(false);
+		factory.setExpandEntityReferences(false);
+		return factory.newDocumentBuilder().parse(new ByteArrayInputStream(document.getBytes(Comm.ENCODING)));
+	}
+
 	/// A field `:61:` of raw MT940 text, up to the next field or the end of the statement.
 	static final Pattern MT940_ROW = Pattern.compile("(?m)^:61:(.*?)(?=\\r?\\n(?::[0-9]{2}[A-Z]?:|-))", Pattern.DOTALL);
 
@@ -1693,32 +1744,20 @@ public class FinTSHelper {
 		return rows;
 	}
 
-	/// The original amount of each entry of raw CAMT documents, which hold the bytes of the answer as hbci4java keeps them,
-	/// so they become bytes again in its encoding, as it parses them. In the order in which hbci4java makes its rows: an entry
-	/// whose first transaction details hold no transaction makes none. hbci4java reads the instructed amount only for a
-	/// return. The amount of the entry wins, or else the sum of its transactions when each has one in the same currency.
+	/// The original amount of each entry of the raw CAMT documents that `CamtJob` gave to hbci4java, in the order of its rows.
+	/// hbci4java reads the instructed amount only for a return. The amount of the entry wins, or else the sum of its transactions when each has one in the same currency.
 	/// Null for an entry without one or with one that does not read in full, and null for the whole list when a document
 	/// does not read. An entry whose booked amount or sign hbci4java could not read fails (`readsAmount`, `readsMark`).
 	static List<RawRow> camtOriginals(List<String> documents) {
 		List<RawRow> originals = new ArrayList<>();
 		try {
-			javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
-			factory.setNamespaceAware(true);
-			factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-			factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-			factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-			factory.setXIncludeAware(false);
-			factory.setExpandEntityReferences(false);
 			for (String document : documents) {
-				org.w3c.dom.NodeList entries = factory.newDocumentBuilder().parse(new ByteArrayInputStream(document.getBytes(org.kapott.hbci.comm.Comm.ENCODING)))
-					.getElementsByTagNameNS("*", "Ntry");
+				org.w3c.dom.NodeList entries = xml(document).getElementsByTagNameNS("*", "Ntry");
 				for (int i = 0; i < entries.getLength(); i++) {
 					org.w3c.dom.Element entry = (org.w3c.dom.Element) entries.item(i);
 					if (!children(entry, "Amt").stream().allMatch(FinTSHelper::readsAmount) || !readsMark(entry))
 						throw new Failure("unreadable", null, "The bank sent a transaction whose amount does not read or has no sign, so nothing of this account was stored.");
-					List<org.w3c.dom.Element> details = children(entry, "NtryDtls");
-					if (!details.isEmpty() && children(details.get(0), "TxDtls").isEmpty()) continue;
-					originals.add(new RawRow(instructed(entry, details), bookedAmount(entry), null, null));
+					originals.add(new RawRow(instructed(entry, children(entry, "NtryDtls")), bookedAmount(entry), null, null));
 				}
 			}
 		} catch (Failure e) {
@@ -2067,12 +2106,13 @@ public class FinTSHelper {
 
 		private HBCIJob newJob(String name) {
 			// The helper reads the rows and the balance of a card itself (cardRows, cardBalance), so hbci4java must not, and
-			// the MT940 statement keeps its raw text for the original amounts (mt940Originals).
+			// the MT940 statement keeps its raw text for the original amounts (mt940Originals). CamtJob loses no entry.
 			return switch (name) {
 				case "KreditkartenUmsatzDK" -> new CardJob(handle);
 				case "KreditkartenUmsatzHK" -> new CommonCardJob(handle);
 				case "KreditkartenSaldoHK" -> new CardBalanceJob(handle);
 				case "KUmsAll" -> new StatementJob(handle);
+				case "KUmsAllCamt" -> new CamtJob(handle);
 				default -> handle.newJob(name);
 			};
 		}
