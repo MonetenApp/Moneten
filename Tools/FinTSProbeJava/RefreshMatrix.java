@@ -19,6 +19,9 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import org.kapott.hbci.manager.HBCIUtils;
+import org.kapott.hbci.manager.HBCIUtilsInternal;
+import org.kapott.hbci.structures.Konto;
 
 final class RefreshMatrix {
 	/// The kinds of accounts. The one in US dollars has the number of the giro account and no IBAN, and the subaccount has
@@ -66,7 +69,6 @@ final class RefreshMatrix {
 		final MadeUpBank bank = ProbeSelfTest.bankOf(b -> {
 			b.balanceVersions = List.of(6, 8);
 			b.cardOrders = List.of("DKKKU", "HKKKU", "HKKKS");
-			b.answering = Map.of(Kind.SUBACCOUNT.iban, "01", "202051/01", "01");
 		});
 		final Map<Kind, EnumMap<Field, String>> entries = new EnumMap<>(Kind.class);
 		final Map<Kind, String> codes = new EnumMap<>(Kind.class), ibans = new EnumMap<>(Kind.class);
@@ -100,7 +102,7 @@ final class RefreshMatrix {
 			codes.put(k, code);
 			entries.get(k).put(Field.ACCOUNT, account(k));
 			if (k.iban == null) return;
-			String iban = iban(code, k.iban.substring(12));
+			String iban = HBCIUtils.getIBANForKonto(new Konto("DE", code, k.iban.substring(12)));
 			ibans.put(k, iban);
 			entries.get(k).put(Field.IBAN, iban);
 		}
@@ -119,7 +121,7 @@ final class RefreshMatrix {
 				if (withEmptyEntries) bank.listed.add("++" + MadeUpBank.escaped(MadeUpBank.USER) + "+++Erika Mustermann++++HKTAB:1");
 				bank.listed.add(Arrays.stream(Field.values()).map(f -> entries.get(k).getOrDefault(f, "")).collect(Collectors.joining("+")).replaceAll("\\++$", ""));
 				String iban = ibans.get(k), number = k.subnumber.isEmpty() ? k.number : k.number + "/" + k.subnumber;
-				if (iban != null) bank.sepaAccounts.add("J:" + iban + ":" + (sendsBICs ? BICS.get(codes.get(k)) : "") + ":" + account(k));
+				if (iban != null) bank.sepaAccounts.add("J:" + iban + ":" + (sendsBICs ? BICS.get(iban.substring(4, 12)) : "") + ":" + account(k));
 				// The number alone names the account in dollars, and the IBAN names the one in euro.
 				if (k.balance == null) continue;
 				if (iban != null) bank.balances.put(iban, k.balance);
@@ -139,7 +141,7 @@ final class RefreshMatrix {
 			if (kind == null) return "9010::Konto unbekannt";
 			String bankCode = account.size() > 3 ? account.get(account.size() - 1) : "";
 			if (!bankCode.isEmpty() && !bankCode.equals(codes.get(kind))) return "9010::Konto dieser Bank unbekannt";
-			if (byIBAN && !account.get(1).equals(BICS.get(codes.get(kind)))) return "9160::BIC passt nicht zur IBAN";
+			if (byIBAN && !account.get(1).equals(BICS.get(named.substring(4, 12)))) return "9160::BIC passt nicht zur IBAN";
 			if (hasPlace && !CARDS.contains(kind)) {
 				if (number == Number.REQUIRED && bankCode.isEmpty()) return "9160::Kontonummer fehlt";
 				if (number == Number.FORBIDDEN && !bankCode.isEmpty()) return "9160::Kontonummer nicht erlaubt";
@@ -150,17 +152,6 @@ final class RefreshMatrix {
 			boolean today = segment.stream().skip(2).anyMatch(f -> f.get(0).equals(LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)));
 			return today ? "3010::Es liegen keine Ums\u00e4tze vor" : null;
 		}
-	}
-
-	/// The name of an entry in the account data of a state, by its place in the list.
-	static String entry(int index) {
-		return "KInfo" + (index == 0 ? "" : "_" + (index + 1));
-	}
-
-	/// An IBAN for the made-up account number of 10 digits at the bank `code`.
-	static String iban(String code, String number) {
-		int rest = new java.math.BigInteger(code + number + "131400").mod(java.math.BigInteger.valueOf(97)).intValue();
-		return "DE%02d".formatted(98 - rest) + code + number;
 	}
 
 	/// What the helper does today in place of the right result, and why it stays so.
@@ -234,17 +225,25 @@ final class RefreshMatrix {
 		// The list of accounts (HIUPD).
 		for (Kind k : WITH_IBAN) all.add(new Case("the entry of " + k + " has an IBAN and no account number").bank(l -> l.leaveOut(k, Field.ACCOUNT)));
 		all.add(new Case("the state of an earlier version has entries without an account number").earlier(upd -> {
-			for (int i = 0; i < ALL.size(); i++) if (ALL.get(i).iban != null) upd.keySet().removeAll(Set.of(entry(i) + ".KTV.number", entry(i) + ".KTV.KIK.blz", entry(i) + ".KTV.KIK.country"));
+			for (int i = 0; i < ALL.size(); i++) if (ALL.get(i).iban != null) for (String part : List.of("number", "KIK.blz", "KIK.country")) upd.remove(HBCIUtilsInternal.withCounter("KInfo", i) + ".KTV." + part);
 		}));
 		all.add(new Case("an entry for no account comes before each account").bank(l -> l.withEmptyEntries = true));
 		for (Kind k : ALL) all.add(new Case(k + " has another bank code, and the bank sends no BIC").bank(l -> {
 			l.move(k, OTHER);
 			l.sendsBICs = false;
 		}));
+		all.add(new Case("each account has another bank code than its IBAN, and the bank sends no BIC").bank(l -> {
+			for (Kind k : ALL) {
+				l.codes.put(k, OTHER);
+				l.entries.get(k).put(Field.ACCOUNT, l.account(k));
+			}
+			l.sendsBICs = false;
+		}));
 		all.add(new Case("each account has the bank code of a merged bank, and the bank sends no BIC").bank(l -> {
 			ALL.forEach(k -> l.move(k, MERGED));
 			l.sendsBICs = false;
 		}));
+		// The made-up bank takes all orders under the customer ID of the access. A bank that does not is #685.
 		all.add(new Case("each account has a customer ID of its own").bank(l -> ALL.forEach(k -> l.entries.get(k).put(Field.CUSTOMER, "kunde" + k.ordinal()))));
 		all.add(new Case("the bank fills every optional field").bank(l -> ALL.forEach(k -> l.entries.get(k).putAll(Map.of(Field.SECOND_NAME, "Max Mustermann", Field.LIMIT, "T:1000,:EUR", Field.DATA, "Muster")))));
 		all.add(new Case("the list of allowed orders is not complete (UPA usage 1), and it names every order").bank(l -> l.bank.unlisted = "1"));
@@ -306,7 +305,7 @@ final class RefreshMatrix {
 		}
 		all.add(new Case("an empty list of TAN media").bank(l -> l.bank.media = "0"));
 
-		// The transactions.
+		// The transactions. The owner decides whether a pending row without a date gets a day (#684).
 		for (Kind k : List.of(Kind.GIRO, Kind.SUBACCOUNT)) {
 			String amount = k.balance.substring(2).replace(',', '.');
 			all.add(new Case("a pending CAMT transaction of " + k + " without a date").later(l -> l.bank.sends = (code, fields) ->
@@ -326,6 +325,7 @@ final class RefreshMatrix {
 		// The balance names the subaccount 01, so the account without a subnumber gets nothing.
 		all.add(new Case("no entry has a subnumber").bank(l -> l.entries.get(Kind.SUBACCOUNT).put(Field.ACCOUNT, Kind.SUBACCOUNT.number + "::280:" + OWN)).gets("fails: sameAccount", Kind.SUBACCOUNT));
 		all.add(new Case("no entry has the IBAN, which comes with the SEPA account data").bank(l -> ALL.forEach(k -> l.leaveOut(k, Field.IBAN))));
+		// Nothing tells the giro account from the one in dollars then (#685).
 		all.add(new Case("the bank sends no IBAN").bank(l -> {
 			ALL.forEach(k -> l.leaveOut(k, Field.IBAN));
 			l.sendsIBANs = false;
@@ -346,8 +346,8 @@ final class RefreshMatrix {
 
 	static final Set<String> TWO_PARTS = Set.of("HKKAZ", "HKKKU");
 	static final String UNLISTED = "not listed", ONE_ID = "one ID for two accounts", REFUSED = "no balance no rows 9010 9010";
-	static final String INCOMPLETE = "the helper never asks for an order that the list leaves out.";
-	static final String CARD_ORDERS = "the helper never tries the card statement for an account without a list of orders.";
+	static final String INCOMPLETE = "the helper never asks for an order that the list leaves out (#682).";
+	static final String CARD_ORDERS = "the helper never tries the card statement for an account without a list of orders (#683).";
 	static final String RECEIVED = "0030::Auftrag empfangen", OTHER_CHANNEL = "3955::Freigabe in der App", RECEIVED_AND_OPEN = "0010::Auftrag entgegengenommen+3956::Freigabe steht noch aus";
 	static final String BOOKED = "<BookgDt><Dt>2026-11-03</Dt></BookgDt>", VALUE = "<ValDt><Dt>2026-11-03</Dt></ValDt>";
 
@@ -391,8 +391,13 @@ final class RefreshMatrix {
 			// As `FinTSAccount` of the app: the IBAN is the ID, or else the number with the subnumber, and no currency is the euro.
 			String iban = FinTSHelper.string(a, "iban"), number = FinTSHelper.string(a, "number"), subnumber = FinTSHelper.string(a, "subnumber"), currency = FinTSHelper.string(a, "currency");
 			String id = iban != null ? iban : subnumber == null ? number : number + "/" + subnumber;
-			ProbeSelfTest.expect(c.name + ": the number of an account in the setup", number != null, true);
-			ids.put(Kind.valueOf(FinTSHelper.string(a, "owner").replaceAll(" .*", "")), id);
+			Kind kind = Kind.valueOf(FinTSHelper.string(a, "owner").replaceAll(" .*", ""));
+			// The IBAN of the subaccount has the subnumber behind the number.
+			boolean joined = kind == Kind.SUBACCOUNT && login.entries.get(kind).get(Field.ACCOUNT).isEmpty();
+			ProbeSelfTest.expect(c.name + ": the account number of " + kind + " in the setup", number, joined ? "20205101" : kind.number);
+			String sent = login.ibans.get(kind), code = sent == null ? login.codes.get(kind) : sent.substring(4, 12);
+			ProbeSelfTest.expect(c.name + ": the BIC of " + kind + " in the setup", FinTSHelper.string(a, "bic"), BICS.get(code));
+			ids.put(kind, id);
 			requests.add(FinTSHelper.message("account", "id", id, "iban", iban, "currency", currency == null ? "EUR" : currency, "from", c.from));
 		}
 		// The app asks for no account whose ID another one has (`FinTSConnector`).

@@ -124,13 +124,19 @@ The app SHALL use the bank code of the access for an account that the bank lists
 
 ### Requirement: BIC of the bank of the account
 
-The app SHALL take a BIC that the bank does not send from the bank list by the bank code of the account, and by the bank code of the access when the bank list does not have the one of the account.
+The app SHALL take a BIC that the bank does not send from the bank list by the bank code in the German IBAN of the account. When there is no such IBAN or the bank list does not have its bank code, the bank code that the bank lists for the account counts, and then the one of the access.
 
 #### Scenario: Account of a partner bank
 
 - **GIVEN** the login at the bank with the Bankleitzahl 12030000 lists an account with the bank code 30330800 and without a BIC
 - **WHEN** the user refreshes the account
 - **THEN** its orders hold the BIC `BIWBDE33303`
+
+#### Scenario: Bank code that differs from the IBAN
+
+- **GIVEN** the bank lists an account with the bank code 30330800 and the IBAN DE02120300000000202051, and without a BIC
+- **WHEN** the user refreshes the account
+- **THEN** its orders hold the BIC `BYLADEM1001`
 
 #### Scenario: Account with the bank code of a merged bank
 

@@ -3150,11 +3150,14 @@ public class FinTSHelper {
 		passport.keepListedIBANs();
 		Konto[] accounts = handle.accounts();
 		for (Konto k : accounts) {
-			// The access can list an account of a partner bank, whose BIC is another one. The bank list leaves out the old bank
-			// code of an account whose bank merged into the one of the access.
-			BankInfo bank = HBCIUtils.getBankInfo(k.blz);
-			if (bank == null) bank = HBCIUtils.getBankInfo(passport.getBLZ());
-			if (!present(k.bic) && bank != null && present(bank.getBic())) k.bic = bank.getBic();
+			// The access can list an account of a partner bank, whose BIC is another one. The BIC goes out beside the IBAN, so the
+			// bank code in the IBAN comes first. The bank list leaves out the old bank code of an account whose bank merged into
+			// the one of the access.
+			String iban = electronic(k.iban);
+			for (String code : new String[] {iban != null && iban.matches("DE[0-9]{20}") ? iban.substring(4, 12) : null, k.blz, passport.getBLZ()}) {
+				BankInfo bank = present(code) ? HBCIUtils.getBankInfo(code) : null;
+				if (!present(k.bic) && bank != null) k.bic = bank.getBic();
+			}
 		}
 		if ("accounts".equals(type)) {
 			List<Object> list = new ArrayList<>();
