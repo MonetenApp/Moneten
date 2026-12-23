@@ -156,7 +156,7 @@ final class MadeUpBank {
 	/// The return code with which the bank refuses an order by its rules, or null. The rules read the segment of the order.
 	Function<List<List<String>>, String> rules = segment -> null;
 	/// The TAN media of the user (HITAB).
-	String media = "0+M:1::::::::::Erikas Handy:0171*****89";
+	String media = "0+M:1:::::::::::Erikas Handy:0171*****89";
 	/// The return codes with which the bank asks for a TAN or an approval, and with which it still waits for the approval.
 	String asks = "0030::Auftrag empfangen, bitte TAN eingeben", waits = "3956::Freigabe steht noch aus";
 	/// How often the bank got a request for the SEPA account data (HKSPA), and a login.

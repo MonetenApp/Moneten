@@ -178,11 +178,11 @@ The app SHALL fetch the accounts of the partners that a cooperative bank on a ho
 
 ### Requirement: Use only what the bank allows
 
-The app SHALL read from the bank which operations the bank offers and which of them each account allows, and it SHALL not send an operation that is not allowed. When the user asks for such an operation, the app says which operation the FinTS server of the bank does not support for which account.
+The app SHALL read from the bank which operations the bank offers and which of them each account allows, and it SHALL not send an operation that is not allowed. The user parameters say what a missing operation means: with the usage 0 it is not allowed, and with the usage 1 only the bank can tell ("Ask once for transactions that an incomplete list leaves out"). When the user asks for such an operation, the app says which operation the FinTS server of the bank does not support for which account.
 
 #### Scenario: Account without transactions
 
-- **GIVEN** the bank allows the balance and no transaction list for the account "Loan"
+- **GIVEN** the bank allows the balance and no transaction list for the account "Loan", and its user parameters have the usage 0
 - **WHEN** the user refreshes "Loan"
 - **THEN** the app fetches the balance only
 - **AND** the account view says that the bank provides no transactions for this account
@@ -1358,6 +1358,197 @@ The app SHALL fetch the balance of a credit card through the card balance of Fin
 - **GIVEN** the bank allows only HKKKS for "Mastercard"
 - **WHEN** the user refreshes "Mastercard"
 - **THEN** "Mastercard" shows its new balance
+
+### Requirement: Ask once for transactions that an incomplete list leaves out
+
+The app SHALL ask once for the transactions of an account when the user parameters have the usage 1, the list of allowed orders of the account names no order for transactions, and the bank offers such an order in its parameters. The app asks for the last 90 days at most. An order that the bank carries out counts as a listed order from then on, also for its errors. A securities account and an account without a list get no such question.
+
+#### Scenario: Bank carries out the order
+
+- **GIVEN** the user parameters have the usage 1, the list of "Giro" names only HKSAL, and the bank offers HKCAZ
+- **WHEN** the user refreshes "Giro"
+- **THEN** the app asks for the balance and then for HKCAZ, and "Giro" shows its transactions
+- **AND** each later refresh asks for HKCAZ as for a listed order
+
+#### Scenario: Bank refuses CAMT and carries out MT940
+
+- **GIVEN** the user parameters have the usage 1, the list of "Giro" names only HKSAL, and the bank offers HKCAZ and HKKAZ
+- **WHEN** the bank answers HKCAZ with the code 9010 and carries out HKKAZ in the same dialog
+- **THEN** "Giro" shows its transactions and no error
+- **AND** the next refresh asks for HKKAZ and not for HKCAZ
+
+#### Scenario: Card with an incomplete list
+
+- **GIVEN** the user parameters have the usage 1, the list of the credit card "Visa" names only HKSAL, and the bank offers DKKKU and HKKKU
+- **WHEN** the bank answers DKKKU with the code 9010
+- **THEN** the app asks for HKKKU in the same dialog
+
+#### Scenario: Complete list
+
+- **GIVEN** the user parameters have the usage 0, the list of "Loan" names only HKSAL, and the bank offers HKCAZ
+- **WHEN** the user refreshes "Loan"
+- **THEN** the app asks only for the balance
+
+### Requirement: Only the user starts the question for unlisted transactions
+
+The app SHALL send an order that is not in the list only in a refresh that the user started, because the bank can answer it with a push message or an SMS. The first fetch after the setup of an access counts as started by the user. An automatic refresh never sends such an order, whatever the bank parameters say about its TAN. An order that the bank carried out before goes out in every refresh.
+
+#### Scenario: Automatic refresh
+
+- **GIVEN** the user parameters have the usage 1, the list of "Giro" names only HKSAL, and the bank offers HKCAZ without a TAN
+- **WHEN** the automatic refresh fetches "Giro"
+- **THEN** the app asks only for the balance
+- **AND** the next refresh that the user starts asks for HKCAZ
+
+#### Scenario: Automatic refresh after the bank carried out the order
+
+- **GIVEN** the bank carried out HKCAZ for "Giro", whose list names only HKSAL
+- **WHEN** the automatic refresh fetches "Giro"
+- **THEN** the app asks for the balance and for HKCAZ
+
+### Requirement: First transactions after refreshes with the balance alone
+
+The app SHALL treat the first answer with transactions of an account as its first fetch, also when earlier refreshes brought the balance alone. A normal refresh then asks for 90 days. The app derives a derived initial balance again, keeps one that the user set, and says that older transactions may be missing unless the answer is complete. Transactions of a file or of a migration count for the derived value.
+
+#### Scenario: Question after refreshes with the balance alone
+
+- **GIVEN** "Giro" shows the balance 10.000,00 € and no transactions after a refresh yesterday
+- **WHEN** the user refreshes "Giro", and the bank carries out HKCAZ with the rows -500,00 € and 200,00 €
+- **THEN** the app asked for the last 90 days, and "Giro" still shows 10.000,00 € and no calibration
+- **AND** the account view says that older transactions may be missing
+
+#### Scenario: List gains the transactions
+
+- **GIVEN** the list of "Giro" named only HKSAL at the last refresh
+- **WHEN** the bank adds HKCAZ to the list, and the next refresh uses it
+- **THEN** the app asks for the last 90 days and derives the initial balance again
+
+#### Scenario: Initial balance of the user
+
+- **GIVEN** the user set the initial balance of "Giro" to 7.000,00 €, and the refreshes brought the balance alone
+- **WHEN** a refresh brings the first transactions
+- **THEN** the initial balance stays 7.000,00 €
+
+### Requirement: Remember the refusal of an order that is not in the list
+
+The app SHALL remember for each account and each order that the bank does not take the order, and not send it again until the bank sends new bank parameters, new user parameters, or another list for the account. The bank does not take the order when it answers with 9010, with a code for the form of the order (9110, 9130, 9140, 9145, 9150, 9160, 9170, or 9180), or with a code for a missing right (9370 or 9380). New parameters arrive with a login, so the refresh after that login asks again.
+
+#### Scenario: Loan without transactions
+
+- **GIVEN** the user parameters have the usage 1, the list of "Loan" names only HKSAL, and the bank offers HKKAZ
+- **WHEN** the user refreshes "Loan" twice, and the bank answers HKKAZ with the code 9010
+- **THEN** the first refresh sends HKKAZ once, and the second does not send it
+- **AND** "Loan" shows its balance and no error after both
+
+#### Scenario: Loan at a bank that refuses with another code
+
+- **GIVEN** the user parameters have the usage 1, the list of "Loan" names only HKSAL, and the bank offers HKKAZ
+- **WHEN** the user refreshes "Loan" twice, and the bank answers HKKAZ with the code 9130
+- **THEN** the first refresh sends HKKAZ once, and the second does not send it
+- **AND** "Loan" shows its balance and no error after both
+
+#### Scenario: New user parameters
+
+- **GIVEN** the bank refused HKKAZ for "Loan" with the version 3 of the user parameters
+- **WHEN** the bank sends the version 4 with a login
+- **THEN** the next refresh asks for HKKAZ once more
+
+#### Scenario: State of an earlier version
+
+- **GIVEN** the stored state of an access comes from a version of the app that did not remember refusals
+- **WHEN** the user refreshes the access
+- **THEN** the refresh works without a new setup and asks for the transactions once
+
+### Requirement: The question for unlisted transactions comes last
+
+The app SHALL send an order that is not in the list only after every listed order of the refresh and all its parts, in the same dialog, and never ask the user for a TAN or a TAN medium for it. An order for which the bank wants a TAN counts as refused, although the bank can have sent the TAN by then. The order never changes the balance of its account or the data of another account.
+
+#### Scenario: Bank wants a TAN for the order
+
+- **GIVEN** the user parameters have the usage 1, the list of "Savings" names only HKSAL, and the bank offers HKCAZ
+- **WHEN** the bank answers HKCAZ with a challenge
+- **THEN** the app shows no TAN dialog, and "Savings" shows its balance and no error
+- **AND** the next refresh does not send HKCAZ for "Savings"
+
+#### Scenario: Bank ends the dialog at the order
+
+- **GIVEN** a refresh of "Giro" and "Savings", in which the transactions of "Giro" arrive in two parts, and the app asks for the unlisted transactions of "Savings"
+- **WHEN** the bank answers that order with the code 9800
+- **THEN** "Giro" shows its balance and both parts of its transactions, and "Savings" shows its balance and no error
+- **AND** the bank sees one login
+
+#### Scenario: No TAN medium yet
+
+- **GIVEN** the TAN method of the user needs the name of a TAN medium, and the user chose none so far
+- **WHEN** the app would ask for unlisted transactions
+- **THEN** the app does not send the order and shows no dialog for the TAN medium
+
+### Requirement: No error for the question for unlisted transactions
+
+The app SHALL not show an error of the bank to an order that is not in the list, unless the bank blocks the access or refuses the PIN. An end of the dialog with the code 9800 alone shows no error either, and the next refresh of the user asks again. The log gets the code without the text of the bank. An answer with transactions that the app cannot read shows its error.
+
+#### Scenario: Error that can be temporary
+
+- **GIVEN** the user parameters have the usage 1, the list of "Loan" names only HKSAL, and the bank offers HKCAZ
+- **WHEN** the bank answers HKCAZ with the code 9999
+- **THEN** "Loan" shows its balance and no error, and the log has the code without the text of the bank
+- **AND** the next refresh asks for HKCAZ again
+
+#### Scenario: Transactions that do not read
+
+- **GIVEN** the user parameters have the usage 1, the list of "Giro" names only HKSAL, and the bank offers HKCAZ
+- **WHEN** the bank carries out HKCAZ, and the CAMT document ends early
+- **THEN** "Giro" shows its balance and that the app could not read the answer
+
+### Requirement: Card statement for a card without a list of allowed orders
+
+The app SHALL fetch a new credit card for which the bank sends no list of allowed orders through the card statement that the bank offers: DKKKU, or else the common card statement HKKKU, with the card balance HKKKS when the bank offers it. A card that no refresh fetched so far counts as new. When the bank offers no card statement, the app asks for the balance and the transactions, as for any other account without a list.
+
+#### Scenario: Bank offers DKKKU
+
+- **GIVEN** the bank sends no list of allowed orders for the credit card "Visa", and it offers DKKKU and HKKKU
+- **WHEN** the user refreshes "Visa"
+- **THEN** the app asks only for DKKKU, which brings the balance and the transactions of "Visa"
+
+#### Scenario: Bank offers only the common card orders
+
+- **GIVEN** the bank sends no list of allowed orders for the credit card "Mastercard", and it offers HKKKU and HKKKS and not DKKKU
+- **WHEN** the user refreshes "Mastercard"
+- **THEN** the app asks for HKKKS and HKKKU, and "Mastercard" shows its balance and its transactions
+
+#### Scenario: Bank offers no card statement
+
+- **GIVEN** the bank sends no list of allowed orders for the credit card "Visa", and it offers neither DKKKU nor HKKKU
+- **WHEN** the user refreshes "Visa"
+- **THEN** the app asks for the balance and the transactions as for a current account
+
+#### Scenario: Card that never succeeded
+
+- **GIVEN** the bank sends no list of allowed orders for the credit card "Visa", it offers DKKKU, and every refresh of "Visa" failed so far
+- **WHEN** the user refreshes "Visa"
+- **THEN** the app asks for DKKKU
+
+#### Scenario: Current account without a list
+
+- **GIVEN** the bank sends no list of allowed orders for "Giro", and it offers DKKKU
+- **WHEN** the user refreshes "Giro"
+- **THEN** the app asks for the balance and the transactions, and not for DKKKU
+
+### Requirement: A card without a list keeps its orders
+
+The app SHALL keep the orders that brought the transactions of a credit card without a list of allowed orders, also when the bank offers another card statement. The rows of another statement have other texts, so they would come twice. The state of the access says which order brought them. A state of an earlier version does not say it, so a card that was refreshed before keeps the orders of a current account.
+
+#### Scenario: Card of an earlier version
+
+- **GIVEN** an earlier version of the app fetched the credit card "Visa" without a list through HKSAL and HKKAZ, and the bank also offers DKKKU
+- **WHEN** the user refreshes "Visa", or refreshes it enforced
+- **THEN** the app asks for HKSAL and HKKAZ, and not for DKKKU
+
+#### Scenario: Bank adds another card statement
+
+- **GIVEN** HKKKU brought the transactions of the credit card "Mastercard" without a list
+- **WHEN** the bank starts to offer DKKKU
+- **THEN** the next refresh asks for HKKKU
 
 ### Requirement: Name the DKB card that the bank offers no statement for
 

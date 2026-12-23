@@ -87,6 +87,37 @@ struct OpeningBalanceTests {
 		#expect(try store.loadLedger().account(giro.id)?.initialBalanceMinor == set)
 	}
 
+	/// `entered` is an initial balance of the user, and `imported` a row of a file or of a migration that came before the first transactions of the bank.
+	@Test("The first transactions after refreshes with the balance alone set a derived opening balance again, so 10.000,00 € never shows as 9.700,00 €",
+		arguments: [(entered: nil, imported: nil), (entered: nil, imported: -5_000), (entered: 700_000, imported: nil)] as [(entered: Int64?, imported: Int64?)])
+	func firstTransactions(entered: Int64?, imported: Int64?) throws {
+		let store = try makeStore([giro])
+		func merge(_ transactions: FetchedTransactions?, missesOlder: Bool = false, first: Bool = false) throws -> Account {
+			_ = try store.merge(.refresh(RefreshResult(balance: Money(minorUnits: 1_000_000, currency: "EUR"), balanceDate: Date(), transactions: transactions,
+				isComplete: transactions != nil && transactions?.from == nil, missesOlder: missesOlder, bringsFirstTransactions: first)), into: giro.id)
+			return try #require(try store.loadLedger().account(giro.id))
+		}
+		var account = try merge(nil)
+		#expect(account.initialBalanceMinor == 1_000_000)
+		if let entered {
+			account.initialBalanceMinor = entered
+			account.initialBalanceIsDerived = false
+			try store.save(accounts: [account])
+		}
+		if let imported { _ = try store.merge(.file([row(20, imported, "Insurance")]), into: giro.id) }
+		let rows = [row(5, -50_000, "Rent"), row(3, 20_000, "Refund")]
+		account = try merge(FetchedTransactions(rows: rows, from: today.adding(days: -90)), missesOlder: true, first: true)
+		#expect(account.missesOlderTransactions)
+		#expect(account.initialBalanceMinor == entered ?? 1_030_000 - (imported ?? 0))
+		let ledger = try store.loadLedger()
+		if entered == nil { #expect(ledger.computedBalance(of: account).minorUnits == 1_000_000) }
+		if entered == nil { #expect(try proposal(ledger) == nil) }
+		// The normal refresh after it changes nothing.
+		let next = try merge(FetchedTransactions(rows: rows, from: today.adding(days: -14)))
+		#expect(next.missesOlderTransactions)
+		#expect(next.initialBalanceMinor == account.initialBalanceMinor)
+	}
+
 	@Test("The mark of missing older transactions goes through an export and an import, so the full history after it still meets 10.000,00 €")
 	func olderTransactionsMissingAfterImport() throws {
 		let source = try makeStore([giro])
