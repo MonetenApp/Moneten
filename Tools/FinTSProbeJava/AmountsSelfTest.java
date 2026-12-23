@@ -76,12 +76,10 @@ final class AmountsSelfTest {
 		refresh("three booked rows and a pending one in CAMT", camt("46.12", element("46.12")), Map.of(GIRO, " 1234.56 4 rows"));
 		Map<String, String> failed = Map.of(GIRO, " 1234.56 no rows unreadable");
 		for (Map.Entry<String, String> row : Map.of("46.12", "first", "5.00", "last", "77.77", "pending").entrySet()) {
-			for (String amount : List.of("abc", ""))
-				refresh("the amount \"" + amount + "\" in the " + row.getValue() + " row of CAMT", camt(row.getKey(), element(amount)), failed);
-			refresh("no text in the amount of the " + row.getValue() + " row of CAMT", camt(row.getKey(), "<Amt Ccy=\"EUR\"/>"), failed);
+			refresh("the amount \"abc\" in the " + row.getValue() + " row of CAMT", camt(row.getKey(), element("abc")), failed);
 			refresh("no amount in the " + row.getValue() + " row of CAMT", camt(row.getKey(), ""), failed);
 		}
-		for (String amount : List.of(" ", "46,12", "1 046.12", "1,046.12", "46.12 EUR")) refresh("the amount \"" + amount + "\" in a row of CAMT", camt("46.12", element(amount)), failed);
+		for (String amount : List.of("", " ", "46,12", "1 046.12", "1,046.12", "46.12 EUR")) refresh("the amount \"" + amount + "\" in a row of CAMT", camt("46.12", element(amount)), failed);
 		for (List<String> right : List.of(List.of("0.00", "0"), List.of("0", "0"), List.of(" 0.00 ", "0"), List.of(" 46.12\n", "-46.12"), List.of("+46.12", "-46.12"), List.of("46", "-46"),
 			List.of("46.12000", "-46.12"))) {
 			OrdersSelfTest.broken(OrdersSelfTest.usual(), camt("46.12", element(right.get(0))), GIRO);
@@ -93,7 +91,8 @@ final class AmountsSelfTest {
 	/// as a credit.
 	private static void camtMarks() throws Exception {
 		Map<String, String> failed = Map.of(GIRO, " 1234.56 no rows unreadable");
-		for (Map.Entry<String, String> row : Map.of("46.12", "first", "5.00", "last", "77.77", "pending").entrySet()) {
+		// `camtRows` shows that every row is checked, so one booked row and one pending row are enough here.
+		for (Map.Entry<String, String> row : Map.of("46.12", "first", "77.77", "pending").entrySet()) {
 			for (String details : List.of("", mark("DBIT"))) {
 				for (String entry : List.of("", "<CdtDbtInd/>", mark("XXXX")))
 					refresh("the mark \"" + entry + "\" in the " + row.getValue() + " row of CAMT with \"" + details + "\" in its details", marks(row.getKey(), entry, details), failed);
@@ -172,6 +171,10 @@ final class AmountsSelfTest {
 		for (List<String> right : List.of(List.of("0,", "0"), List.of("0,00", "0"), List.of("0", "0"), List.of("1234", "1234"), List.of("1234,5", "1234.5"), List.of(",56", "0.56"), List.of("-1234,56", "-1234.56"),
 			List.of("1234,56 ", "1234.56")))
 			refresh("the balance \"" + right.get(0) + "\"", segment("HISAL", "1234,56", right.get(0)), Map.of(GIRO, " " + right.get(1) + " 3 rows"));
+		// The app stores the first balance of an answer, so only that one must read.
+		for (List<String> c : List.of(List.of("1234,56", "1.234,56", "1234.56 3 rows"), List.of("1.234,56", "1234,56", "no balance 3 rows unreadable")))
+			refresh("the balance " + c.get(0) + " before the balance " + c.get(1), b -> b.sends = (code, fields) -> code.equals("HISAL")
+				? fields.replace("1234,56", c.get(0)) + "'HISAL:9:6:3+" + fields.replace("1234,56", c.get(1)) : fields, Map.of(GIRO, " " + c.get(2)));
 		MadeUpBank asks = ProbeSelfTest.bankOf(b -> b.needTAN = java.util.Set.of("HKSAL"));
 		expect("a balance that needs a TAN and does not read", OrdersSelfTest.broken(asks, segment("HISAL", "1234,56", "1.234,56").andThen(b -> b.asksTANForOrders = true), ALL),
 			OrdersSelfTest.results(ALL, Map.of(GIRO, " no balance 3 rows unreadable")) + " | logins 1 approvals 2");

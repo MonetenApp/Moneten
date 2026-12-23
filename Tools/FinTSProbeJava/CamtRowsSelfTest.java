@@ -14,6 +14,7 @@ final class CamtRowsSelfTest {
 		withoutTransactions();
 		transactionsStay();
 		formats();
+		unreadParts();
 	}
 
 	private static void expect(String name, Object actual, Object expected) {
@@ -81,5 +82,13 @@ final class CamtRowsSelfTest {
 				b.sends = (code, fields) -> code.equals("text") ? sends.apply(code, fields).replace("camt.052.001.08", format) : fields;
 			}), GIRO), GIRO + " 1234.56 4 rows" + ONE_LOGIN);
 		}
+	}
+
+	/// The diagnostic of a refused entry names the part, and nothing of the bank.
+	private static void unreadParts() throws Exception {
+		String entry = entry("BOOK", "");
+		for (List<String> c : List.of(List.of(entry, "null"), List.of(entry.replace("300.00", "abc"), "the amount"), List.of(entry.replace("300.00", ""), "the amount"),
+			List.of(entry.replace("DBIT", "XXXX"), "the mark of debit or credit")))
+			expect("what does not read in " + c.get(0), FinTSHelper.unreadPart(FinTSHelper.xml(c.get(0)).getDocumentElement()), c.get(1));
 	}
 }

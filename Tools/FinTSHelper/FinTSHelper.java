@@ -1755,8 +1755,11 @@ public class FinTSHelper {
 				org.w3c.dom.NodeList entries = xml(document).getElementsByTagNameNS("*", "Ntry");
 				for (int i = 0; i < entries.getLength(); i++) {
 					org.w3c.dom.Element entry = (org.w3c.dom.Element) entries.item(i);
-					if (!children(entry, "Amt").stream().allMatch(FinTSHelper::readsAmount) || !readsMark(entry))
+					String unread = unreadPart(entry);
+					if (unread != null) {
+						diagnostic("FinTSHelper: " + unread + " of a CAMT row does not read");
 						throw new Failure("unreadable", null, "The bank sent a transaction whose amount does not read or has no sign, so nothing of this account was stored.");
+					}
 					originals.add(new RawRow(instructed(entry, children(entry, "NtryDtls")), bookedAmount(entry), null, null));
 				}
 			}
@@ -1766,6 +1769,12 @@ public class FinTSHelper {
 			return null;
 		}
 		return originals;
+	}
+
+	/// What hbci4java did not read in a CAMT entry, for the diagnostic, or null.
+	static String unreadPart(org.w3c.dom.Element entry) {
+		if (!children(entry, "Amt").stream().allMatch(FinTSHelper::readsAmount)) return "the amount";
+		return readsMark(entry) ? null : "the mark of debit or credit";
 	}
 
 	/// Whether hbci4java read the amount of a CAMT entry. It takes the text without the white space around it, reads a text
@@ -1785,10 +1794,14 @@ public class FinTSHelper {
 	/// entry without a mark of its own is right only when each of its transactions is a credit.
 	private static boolean readsMark(org.w3c.dom.Element entry) {
 		String mark = mark(entry);
-		if (mark.strip().equals("DBIT")) return mark.equals("DBIT");
-		if (mark.strip().equals("CRDT")) return true;
-		List<org.w3c.dom.Element> transactions = children(entry, "NtryDtls").stream().flatMap(d -> children(d, "TxDtls").stream()).toList();
-		return !transactions.isEmpty() && transactions.stream().allMatch(t -> mark(t).strip().equals("CRDT"));
+		return switch (mark.strip()) {
+			case "DBIT" -> mark.equals("DBIT");
+			case "CRDT" -> true;
+			default -> {
+				List<org.w3c.dom.Element> transactions = children(entry, "NtryDtls").stream().flatMap(d -> children(d, "TxDtls").stream()).toList();
+				yield !transactions.isEmpty() && transactions.stream().allMatch(t -> mark(t).strip().equals("CRDT"));
+			}
+		};
 	}
 
 	private static String mark(org.w3c.dom.Element from) {
@@ -1798,12 +1811,12 @@ public class FinTSHelper {
 
 	/// The amount of a CAMT entry with the sign of its `CdtDbtInd`, as hbci4java signs it, or null when it does not read.
 	static BigDecimal bookedAmount(org.w3c.dom.Element entry) {
-		org.w3c.dom.Element amount = path(entry, "Amt"), mark = path(entry, "CdtDbtInd");
+		org.w3c.dom.Element amount = path(entry, "Amt");
 		if (amount == null) return null;
 		String value = amount.getTextContent().strip();
 		if (!value.matches("[0-9]+(\\.[0-9]+)?")) return null;
 		BigDecimal booked = new BigDecimal(value);
-		return mark != null && mark.getTextContent().strip().equals("DBIT") ? booked.negate() : booked;
+		return mark(entry).strip().equals("DBIT") ? booked.negate() : booked;
 	}
 
 	static String[] instructed(org.w3c.dom.Element entry, List<org.w3c.dom.Element> details) {
