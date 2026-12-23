@@ -204,7 +204,8 @@ final class SecondDialog {
 	/// A lost connection, and an error of the helper that ended the dialog, such as an approval that took too long, are the
 	/// error of the last order. An order that still waits for its TAN or its approval at that end has no answer: the bank
 	/// only confirmed that it got the order, which reads as an answer without transactions. So it fails for the same reason
-	/// after an approval that took too long, and as not asked after any other end.
+	/// after an approval that took too long, and as not asked after any other end. An order whose next part (3040) or whose
+	/// repeat with HKTAN never went out fails as not asked too, so that the other order of its account keeps its answer.
 	private static Set<HBCIJob> unsent(List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback, HBCIExecStatus status) {
 		Set<HBCIJob> unsent = orders();
 		List<Exception> ends = messages(status).stream().flatMap(m -> java.util.Arrays.stream(m.getExceptions())).toList();
@@ -218,7 +219,11 @@ final class SecondDialog {
 		}
 		notAsked(callback.waitingOrders);
 		for (FinTSHelper.Jobs jobs : all) {
-			for (HBCIJob job : slots(jobs)) if (job != null && !callback.sentOrders.contains(job)) unsent.add(job);
+			for (HBCIJob job : slots(jobs)) {
+				if (job == null) continue;
+				if (!callback.sentOrders.contains(job)) unsent.add(job);
+				else if (FinTSHelper.incomplete(job)) notAsked(Set.of(job));
+			}
 		}
 		return unsent;
 	}

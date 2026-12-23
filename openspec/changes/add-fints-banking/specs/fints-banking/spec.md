@@ -1483,7 +1483,26 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 
 ### Requirement: Send nothing more after the bank ended the dialog
 
-The app SHALL send no further order of a refresh and not log in again after an answer that does not read and in which the bank blocks the access or ends the dialog.
+The app SHALL send no further order of a refresh and not log in again after an answer in which the bank ends the dialog with the code 9800, and after an answer that does not read and in which the bank blocks the access.
+
+#### Scenario: Transactions with the end of the dialog
+
+- **GIVEN** a refresh of "Giro", "Savings", and "Depot" in one dialog, in which the balance of "Giro" arrived
+- **WHEN** the bank answers the transaction request of "Giro" with the code 9800 and the text "Dialog abgebrochen"
+- **THEN** the bank gets no other order, and it sees one login
+- **AND** "Giro" shows its new balance and the error "Dialog abgebrochen"
+- **AND** "Savings" and "Depot" show "Moneten did not ask the bank for this account, because the connection ended before."
+
+#### Scenario: End of the dialog between two parts of the transactions
+
+- **GIVEN** a refresh of "Savings" and "Depot", in which the balance and the first part of the transactions of "Savings" arrived
+- **WHEN** the bank answers the request for "Depot" with the code 9800
+- **THEN** "Savings" shows its new balance and keeps its transactions
+
+#### Scenario: Code 9800 at the normal end
+
+- **WHEN** the bank answers every order of a refresh, and then answers the end of the dialog with the code 9800
+- **THEN** every account shows its new balance and its new transactions, and no account shows an error
 
 #### Scenario: Balance that does not read with the end of the dialog
 

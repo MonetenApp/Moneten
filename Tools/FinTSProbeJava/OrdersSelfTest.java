@@ -144,7 +144,7 @@ final class OrdersSelfTest {
 			"HKSAL:6, HKCAZ:1, HKSAL:6, " + IBAN + " no balance 3 rows 9075 | HKSAL:6, HKCAZ:1, HKSAL:6 & HKTAN:6");
 		MadeUpBank ended = ProbeSelfTest.bankOf(b -> b.refusals.put("HKSAL", List.of(NEEDS_TAN + "+9800::Dialog abgebrochen")));
 		refresh(ended, IBAN);
-		expect("nothing goes again after the bank ended the dialog", sent(ended), "HKSAL:6, HKCAZ:1");
+		expect("nothing goes out after the bank ended the dialog", sent(ended), "HKSAL:6");
 		MadeUpBank gone = ProbeSelfTest.bankOf(b -> {
 			b.needTAN = Set.of("HKCAZ");
 			b.gone = true;
@@ -501,6 +501,67 @@ final class OrdersSelfTest {
 				b.sends = (code, fields) -> sends.apply(code, fields) + (code.equals("HISAL") && fields.startsWith("202051") ? "'HIRMG:9:2+9050::Teilweise fehlerhaft" : "");
 			}), GIRO, SAVINGS), GIRO + " no balance 3 rows 9050, " + SAVINGS + WHOLE.get(SAVINGS) + " | logins 2 approvals 0");
 		expect("no order goes twice after it", sent(other), "HKSAL:6, HKCAZ:1, HKSAL:6, HKKAZ:5, HKKAZ:5");
+		endOfTheBankThatReads();
+	}
+
+	/// The same in an answer that reads (issue #669). The order of that answer fails with the words of the bank, as before,
+	/// and every order after it never goes out.
+	static void endOfTheBankThatReads() throws Exception {
+		String login = "HKIDN HKVVB HKTAN";
+		MadeUpBank first = usual();
+		expect("the end of the dialog in the first answer", broken(first, b -> b.closes = "HKSAL", GIRO, SAVINGS, HOLDINGS),
+			GIRO + " no balance no rows 9800 notAsked, " + SAVINGS + " no balance no rows notAsked notAsked, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 0");
+		expect("sends no order after the first one", first.messages, List.of(login, "HKSAL", "HKEND"));
+		MadeUpBank second = usual();
+		expect("the end of the dialog in the second answer keeps the first one", broken(second, b -> b.closes = "HKCAZ", GIRO, SAVINGS, HOLDINGS),
+			GIRO + " 1234.56 no rows 9800, " + SAVINGS + " no balance no rows notAsked notAsked, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 0");
+		expect("sends no order after the second one", second.messages, List.of(login, "HKSAL", "HKCAZ", "HKEND"));
+		MadeUpBank part = usual();
+		expect("the end of the dialog in the first part of a statement", broken(part, b -> b.closes = "HKKAZ", SAVINGS, HOLDINGS),
+			SAVINGS + " -46.12 no rows 9800, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 0");
+		expect("asks for no second part", part.messages, List.of(login, "HKSAL", "HKKAZ", "HKEND"));
+		MadeUpBank between = usual();
+		expect("the end of the dialog between two parts of a statement keeps the balance", broken(between, b -> b.closes = "HKWPD", SAVINGS, HOLDINGS),
+			SAVINGS + " -46.12 no rows notAsked, " + HOLDINGS + " no balance no rows 9800 | logins 1 approvals 0");
+		expect("asks for no second part after it", between.messages, List.of(login, "HKSAL", "HKKAZ", "HKWPD", "HKEND"));
+
+		// hbci4java asks for a typed TAN before it sends the next order, so only an approval in the banking app stays open.
+		MadeUpBank waiting = ProbeSelfTest.bankOf(b -> {
+			b.approvalRequests = 3;
+			b.needTAN = Set.of("HKCAZ", "HKKAZ");
+		});
+		expect("the end of the dialog while the approval of another order is open", broken(waiting, b -> {
+			b.asksTANForOrders = true;
+			b.approvesAfter = 99;
+			b.refusals.put("HKKAZ", List.of(NEEDS_TAN, "9800::Dialog abgebrochen"));
+		}, GIRO, SAVINGS), GIRO + " 1234.56 no rows notAsked, " + SAVINGS + " -46.12 no rows 9800 | logins 1 approvals 1");
+		expect("asks for no other approval, and not again for the first one", waiting.messages,
+			List.of(login, "HKSAL", "HKCAZ", "HKSAL", "HKKAZ", "HKCAZ HKTAN", "HKTAN", "HKKAZ HKTAN", "HKEND"));
+		MadeUpBank repeated = ProbeSelfTest.bankOf(b -> b.needTAN = Set.of("HKCAZ"));
+		expect("the end of the dialog before an order goes again with HKTAN", broken(repeated, b -> b.closes = "HKWPD", GIRO, HOLDINGS),
+			GIRO + " 1234.56 no rows notAsked, " + HOLDINGS + " no balance no rows 9800 | logins 1 approvals 0");
+		expect("does not send it again", repeated.messages, List.of(login, "HKSAL", "HKCAZ", "HKWPD", "HKEND"));
+
+		MadeUpBank last = usual();
+		expect("the end of the dialog in the last answer", broken(last, b -> b.closes = "HKWPD", GIRO, HOLDINGS),
+			GIRO + WHOLE.get(GIRO) + ", " + HOLDINGS + " no balance no rows 9800 | logins 1 approvals 0");
+		expect("comes after every order", last.messages, List.of(login, "HKSAL", "HKCAZ", "HKWPD", "HKEND"));
+
+		// A bank may send 9800 in the answer to the end of the dialog (HKEND) each time, which is no error.
+		MadeUpBank normal = usual();
+		expect("9800 at the normal end of a dialog", broken(normal, b -> b.closes = "HKEND", GIRO, SAVINGS, HOLDINGS), results(PLACES[0], Map.of()) + " | logins 1 approvals 0");
+		expect("comes after every order of the refresh", sent(normal), ORDERS.get(GIRO));
+		MadeUpBank comdirect = ProbeSelfTest.bankOf(b -> b.host = COMDIRECT);
+		expect("9800 at the normal end of the first dialog leaves the second one", broken(comdirect, b -> {
+			b.refusals.put("HKCAZ", List.of(RESEND));
+			b.closes = "HKEND";
+		}, GIRO), GIRO + WHOLE.get(GIRO) + " | logins 2 approvals 0");
+		MadeUpBank later = usual();
+		expect("the end of the bank in the second dialog", broken(later, b -> {
+			b.misnumbers = "HKSAL";
+			b.closes = "HKCAZ";
+		}, GIRO, SAVINGS), GIRO + " no balance no rows unreadable 9800, " + SAVINGS + " no balance no rows notAsked notAsked | logins 2 approvals 0");
+		expect("sends nothing after it either", sent(later), "HKSAL:6, HKCAZ:1");
 	}
 
 	/// The return codes of an answer that does not parse, by the rules of FinTS for "?" and for binary data.

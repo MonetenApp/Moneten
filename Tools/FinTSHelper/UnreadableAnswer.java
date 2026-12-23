@@ -21,6 +21,8 @@ import org.kapott.hbci.GV_Result.HBCIJobResult;
 import org.kapott.hbci.GV_Result.HBCIJobResultImpl;
 import org.kapott.hbci.dialog.DialogContext;
 import org.kapott.hbci.dialog.HBCIMessage;
+import org.kapott.hbci.dialog.KnownReturncode;
+import org.kapott.hbci.exceptions.HBCI_Exception;
 import org.kapott.hbci.status.HBCIMsgStatus;
 import org.kapott.hbci.status.HBCIRetVal;
 import org.kapott.hbci.status.HBCIStatus;
@@ -63,7 +65,11 @@ final class UnreadableAnswer {
 	/// no answer either, and `SecondDialog` looks at them after the dialog.
 	static void message(HBCIJob order, HBCIMsgStatus status, String raw) {
 		Exception[] errors = status.getExceptions();
-		if (errors.length == 0 || marked(order.getJobResult())) return;
+		if (marked(order.getJobResult())) return;
+		if (errors.length == 0) {
+			endOfDialog(order, status);
+			return;
+		}
 		List<Throwable> causes = new ArrayList<>();
 		for (Exception e : errors) causes.addAll(FinTSHelper.causes(e));
 		if (SecondDialog.ended(causes)) return;
@@ -82,6 +88,17 @@ final class UnreadableAnswer {
 		if (message.hasErrors() || SecondDialog.refused(message, segments)) for (Exception e : errors) message.addException(e);
 		status.globStatus = message;
 		status.segStatus = segments;
+	}
+
+	/// The bank ended the dialog (9800) in an answer that reads. hbci4java would still send the later orders (issue #669), so
+	/// an error in the status ends the loop, as after such an answer that does not read. The order fails with the words of
+	/// the bank, also when the answer asks for its next part. The answer to the end of a dialog (HKEND) never comes here, so
+	/// a bank may send 9800 in it.
+	private static void endOfDialog(HBCIJob order, HBCIMsgStatus status) {
+		List<HBCIRetVal> ends = KnownReturncode.E9800.searchReturnValues(status);
+		if (ends.isEmpty()) return;
+		mark(order.getJobResult(), null, ends.get(0).code, Out.withoutSecrets(ends.get(0).text));
+		status.addException(new HBCI_Exception("the bank ended the dialog"));
 	}
 
 	/// An order whose result hbci4java cannot read, with `stack`, the trace of the error. The order asks for no further
