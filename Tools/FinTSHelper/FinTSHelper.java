@@ -2087,8 +2087,12 @@ public class FinTSHelper {
 	}
 
 	static boolean allows(HBCIHandler handle, Konto k, String code, String job) {
-		if (k.allowedGVs != null && !k.allowedGVs.isEmpty()) return k.allowedGVs.contains(code);
-		return handle.isSupported(job);
+		return hasList(k) ? k.allowedGVs.contains(code) : handle.isSupported(job);
+	}
+
+	/// Whether the bank sent a list of the allowed orders for the account.
+	static boolean hasList(Konto k) {
+		return k.allowedGVs != null && !k.allowedGVs.isEmpty();
 	}
 
 	/// The last version of the balance (HKSAL) and of the transactions in MT940 (HKKAZ) that names an account by its
@@ -2367,6 +2371,11 @@ public class FinTSHelper {
 			&& !allowed.contains("HKSAL") && !allowed.contains("HKKAZ") && !allowed.contains("HKCAZ");
 	}
 
+	/// FinTS account types 50 to 59 are credit cards.
+	static boolean card(Konto k) {
+		return k.acctype != null && k.acctype.trim().matches("5[0-9]");
+	}
+
 	/// The jobs that a refresh sends for an account: the custody account balance of a securities account
 	/// that allows it, or else the balance and the transactions, in CAMT when the account allows it, or in MT940 for an
 	/// account without an IBAN when the bank offers MT940 by the account number. A credit
@@ -2374,9 +2383,14 @@ public class FinTSHelper {
 	/// their cards, gets only the card statement, which brings the balance and the transactions in one answer. A card
 	/// without DKKKU gets the card statement HKKKU and the card balance HKKKS of the common FinTS specification. DKKKU comes
 	/// first, because the rows of the two have other texts and no ID that both share, so a card that changes from DKKKU to
-	/// HKKKU would store its transactions twice.
+	/// HKKKU would store its transactions twice. A card without a list of allowed orders gets the card statement that the bank
+	/// offers, because a bank refuses the orders of a current account for a card (issue #683).
 	static List<String> jobs(HBCIHandler handle, Konto k) {
 		if (securities(k) && allows(handle, k, "HKWPD", "WPDepotList")) return List.of("WPDepotList");
+		if (card(k) && !hasList(k)) {
+			if (handle.isSupported("KreditkartenUmsatzDK")) return List.of("KreditkartenUmsatzDK");
+			if (handle.isSupported("KreditkartenUmsatzHK")) return handle.isSupported("KreditkartenSaldoHK") ? List.of("KreditkartenSaldoHK", "KreditkartenUmsatzHK") : List.of("KreditkartenUmsatzHK");
+		}
 		boolean camt = allows(handle, k, "HKCAZ", "KUmsAllCamt"), mt940 = allows(handle, k, "HKKAZ", "KUmsAll");
 		if (camt && mt940 && !international(k)) camt = !national(handle.getPassport().getBPD(), "HIKAZS");
 		String statements = camt ? "KUmsAllCamt" : mt940 ? "KUmsAll" : null;

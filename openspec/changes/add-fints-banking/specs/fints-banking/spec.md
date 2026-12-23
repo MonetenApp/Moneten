@@ -1359,6 +1359,34 @@ The app SHALL fetch the balance of a credit card through the card balance of Fin
 - **WHEN** the user refreshes "Mastercard"
 - **THEN** "Mastercard" shows its new balance
 
+### Requirement: Card statement for a card without a list of allowed orders
+
+The app SHALL fetch a credit card for which the bank sends no list of allowed orders through the card statement that the bank offers: DKKKU, or else the common card statement HKKKU, with the card balance HKKKS when the bank offers it. When the bank offers no card statement, the app asks for the balance and the transactions, as for any other account without a list.
+
+#### Scenario: Bank offers DKKKU
+
+- **GIVEN** the bank sends no list of allowed orders for the credit card "Visa", and it offers DKKKU and HKKKU
+- **WHEN** the user refreshes "Visa"
+- **THEN** the app asks only for DKKKU, which brings the balance and the transactions of "Visa"
+
+#### Scenario: Bank offers only the common card orders
+
+- **GIVEN** the bank sends no list of allowed orders for the credit card "Mastercard", and it offers HKKKU and HKKKS and not DKKKU
+- **WHEN** the user refreshes "Mastercard"
+- **THEN** the app asks for HKKKS and HKKKU, and "Mastercard" shows its balance and its transactions
+
+#### Scenario: Bank offers no card statement
+
+- **GIVEN** the bank sends no list of allowed orders for the credit card "Visa", and it offers neither DKKKU nor HKKKU
+- **WHEN** the user refreshes "Visa"
+- **THEN** the app asks for the balance and the transactions as for a current account
+
+#### Scenario: Current account without a list
+
+- **GIVEN** the bank sends no list of allowed orders for "Giro", and it offers DKKKU
+- **WHEN** the user refreshes "Giro"
+- **THEN** the app asks for the balance and the transactions, and not for DKKKU
+
 ### Requirement: Name the DKB card that the bank offers no statement for
 
 The app SHALL name the card number, DKB, and the DKB support in the error of a DKB credit card whose account data allow no job that the app knows, so that the user can quote the error to the DKB support. A DKB access has the Bankleitzahl 12030000 or a FinTS address on a host that ends in ".dkb.de", and a DKB card has the 16 digit card number as its account number.
