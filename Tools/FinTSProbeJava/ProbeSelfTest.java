@@ -650,6 +650,8 @@ final class ProbeSelfTest {
 	static boolean cancels;
 	/// The user cancels the next challenge for older transactions.
 	static boolean skips;
+	/// The user changes to the first of these TAN methods at the next TAN or approval, and so on.
+	static final List<String> switches = new ArrayList<>();
 	/// The next message with this order fails before it goes to the bank.
 	static String unsendable = "";
 
@@ -686,17 +688,27 @@ final class ProbeSelfTest {
 					asked.add(FinTSHelper.string(request, "kind"));
 					if (cancels && "tan".equals(request.get("kind"))) throw new org.kapott.hbci.exceptions.AbortedException("canceled");
 					if ("tan".equals(request.get("kind"))) challenges.add(request.get("purpose") + (Boolean.TRUE.equals(request.get("history")) ? " older transactions" : ""));
+					if (!switches.isEmpty() && "tan".equals(request.get("kind"))) {
+						switchTo = switches.remove(0);
+						throw new FinTSHelper.SwitchMethod(switchTo);
+					}
 					if (skips && Boolean.TRUE.equals(request.get("history"))) {
 						skips = false;
 						skipHistory = true;
 						throw new FinTSHelper.SkipHistory();
 					}
 					return switch (FinTSHelper.string(request, "kind")) {
-						case "tanMethod" -> "921";
+						case "tanMethod" -> FinTSHelper.string((Map<?, ?>) ((List<?>) request.get("methods")).get(0), "id");
 						case "tanMedium" -> "Erikas Handy";
 						case "pin" -> MadeUpBank.PIN;
 						default -> MadeUpBank.TAN;
 					};
+				}
+
+				@Override
+				public void callback(org.kapott.hbci.passport.HBCIPassport passport, int reason, String msg, int datatype, StringBuffer retData) {
+					if (reason == NEED_PT_DECOUPLED_RETRY && !switches.isEmpty()) FinTSHelper.Inbox.queue.add(Map.of("id", approval.toString(), "method", switches.remove(0)));
+					super.callback(passport, reason, msg, datatype, retData);
 				}
 
 				@Override
@@ -714,7 +726,8 @@ final class ProbeSelfTest {
 			try {
 				lines = SelfTest.sent(() -> {
 					try {
-						FinTSHelper.dialog(type, command, callback, FinTSHelper.Bank::new);
+						// A change of the TAN method can start the run anew, as in FinTSHelper.run.
+						while (!FinTSHelper.dialog(type, command, callback, FinTSHelper.Bank::new)) { }
 					} catch (IOException | RuntimeException e) {
 						FinTSHelper.send(FinTSHelper.failure(e));
 					}

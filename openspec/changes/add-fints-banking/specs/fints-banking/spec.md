@@ -1570,6 +1570,23 @@ The app SHALL fetch the last 90 days of an account when the user cancels the TAN
 - **WHEN** the user cancels the TAN for the older transactions of "Giro", and the bank refuses the next login with the code 9800
 - **THEN** "Giro" shows the balance of 1.234,56 € and the error of the bank
 
+### Requirement: Change the TAN method in the second dialog
+
+The app SHALL send only the orders without a complete answer again when the user changes the TAN method in the second dialog, and keep every answer that the bank already gave in the refresh.
+
+#### Scenario: Change at the login
+
+- **GIVEN** a refresh of "Giro" and "Depot", in which the user approved the transactions of "Giro" before the first dialog ended
+- **WHEN** the bank asks for a TAN for the login of the second dialog, and the user changes from "mobileTAN" to "pushTAN 2.0"
+- **THEN** the app logs in with "pushTAN 2.0" and sends the request for "Depot"
+- **AND** it asks for no second approval of the transactions of "Giro"
+
+#### Scenario: Change at the transactions
+
+- **GIVEN** the second dialog brought the balance of 1.234,56 € for "Giro"
+- **WHEN** the bank asks for a TAN for the transactions of "Giro", and the user changes the TAN method
+- **THEN** the app sends the transaction request of "Giro" again, and not its balance request
+
 ### Requirement: No second dialog after a refusal
 
 The app SHALL start no second dialog after the bank refused the PIN, blocked the access, or ended the dialog with the code 9800, after the user canceled, or without a network connection.

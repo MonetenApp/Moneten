@@ -95,6 +95,10 @@ final class MadeUpBank {
 	/// approval, each of which it answers with 3956 until `approvesAfter` of them came. Null for a TAN by text message.
 	Integer approvalRequests;
 	int approvesAfter;
+	/// The bank allows the user a second TAN method with this number, of the same kind as the first one.
+	String otherMethod;
+	/// The TAN method of each login.
+	final List<String> loginMethods = new ArrayList<>();
 	/// The connection breaks after this many questions for the approval.
 	int breaksAfter = Integer.MAX_VALUE;
 	/// The bank refuses the login with this number (9800).
@@ -250,10 +254,13 @@ final class MadeUpBank {
 		if (warning != null) a.add("HIRMS", 2, to, warning);
 		switch (Anonymizer.Message.code(segment)) {
 			case "HKVVB" -> {
-				a.add("HIRMS", 2, to, "0020::Auftrag ausgef\u00fchrt" + (anonymous ? "" : "+3920::Zugelassene Verfahren f\u00fcr Erika Mustermann:" + (approvalRequests == null ? "921" : "922")));
+				a.add("HIRMS", 2, to, "0020::Auftrag ausgef\u00fchrt" + (anonymous ? "" : "+3920::Zugelassene Verfahren f\u00fcr Erika Mustermann:" + (approvalRequests == null ? "921" : "922") + (otherMethod == null ? "" : ":" + otherMethod)));
 				boolean asks = segment.get(1).get(0).equals("0");
 				if (asks) parameterRequests++;
-				if (!anonymous) logins++;
+				if (!anonymous) {
+					logins++;
+					loginMethods.add(asked.stream().filter(s -> Anonymizer.Message.code(s).equals("HNSHK")).findFirst().orElseThrow().get(2).get(0));
+				}
 				if (asks || !anonymous && (newParameters || !segment.get(1).get(0).equals(bankVersion))) {
 					newParameters = false;
 					parameters(a, to);
@@ -379,8 +386,10 @@ final class MadeUpBank {
 		a.add("HIWPDS", 5, to, "1+1+J:N:N");
 		if (offersSepaAccounts) a.add("HISPAS", 1, to, "1+1+1+J:" + (allowsNationalNumber ? "J" : "N") + ":N:sepade?:xsd?:pain.001.001.03.xsd");
 		a.add("HITABS", 4, to, "1+1+1");
-		if (approvalRequests == null) a.add("HITANS", 6, to, "1+1+1+J:N:0:921:2:mobileTAN:mobileTAN:1.0:smsTAN:6:1:TAN-Nummer:3:J:1:N:0:0:N:N:00:2:N:1");
-		else a.add("HITANS", 7, to, "1+1+1+N:N:0:922:2:SealOne:Decoupled:1.0:Musterapp:::Freigabe in der App:3:N:1:N:0:0:N:N:00:0:N:1:" + approvalRequests + ":0:0:N:J");
+		String method = approvalRequests == null ? "921:2:mobileTAN:mobileTAN:1.0:smsTAN:6:1:TAN-Nummer:3:J:1:N:0:0:N:N:00:2:N:1"
+			: "922:2:SealOne:Decoupled:1.0:Musterapp:::Freigabe in der App:3:N:1:N:0:0:N:N:00:0:N:1:" + approvalRequests + ":0:0:N:J";
+		String methods = method + (otherMethod == null ? "" : ":" + otherMethod + method.substring(3));
+		a.add("HITANS", approvalRequests == null ? 6 : 7, to, "1+1+1+" + (approvalRequests == null ? "J" : "N") + ":N:0:" + methods);
 		String needtan = "HKSAL:N:HKKAZ:N:HKCAZ:N:HKWPD:N:HKSPA:N:HKTAB:N" + (cardOrders == null ? "" : ":DKKKU:N:HKKKU:N:HKKKS:N");
 		for (String order : saysTAN) needtan = needtan.replace(order + ":N", order + ":J");
 		a.add("HIPINS", 1, to, "1+1+1+5:20:6:Benutzername:Kundennummer:" + needtan);

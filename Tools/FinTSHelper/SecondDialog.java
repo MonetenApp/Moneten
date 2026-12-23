@@ -1,7 +1,7 @@
 // The second dialog of a refresh, which is also the last one, unless the user cancels its challenge for older transactions
-// (`withoutOlder`). It takes the orders that the first dialog never sent, because an answer ended it (issue #658), and the
-// orders that comdirect wants again (#229). An order that the bank answered in any way goes out again only at the request
-// of comdirect.
+// or changes the TAN method (`openOrders`). It takes the orders that the first dialog never sent, because an answer ended
+// it (issue #658), and the orders that comdirect wants again (#229). An order that the bank answered in any way goes out
+// again only at the request of comdirect.
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -33,11 +33,11 @@ final class SecondDialog {
 	/// the second dialog fails, an account with an order that comdirect wanted again fails with that error, and an order that
 	/// never went out gets it, so that the other order of the account keeps its answer.
 	/// The second dialog starts as a new one, so its challenges before its orders are for the login. An order for the full
-	/// history keeps that mark, and a cancel of its challenge for older transactions leads to `withoutOlder`. Without such an
+	/// history keeps that mark, and a cancel of its challenge for older transactions leads to `openOrders`. Without such an
 	/// order a cancel for older transactions counts as a failure of the second dialog and never restarts the run, which would
 	/// send answered orders again. A cancel of the approval of the first dialog for older transactions that arrives only now
-	/// belongs to the first dialog, which the bank answered, so the second dialog ignores it. A cancel and a change of the
-	/// TAN method end or restart the run, as in the first dialog. A refresh sends no transfer, so no transfer takes this path.
+	/// belongs to the first dialog, which the bank answered, so the second dialog ignores it. A cancel ends the run, as in the
+	/// first dialog, and a change of the TAN method leads to `openOrders`. A refresh sends no transfer, so no transfer takes this path.
 	static List<FinTSHelper.Jobs> run(FinTSHelper.Orders handle, HBCIPassport passport, List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback, HBCIExecStatus status) {
 		boolean allowed = allowed(passport, callback, status);
 		Set<HBCIJob> late = unsent(all, callback, status), again = orders();
@@ -72,7 +72,7 @@ final class SecondDialog {
 			return result;
 		} catch (RuntimeException e) {
 			if (endsRun(e)) throw e;
-			if (callback.skipHistory && !callback.fullHistory.isEmpty()) return withoutOlder(handle, passport, result, callback);
+			if (goesOn(callback)) return openOrders(handle, passport, result, callback);
 			callback.skipHistory = false;
 			List<FinTSHelper.Jobs> answered = new ArrayList<>();
 			for (int i = 0; i < all.size(); i++) {
@@ -90,32 +90,46 @@ final class SecondDialog {
 		}
 	}
 
-	/// The user canceled the challenge of the second dialog for older transactions, so a new dialog asks for the last 90 days
-	/// in place of the full history, as after such a cancel in the first dialog. It takes only the orders for the full history
-	/// that the bank did not carry out to their last part, and the orders that never went out. Every other order keeps its
-	/// answer, and one that still waits for a TAN or for its next part fails alone. No order of the new dialog is for the full
-	/// history, so it is the last one.
-	private static List<FinTSHelper.Jobs> withoutOlder(FinTSHelper.Orders handle, HBCIPassport passport, List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback) {
+	/// The user changed the TAN method in the second dialog, or canceled its challenge for older transactions.
+	private static boolean goesOn(FinTSHelper.Callback callback) {
+		return callback.switchTo != null || callback.skipHistory && !callback.fullHistory.isEmpty();
+	}
+
+	/// A new dialog after a change of the TAN method in the second dialog or a canceled challenge for older transactions. It
+	/// takes the orders that never went out, and the ones that the bank did not carry out to their last part: after a change
+	/// of the method each one, and after a cancel only the ones for the full history, which then ask for the last 90 days. Every
+	/// other order keeps its answer, and after a cancel one that still waits for a TAN or for its next part fails alone. Only the
+	/// user starts one more dialog after it, by another change or cancel.
+	private static List<FinTSHelper.Jobs> openOrders(FinTSHelper.Orders handle, HBCIPassport passport, List<FinTSHelper.Jobs> all, FinTSHelper.Callback callback) {
 		callback.withdrawApproval();
+		boolean narrowed = callback.skipHistory && !callback.fullHistory.isEmpty();
+		String method = callback.switchTo;
+		if (passport instanceof FinTSHelper.Passport p) {
+			// Before the change is forgotten, so that the old dialog asks the user nothing more.
+			p.endOpenDialog();
+			p.approvalEnd = null;
+			if (method != null) p.setCurrentTANMethod(method);
+		}
 		callback.skipHistory = false;
-		callback.narrowed = true;
-		if (passport instanceof FinTSHelper.Passport p) p.endOpenDialog();
+		callback.switchTo = null;
+		callback.narrowed |= narrowed;
 		Set<HBCIJob> due = orders();
 		for (FinTSHelper.Jobs jobs : all) {
 			for (HBCIJob job : slots(jobs)) {
 				if (job == null || UnreadableAnswer.marked(job.getJobResult())) continue;
 				boolean open = callback.waitingOrders.contains(job) || FinTSHelper.incomplete(job) || job == callback.historyOrder && !FinTSHelper.reads(job.getJobResult());
-				if (!callback.sentOrders.contains(job) || open && callback.fullHistory.contains(job)) due.add(job);
+				if (!callback.sentOrders.contains(job) || open && (method != null || callback.fullHistory.contains(job))) due.add(job);
 				else if (open) notAsked(Set.of(job));
 			}
 		}
 		if (due.isEmpty()) return all;
-		FinTSHelper.diagnostic("FinTSHelper: a new dialog without older transactions for " + due.size() + " orders");
-		List<FinTSHelper.Jobs> result = queue(handle, all, callback, due, true);
+		FinTSHelper.diagnostic("FinTSHelper: a new dialog after a change of the TAN method or a canceled challenge for older transactions for " + due.size() + " orders");
+		List<FinTSHelper.Jobs> result = queue(handle, all, callback, due, narrowed);
 		try {
 			answer(handle, passport, result, callback);
 		} catch (RuntimeException e) {
 			if (endsRun(e)) throw e;
+			if (goesOn(callback)) return openOrders(handle, passport, result, callback);
 			callback.skipHistory = false;
 			for (int i = 0; i < all.size(); i++) markQueued(all.get(i), result.get(i), FinTSHelper.failure(e));
 		}
@@ -171,9 +185,9 @@ final class SecondDialog {
 		notAsked(unsent(all, callback, status));
 	}
 
-	/// Whether an error of a later dialog ends the run, or starts it anew with another TAN method.
+	/// Whether an error of a later dialog ends the run.
 	private static boolean endsRun(RuntimeException e) {
-		return FinTSHelper.causes(e).stream().anyMatch(t -> t instanceof FinTSHelper.SwitchMethod || t instanceof AbortedException);
+		return FinTSHelper.causes(e).stream().anyMatch(t -> t instanceof AbortedException);
 	}
 
 	/// Marks each order that `queue` replaced.
