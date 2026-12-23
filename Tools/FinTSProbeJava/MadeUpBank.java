@@ -41,8 +41,8 @@ final class MadeUpBank {
 	boolean sendsSepaAccounts = true;
 	/// The bank leaves out the IBAN of the account data after the first balance.
 	boolean sendsIBANOnce;
-	/// The versions of the balance (HKSAL) that the bank offers, and whether each account with CAMT also allows MT940.
-	List<Integer> balanceVersions = List.of(5, 6);
+	/// The versions of the balance (HKSAL) and of MT940 (HKKAZ) that the bank offers, and whether each account with CAMT also allows MT940.
+	List<Integer> balanceVersions = List.of(5, 6), kazVersions = List.of(5);
 	boolean allowsMT940;
 	/// The bank refuses the balance.
 	boolean refusesBalance;
@@ -374,7 +374,7 @@ final class MadeUpBank {
 		a.add("HIBPA", 3, to, bankVersion + "+280:" + CODE + "+Musterbank eG+3+1+300+9999");
 		a.add("HISHV", 3, to, "J+PIN:1:2");
 		for (int version : balanceVersions) a.add("HISALS", version, to, version == 5 ? "1+1" : version < 8 ? "1+1+1" : "1+1+1+N");
-		a.add("HIKAZS", 5, to, "1+1+" + days + ":J:N");
+		for (int version : kazVersions) a.add("HIKAZS", version, to, (version == 5 ? "1+1+" : "1+1+1+") + days + ":J:N");
 		a.add("HICAZS", 1, to, "1+1+1+" + days + ":N:N:" + CAMT_FORMAT);
 		a.add("HIWPDS", 5, to, "1+1+J:N:N");
 		if (offersSepaAccounts) a.add("HISPAS", 1, to, "1+1+1+J:" + (allowsNationalNumber ? "J" : "N") + ":N:sepade?:xsd?:pain.001.001.03.xsd");

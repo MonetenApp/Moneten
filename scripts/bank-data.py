@@ -128,7 +128,7 @@ def core_jar(lock, jar):
 	"""The bytes of the hbci4java jar that the lock pins: the file `jar`, the copy of
 	scripts/hbci4java-jars.sh, or a download from Maven Central. Each must match the SHA-256 of the lock."""
 	version, sha = lock_entry(lock)
-	candidates = [jar] if jar else [".build/hbci4java/lib/hbci4j-core-%s.jar" % version]
+	candidates = [jar] if jar else [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".build/hbci4java/lib/hbci4j-core-%s.jar" % version)]
 	for path in candidates:
 		if path and os.path.exists(path):
 			with open(path, "rb") as f:

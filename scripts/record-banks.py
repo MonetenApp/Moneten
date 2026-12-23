@@ -24,8 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-PROBE = [str(ROOT / "scripts/fints-probe-java.sh")]
-# A bank that keeps the connection open must not stop the others. The first call also compiles the probe.
+# A bank that keeps the connection open must not stop the others.
 LIMIT = 180
 
 # The banks beside the savings banks: the name of the recording, the bank group, and a Bankleitzahl of the bank directory.
@@ -96,11 +95,14 @@ def ask(code, name, folder, probe):
 			target = folder if problem is None else folder / "failed"
 			target.mkdir(mode=0o700, exist_ok=True)
 			file.replace(target / (name + ".txt"))
+			if problem is None:
+				(folder / "failed" / (name + ".txt")).unlink(missing_ok=True)
 			return problem
 	return problem or reason(run.stdout)
 
 
-def main(argv, entries=None, probe=PROBE):
+def main(argv, probe, entries=None):
+	"""`probe` has no default, so that a test without a stand-in fails and never starts the real probe."""
 	if len(argv) != 1 or (argv[0].startswith("-") and argv[0] != "--list"):
 		print(__doc__, file=sys.stderr)
 		return 2
@@ -119,6 +121,10 @@ def main(argv, entries=None, probe=PROBE):
 		return 2
 	if not sys.stdin.isatty():
 		print("record-banks.py: run it in a terminal. Only a person may start it, so it asked no bank.", file=sys.stderr)
+		return 2
+	# Before the first bank, because a stop at LIMIT would leave a running download or compiler behind.
+	if subprocess.run([*probe, "--compile-only"]).returncode != 0:
+		print("record-banks.py: the probe did not build, so it asked no bank.", file=sys.stderr)
 		return 2
 	entries = entries or directory()
 	folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -144,4 +150,4 @@ def main(argv, entries=None, probe=PROBE):
 
 
 if __name__ == "__main__":
-	sys.exit(main(sys.argv[1:]))
+	sys.exit(main(sys.argv[1:], [str(ROOT / "scripts/fints-probe-java.sh")]))

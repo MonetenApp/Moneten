@@ -514,7 +514,8 @@ public class FinTSProbeJava {
 		return switch (kind) {
 			case "network" -> "Nothing answered at the address of the bank: " + text;
 			case "certificate" -> "The certificate of the server is not valid, so nothing was sent: " + text;
-			default -> "The answer of the server does not read as FinTS: " + Out.bank(causes.get(causes.size() - 1).getMessage());
+			// The error of hbci4java quotes the answer, which can hold the request with the product ID, also in Base64.
+			default -> "The answer of the server does not read as FinTS.";
 		};
 	}
 

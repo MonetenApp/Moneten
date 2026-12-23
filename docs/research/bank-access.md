@@ -118,11 +118,11 @@ export FINTS_PRODUCT_ID="$(security find-generic-password -s 'Moneten FinTS prod
 scripts/record-banks.py ~/fints-bank-parameters
 ```
 
-The first line contacts nobody. It prints each bank with its Bankleitzahl and its address, which come from the bank directory of the repository: one savings bank for each server of the savings banks, one cooperative bank for each of the two servers of Atruvia, apoBank, and the large direct and private banks.
+The first line contacts no bank. It prints each bank with its Bankleitzahl and its address, which come from the bank directory of the repository: one savings bank for each server of the savings banks, one cooperative bank for each of the two servers of Atruvia, apoBank, and the large direct and private banks.
 
 The last line asks each bank once, in one anonymous dialog. The script refuses a folder inside a git checkout, never prints the product ID, and goes on after a bank that fails. At the end it prints a table: the bank group, recorded or failed, and the reason. The same line again asks only the banks that are still missing. To ask a bank again, remove its file. An old server of the savings banks (`hbci-pintan-...` or `banking.s-fints-pt-...`) may answer no more, and then its row stays failed.
 
-The folder holds one file for each bank, such as `dkb.txt`. A bank that gave no parameters has its answer in the subfolder `failed`, which never goes into the repository. Each file has two requests and two answers. What stays readable is the versions and the limits of each order, the marks for a TAN, the CAMT formats, and the TAN methods with their numbers, technical names, and status limits. The product ID, the Bankleitzahl, the ID of the dialog, the name of the bank, and every text of the bank are X and 1. The name of the file tells the bank.
+The folder holds one file for each bank, such as `dkb.txt`. A bank that gave no parameters has its answer in the subfolder `failed`, which never goes into the repository. A later recording of the bank removes it. Each file has two requests and two answers. What stays readable is the versions and the limits of each order, the marks for a TAN, the CAMT formats, and the TAN methods with their numbers, technical names, and status limits. The product ID, the Bankleitzahl, the ID of the dialog, the name of the bank, and every text of the bank are X and 1. The name of the file tells the bank.
 
 Before a file enters the repository, read it from its first to its last line:
 
@@ -136,8 +136,8 @@ Then copy the files to `Tools/FinTSProbeJava/Dialogs` and go on with step 3 of "
 
 `scripts/fints-probe-java.sh --build-only`, which CI runs too, lets the helper build its orders with the parameters of each recording. It prints these risks and writes them as the last lines of `<bank>.lines`:
 
-- An account without an IBAN gets no balance: the bank offers HKSAL only from version 7 on and forbids the national account number.
-- The bank offers fewer than 90 days of transactions.
+- An account without an IBAN gets no balance or no transactions: the bank offers HKSAL or HKKAZ only from version 7 on, or no HKKAZ at all, and forbids the national account number.
+- The bank offers fewer than 90 days of transactions. The line names the accounts when it does not concern all of them.
 - The balance or the transactions need a TAN.
 - Cards work only through HKKKU.
 - The app reads no CAMT version that the bank offers.

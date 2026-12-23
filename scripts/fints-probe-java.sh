@@ -32,6 +32,10 @@ if [ "$(cat "$OUT/built" 2>/dev/null)" != "$STAMP" ]; then
 	"$JDK/bin/javac" --release 17 -nowarn -cp "$CP" -d "$OUT" Tools/FinTSProbeJava/*.java Tools/FinTSHelper/*.java
 	echo "$STAMP" > "$OUT/built"
 fi
+# scripts/record-banks.py builds before the first bank, so that its time limit never stops a build.
+if [ "$1" = "--compile-only" ]; then
+	exit 0
+fi
 if [ "$1" = "--build-only" ]; then
 	echo "Built $OUT/FinTSProbeJava.class with $("$JDK/bin/javac" -version 2>&1)"
 	# The script that asks the banks of a list through this probe, with a script in place of the probe.

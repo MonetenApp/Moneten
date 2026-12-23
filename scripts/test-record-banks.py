@@ -22,10 +22,17 @@ PRODUCT = "MADEUP0PRODUCT4711"
 BANKS = [("one", "Bank One", "10000001"), ("two", "Bank Two", "10000002"), ("three", "Bank Three", "10000003")]
 ENTRIES = {code: (group, "https://%s.invalid/fints" % name) for name, group, code in BANKS}
 
-# The probe: it notes each call, and behaves as the file "answers" says for the Bankleitzahl.
+# The probe: it notes the build and each call, and behaves as the file with the name of the Bankleitzahl says.
 STAND_IN = '''
 import os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
+build = os.path.join(here, "build")
+if sys.argv[1:] == ["--compile-only"]:
+	if os.path.exists(os.path.join(here, "broken")):
+		sys.exit(1)
+	open(build, "w").close()
+	sys.exit(0)
+assert os.path.exists(build), "a bank before the build"
 anonymous, bank_code, code, record_to, folder = sys.argv[1:]
 assert (anonymous, bank_code, record_to) == ("--anonymous", "--bank-code", "--record")
 product = os.environ["FINTS_PRODUCT_ID"]
@@ -71,7 +78,7 @@ class RecordBanksTests(unittest.TestCase):
 			if product is None:
 				os.environ.pop("FINTS_PRODUCT_ID", None)
 			stdin.isatty.return_value = terminal
-			status = record_banks.main(list(argv) or [str(self.folder)], ENTRIES, [sys.executable, str(self.probe)])
+			status = record_banks.main(list(argv) or [str(self.folder)], [sys.executable, str(self.probe)], ENTRIES)
 		self.assertNotIn(PRODUCT, out.getvalue())
 		return status, out.getvalue()
 
@@ -110,6 +117,7 @@ class RecordBanksTests(unittest.TestCase):
 		self.assertEqual(status, 0, output)
 		self.assertEqual(self.calls(), ["10000002"])
 		self.assertRegex(output, r"(?m)^Bank One +recorded +in an earlier run$")
+		self.assertEqual(list((self.folder / "failed").iterdir()), [], "a recorded bank did not fail")
 		self.assertEqual(self.run_script()[0], 0)
 		self.assertEqual(self.calls(), [])
 
@@ -127,6 +135,21 @@ class RecordBanksTests(unittest.TestCase):
 		self.assertEqual(status, 1)
 		self.assertRegex(output, r"(?m)^Bank One +failed +no answer within 1 seconds$")
 		self.assertTrue((self.folder / "three.txt").exists())
+
+	def test_builds_the_probe_once_before_the_first_bank_and_without_the_limit(self):
+		with mock.patch.object(record_banks.subprocess, "run", wraps=record_banks.subprocess.run) as run:
+			status, output = self.run_script()
+		self.assertEqual(status, 0, output)
+		self.assertEqual([(call.args[0][2], call.kwargs.get("timeout")) for call in run.call_args_list],
+			[("--compile-only", None)] + [("--anonymous", record_banks.LIMIT)] * 3)
+
+	def test_asks_no_bank_when_the_probe_does_not_build(self):
+		self.answers("broken", "")
+		status, output = self.run_script()
+		self.assertEqual(status, 2)
+		self.assertIn("the probe did not build", output)
+		self.assertEqual(self.calls(), [])
+		self.assertFalse(self.folder.exists())
 
 	def test_a_bank_without_an_address_is_not_asked(self):
 		with mock.patch.dict(ENTRIES, {"10000002": ("Bank Two", "")}):
@@ -179,6 +202,14 @@ class RecordBanksTests(unittest.TestCase):
 			("sparkasse-banking-be3.s-fints-pt-be", "Sparkasse, banking-be3.s-fints-pt-be.de", "20000001"),
 			("sparkasse-hbci-pintan-wf.s-hbci", "Sparkasse, hbci-pintan-wf.s-hbci.de", "30000001"),
 		])
+
+	def test_the_bank_directory_takes_the_jar_of_the_repository_from_every_folder(self):
+		if not list((ROOT / ".build/hbci4java/lib").glob("hbci4j-core-*.jar")):
+			self.skipTest("scripts/hbci4java-jars.sh has not downloaded the jar yet")
+		self.addCleanup(os.chdir, os.getcwd())
+		os.chdir(self.dir)
+		with mock.patch("urllib.request.urlopen", side_effect=AssertionError("a download")):
+			self.assertIn("12030000", record_banks.directory())
 
 	def test_the_bank_directory_has_an_address_for_every_bank(self):
 		entries = record_banks.directory()

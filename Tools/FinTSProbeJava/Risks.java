@@ -6,7 +6,10 @@
 // without a login can differ from the ones with a login, and a recording does not tell the server, so the report
 // leaves out the rules of the helper for one server (`tanRules`).
 
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,19 +76,23 @@ final class Risks {
 
 	private List<String> found() {
 		List<String> found = new ArrayList<>();
-		if (offered.contains("HKSAL") && !queued(false, "HKSAL").unbuilt().isEmpty()) {
-			found.add("no balance for an account without an IBAN: the bank offers no version of HKSAL up to " + FinTSHelper.LAST_NATIONAL_VERSION + " and forbids the national account number");
-		}
-		Set<String> ranges = new TreeSet<>();
+		needsIBAN(found, "balance", "HKSAL");
+		needsIBAN(found, "transactions", "HKKAZ", "HKCAZ");
+		Map<String, List<String>> ranges = new TreeMap<>();
 		// The helper takes another version of an order for an account without an IBAN, which can have another range.
 		for (String code : offered) for (boolean withIBAN : new boolean[] {true, false}) {
 			FinTSHelper.Jobs jobs = queued(withIBAN, code);
 			HBCIJob job = jobs.card() != null ? jobs.card() : jobs.statements();
 			if (job == null) continue;
-			String days = ((HBCIJobImpl<?>) job).getJobRestrictions().getProperty("timerange", "");
-			if (days.matches("\\d+") && Integer.parseInt(days) < DAYS) ranges.add("only " + days + " days of transactions: " + code + " " + ((HBCIJobImpl<?>) job).getSegVersion());
+			String first = FinTSHelper.offeredFrom(job, jobs.today());
+			long days = first == null ? DAYS : ChronoUnit.DAYS.between(LocalDate.parse(first), jobs.today());
+			if (days >= DAYS) continue;
+			// An account that allows both orders can get its transactions through CAMT, with a range of its own.
+			boolean camtFirst = code.equals("HKKAZ") && offered.contains("HKCAZ") && !bank.jobs(account(withIBAN, "HKKAZ", "HKCAZ")).contains(ORDERS.get(code));
+			ranges.computeIfAbsent("only " + days + " days of transactions: " + code + " " + ((HBCIJobImpl<?>) job).getSegVersion(), text -> new ArrayList<>())
+				.add(", for accounts " + (withIBAN ? "with" : "without") + " an IBAN" + (camtFirst ? " but without HKCAZ" : ""));
 		}
-		found.addAll(ranges);
+		ranges.forEach((text, accounts) -> found.add(accounts.size() == 2 && !accounts.get(0).endsWith("HKCAZ") ? text : text + String.join("", accounts)));
 		List<String> withTAN = offered.stream().filter(code -> passport.getPinTanInfo(code).equals("J")).toList();
 		if (!withTAN.isEmpty()) found.add("a TAN for the balance or the transactions: " + String.join(", ", withTAN));
 		String[] ofCards = offered.stream().filter(CARD_ORDERS::contains).toArray(String[]::new);
@@ -98,6 +105,14 @@ final class Risks {
 				+ seconds(passport.getMinimumTimeBeforeFirstDecoupledRefresh()) + " and the next after " + seconds(passport.getMinimumTimeBeforeNextDecoupledRefresh()));
 		});
 		return found;
+	}
+
+	/// Adds the risk that an account without an IBAN gets no `data`, which the helper asks for with one of `orders`. The
+	/// first of them has versions that take the national account number.
+	private void needsIBAN(List<String> found, String data, String... orders) {
+		String[] here = Arrays.stream(orders).filter(offered::contains).toArray(String[]::new);
+		if (here.length == 0 || queued(false, here).unbuilt().isEmpty()) return;
+		found.add("no " + data + " for an account without an IBAN: the bank offers no version of " + orders[0] + " up to " + FinTSHelper.LAST_NATIONAL_VERSION + " and forbids the national account number");
 	}
 
 	/// The order for CAMT asks for the newest version that hbci4java reads, or for its oldest one when the bank offers none.

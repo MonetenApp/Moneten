@@ -599,12 +599,18 @@ final class ProbeSelfTest {
 			"false: The server answered with the HTTP status 500 and not with FinTS. The address may be wrong, or the bank takes no anonymous dialog.");
 		expect("a wrong path", anonymousOutput(failing(new FileNotFoundException("https://bank.invalid/fints")), null), "false: The server has nothing at this address (HTTP status 404 or 410).");
 		expect("a certificate", anonymousOutput(failing(new SSLHandshakeException("PKIX path building failed")), null).startsWith("false: The certificate of the server is not valid"), true);
-		String unreadable = anonymousOutput(request -> "HNHBK:1:3+000000000113+300+0+1+0:1'HIUPD:2:6:3+202051::280:12030000++erika77+1+EUR+Erika Mustermann'HNHBS:3:1+1'", null);
-		expect("the text of an answer that hbci4java cannot read stays out of the output", 
-			unreadable.startsWith("false: The answer of the server does not read as FinTS") && !unreadable.contains("Erika") && !unreadable.contains("202051"), true);
+		// A proxy or a wrong server can send the request back, also in Base64, and it holds the product ID.
+		Map<String, Replay.Bank> unreadable = Map.of(
+			"a segment that hbci4java cannot read", request -> "HNHBK:1:3+000000000113+300+0+1+0:1'HIUPD:2:6:3+202051::280:12030000++erika77+1+EUR+Erika Mustermann'HNHBS:3:1+1'",
+			"a page", request -> "<html>Wartung</html>",
+			"the request", request -> request,
+			"the request in Base64", request -> Base64.getEncoder().encodeToString(request.getBytes(StandardCharsets.ISO_8859_1)),
+			"a binary value without its end", request -> "HNHBK:1:3+@999@" + MadeUpBank.PRODUCT);
+		for (Map.Entry<String, Replay.Bank> answer : unreadable.entrySet()) {
+			expect("no text of the bank for an answer that does not read: " + answer.getKey(), anonymousOutput(answer.getValue(), new Recorder()), "false: The answer of the server does not read as FinTS.");
+		}
 		expect("a parameter segment without a number as its version is left out",
 			FinTSProbeJava.versions(Anonymizer.parse("HISALS:4:5:3+1+1'HISALS:5+1+1'HISALS:6::3+1'HISALS:7:X:3+1'HISALS:8:99999999999:3+1'HISALS:9:7:3+1+1+0'").flat(), "HISALS"), "[5, 7]");
-		expect("an answer that is no FinTS message", anonymousOutput(request -> "<html>Wartung</html>", null).startsWith("false: The answer of the server does not read as FinTS"), true);
 	}
 
 	/// No text of the bank and no identifier stays in an anonymous recording, wherever the bank puts it, and `save` finds
@@ -666,11 +672,22 @@ final class ProbeSelfTest {
 		}), none);
 		expect("an older version of the balance beside the new ones", risks(b -> b.balanceVersions = List.of(6, 7, 8)), none);
 
-		expect("a short range in MT940", risks(b -> b.sends = with("HIKAZS", "360", "89")), "[risk: only 89 days of transactions: HKKAZ 5]");
-		expect("a short range in CAMT", risks(b -> b.sends = with("HICAZS", "360", "30")), "[risk: only 30 days of transactions: HKCAZ 1]");
+		String noTransactions = "[risk: no transactions for an account without an IBAN: the bank offers no version of HKKAZ up to 6 and forbids the national account number]";
+		expect("transactions that always need the IBAN", risks(b -> b.kazVersions = List.of(7)), noTransactions);
+		expect("transactions only in CAMT", risks(b -> b.kazVersions = List.of()), noTransactions);
+		expect("transactions with the IBAN at a bank that allows the account number", risks(b -> {
+			b.kazVersions = List.of(7);
+			b.allowsNationalNumber = true;
+		}), none);
+		expect("an older version of the transactions beside the new one", risks(b -> b.kazVersions = List.of(5, 7)), none);
+
+		expect("a short range in MT940", risks(b -> b.sends = with("HIKAZS", "360", "89")),
+			"[risk: only 89 days of transactions: HKKAZ 5, for accounts with an IBAN but without HKCAZ, for accounts without an IBAN]");
+		expect("a short range in CAMT", risks(b -> b.sends = with("HICAZS", "360", "30")), "[risk: only 30 days of transactions: HKCAZ 1, for accounts with an IBAN]");
+		expect("0 days set no limit, as in the orders of the helper", risks(b -> b.days = "0"), none);
 		expect("a range of 90 days", risks(b -> b.sends = with("HIKAZS", "360", "90")), none);
 		expect("a short range only in the version for an account without an IBAN", risks(b -> b.sends = with("HIKAZS", "1+1+360:J:N", "1+1+60:J:N'HIKAZS:99:7:3+1+1+1+360:J:N")),
-			"[risk: only 60 days of transactions: HKKAZ 5]");
+			"[risk: only 60 days of transactions: HKKAZ 5, for accounts without an IBAN]");
 		expect("a short range of a card", risks(b -> {
 			b.cardOrders = List.of("DKKKU");
 			b.sends = with("DIKKUS", "360", "60");
