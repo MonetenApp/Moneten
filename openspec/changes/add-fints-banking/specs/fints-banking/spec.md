@@ -630,7 +630,7 @@ The app SHALL ask in a refresh for no transactions from before the first day tha
 
 ### Requirement: Keep the pending transactions of days that the bank does not offer
 
-The app SHALL keep a pending transaction from before the first day that the answer of the bank covers, also after a refresh of the full history. The answer covers no day before the first one that the order asked for, and none before the first one that the bank parameters offer.
+The app SHALL keep a pending transaction from before the first day that the answer of the bank covers, also after a refresh of the full history. The answer covers no day before the first one that the order asked for, and none before the first one that the bank parameters offer on the day of the order. When the order asks for the full history and the answer has an older booked transaction, the answer covers the days from the oldest booked transaction on.
 
 #### Scenario: Enforced refresh at a bank that offers 30 days
 
@@ -638,6 +638,19 @@ The app SHALL keep a pending transaction from before the first day that the answ
 - **WHEN** an enforced refresh delivers neither of them and no booked transaction for them
 - **THEN** the pending transaction of -500,00 € stays in the list
 - **AND** the pending transaction of -20,00 € is gone from the list
+
+#### Scenario: Full history with more days than the bank offers
+
+- **GIVEN** the bank parameters offer 30 days of transactions, and "Giro" has pending transactions of -500,00 € from 60 days ago and of -20,00 € from 40 days ago
+- **WHEN** an enforced refresh delivers neither of them, a pending transaction from 70 days ago, and booked transactions from the last 50 days, none of them for the two
+- **THEN** the pending transaction of -500,00 € stays in the list
+- **AND** the pending transaction of -20,00 € is gone from the list
+
+#### Scenario: Midnight between the order and the answer
+
+- **GIVEN** the bank parameters offer 30 days of transactions, and the last successful fetch of "Giro" was 60 days ago
+- **WHEN** the app builds the order on 22.12.2026 and the answer comes on 23.12.2026
+- **THEN** the app asks for the transactions from 22.11.2026 on, and the answer covers the days from 22.11.2026 on
 
 ### Requirement: The first refresh asks for the full history
 

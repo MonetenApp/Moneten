@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.function.BinaryOperator;
 import java.util.function.Consumer;
 
@@ -246,9 +247,16 @@ final class OrdersSelfTest {
 			expect(order + " from the first day that the bank offers", days(offering.apply("30"), account, 30), "order 30 from 30");
 			expect(order + " at a bank that offers more days", days(offering.apply("360"), account, 74), "order 74 from 74");
 			expect(order + " at a bank that offers 0 days", days(offering.apply("0"), account, 74), "order 74 from 74");
-			// hbci4java itself gives CAMT the first day that the bank offers. The other orders name no day.
-			expect(order + " for the full history covers the days that the bank offers", days(offering.apply("30"), account, null),
-				(camt ? "order 30" : "order null") + " covers 30");
+			// hbci4java itself gives CAMT the first day that the bank offers. The other orders name no day. The bookings of this
+			// bank are older than 30 days, so the answer covers more days than the bank offers. Its older pending row counts for nothing.
+			long oldest = ChronoUnit.DAYS.between(LocalDate.parse(card ? "2026-11-09" : "2026-11-03"), LocalDate.now());
+			MadeUpBank older = offering.apply("30");
+			if (camt) older.sends = (kind, text) -> text.contains("PDNG") ? text.replace("2026-11-03", "2026-10-01") : text;
+			expect(order + " for the full history covers the days from the oldest booking on", days(older, account, null),
+				(camt ? "order 30" : "order null") + " covers " + oldest);
+			expect(order + " for the full history covers the days that the bank offers without an older booking", days(offering.apply("9000"), account, null),
+				(camt ? "order 9000" : "order null") + " covers 9000");
+			expect(order + " answered after midnight covers the day that it asked for", overMidnight(offering.apply("30"), account), "order 30 from 30");
 			expect(order + " for the full history at a bank that offers 0 days", days(offering.apply("0"), account, null), camt ? "order 0 covers 0" : "order null");
 
 			MadeUpBank warning = offering.apply("30");
@@ -286,6 +294,19 @@ final class OrdersSelfTest {
 			if (transactions.get(key) != null) days += " " + key + " " + ChronoUnit.DAYS.between(LocalDate.parse(transactions.get(key).toString()), today);
 		}
 		return days;
+	}
+
+	/// `days` for a refresh from 74 days ago whose answer comes on the day after the order was built, counted from the day of
+	/// the order. The two time zones are 24 hours apart, so the day of the Mac changes whatever the time is.
+	private static String overMidnight(MadeUpBank bank, String account) throws Exception {
+		TimeZone zone = TimeZone.getDefault();
+		try {
+			TimeZone.setDefault(TimeZone.getTimeZone("Etc/GMT+12"));
+			bank.onOrder = () -> TimeZone.setDefault(TimeZone.getTimeZone("Etc/GMT-12"));
+			return days(bank, account, 74);
+		} finally {
+			TimeZone.setDefault(zone);
+		}
 	}
 
 	/// The state of the last run, whose bank parameters say for no order how many days the bank offers.

@@ -87,6 +87,8 @@ final class MadeUpBank {
 	String days = "360";
 	/// The warning that comes with each answer to an order, by the code of the order.
 	Map<String, String> warnings = Map.of();
+	/// Runs when the bank gets an order, before it answers.
+	Runnable onOrder = () -> { };
 	/// The transactions in CAMT come in parts, and this answer is not the last one.
 	boolean moreCAMT;
 	/// The user approves in the banking app: the bank offers the method 922 of HKTAN 7 and allows this many questions for the
@@ -211,6 +213,7 @@ final class MadeUpBank {
 		if (asked.stream().anyMatch(s -> ORDERS.contains(Anonymizer.Message.code(s)))) {
 			orders.add(String.join(" & ", asked.stream().filter(s -> ORDERS.contains(Anonymizer.Message.code(s)) || Anonymizer.Message.code(s).equals("HKTAN"))
 				.map(s -> Anonymizer.Message.code(s) + ":" + s.get(0).get(2) + "+" + String.join("+", s.stream().skip(1).map(f -> String.join(":", f)).toList())).toList()));
+			onOrder.run();
 			if (gone && orders.get(orders.size() - 1).contains("HKTAN")) throw new ConnectException("Connection refused");
 		}
 		for (List<List<String>> segment : asked) if (!refused(a, segment, asked)) answer(a, segment, asked, anonymous);

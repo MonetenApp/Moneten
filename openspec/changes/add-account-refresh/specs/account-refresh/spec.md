@@ -434,6 +434,46 @@ The app SHALL update a stored booked transaction of a DKB credit card with a del
 - **WHEN** a refresh from 5 March 2024 delivers booked transactions from 5 to 25 March 2024, among them -19,90 € to "Streaming Beispiel" on 10 March 2024 and none on 8 March 2024
 - **THEN** "Giro" shows both transactions
 
+### Requirement: Replace a pending transaction from before the refresh by its booking
+
+The app SHALL replace a fetched pending transaction whose day a refresh does not cover by a new booked transaction of any later day, when both have the same amount, currency, and end-to-end reference, no other counterparty, and no other stored or delivered transaction of the account has that reference. The booked transaction takes over the comment, the checkmark, the split, and a category that the user assigned by hand. An empty reference and "NOTPROVIDED" are no reference.
+
+#### Scenario: Booking 39 days later with the same reference
+
+- **GIVEN** a pending transaction of -500,00 € to "Hotel Beispiel" from 13.11.2026 with the end-to-end reference "RES-4711" and the comment "Trip"
+- **WHEN** a refresh on 23.12.2026 covers the days from 23.11.2026 on and delivers a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026 with the reference "RES-4711"
+- **THEN** the list shows one booked transaction of -500,00 € from 22.12.2026 with the comment "Trip"
+
+### Requirement: Mark a possible booking of a pending transaction from before the refresh
+
+The app SHALL keep a fetched pending transaction whose day a refresh does not cover, and mark it for review together with each new booked transaction of a later day that has the same amount and currency and no other counterparty, when the app replaced neither of them. A transaction without a counterparty fits every counterparty. A pending transaction that is already marked for review marks no other transaction.
+
+#### Scenario: Booking 39 days later without a reference
+
+- **GIVEN** "Giro" has an initial balance of 1.000,00 € and one transaction, a pending one of -500,00 € to "Hotel Beispiel" from 13.11.2026 without an end-to-end reference
+- **WHEN** a refresh on 23.12.2026 covers the days from 23.11.2026 on and delivers a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026
+- **THEN** the list shows both transactions, each marked for review
+- **AND** the computed balance of "Giro" is 500,00 €
+
+#### Scenario: Two bookings with the same reference
+
+- **GIVEN** a pending transaction of -500,00 € to "Hotel Beispiel" from 13.11.2026 with the end-to-end reference "RES-4711"
+- **WHEN** a refresh on 23.12.2026 covers the days from 23.11.2026 on and delivers two booked transactions of -500,00 € to "Hotel Beispiel" from 01.12.2026 and 22.12.2026 with the reference "RES-4711"
+- **THEN** the list shows the three transactions, each marked for review
+
+#### Scenario: Rent of the next months
+
+- **GIVEN** a pending transaction of -800,00 € to "Hausverwaltung Beispiel" from 02.11.2026 with the end-to-end reference "MIETE-11", which the bank dropped
+- **WHEN** a refresh on 23.12.2026 covers the days from 23.11.2026 on and delivers a booked transaction of -800,00 € to "Hausverwaltung Beispiel" from 01.12.2026 with the reference "MIETE-12"
+- **THEN** the list shows both transactions, each marked for review, and only the one from 01.12.2026 counts in the balance
+- **AND** a booked transaction of -800,00 € from 04.01.2027 with the reference "MIETE-01" in a later refresh has no mark for review
+
+#### Scenario: Pending transaction on a day of the refresh
+
+- **GIVEN** a pending transaction of -500,00 € to "Hotel Beispiel" from 13.11.2026
+- **WHEN** a refresh on 23.12.2026 covers the days from 01.11.2026 on and delivers only a booked transaction of -500,00 € to "Hotel Beispiel" from 22.12.2026
+- **THEN** the pending transaction is gone from the list, and the booked transaction has no mark for review
+
 ### Requirement: Do not guess between several pending transactions
 
 The app SHALL keep all rows and mark them for review when more than one pending transaction matches a booked transaction, and it SHALL not move a comment or a category in that case.
