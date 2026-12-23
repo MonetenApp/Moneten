@@ -89,6 +89,9 @@ final class MadeUpBank {
 	Map<String, String> warnings = Map.of();
 	/// Runs when the bank gets an order, before it answers.
 	Runnable onOrder = () -> { };
+	/// The return code of the answer to the end of a dialog (HKEND) in place of 0100, by the count of such answers from 1 on.
+	Map<Integer, String> ends = Map.of();
+	private int ended;
 	/// The transactions in CAMT come in parts, and this answer is not the last one.
 	boolean moreCAMT;
 	/// The user approves in the banking app: the bank offers the method 922 of HKTAN 7 and allows this many questions for the
@@ -202,12 +205,12 @@ final class MadeUpBank {
 		Anonymizer.Message outer = Anonymizer.parse(request);
 		List<List<List<String>>> asked = outer.flat();
 		boolean encrypted = asked.size() != outer.segments().size();
-		boolean anonymous = !encrypted, ends = asked.stream().anyMatch(s -> Anonymizer.Message.code(s).equals("HKEND"));
+		boolean anonymous = !encrypted, hangsUp = asked.stream().anyMatch(s -> Anonymizer.Message.code(s).equals("HKEND"));
 		String number = asked.get(0).get(4).get(0);
 		messages.add(String.join(" ", asked.stream().map(Anonymizer.Message::code).filter(c -> !c.startsWith("HN")).toList()));
 		Answer a = new Answer();
 		boolean refusesLogin = closesLogins == logins + 1 && asked.stream().anyMatch(s -> Anonymizer.Message.code(s).equals("HKVVB"));
-		if ((mode != Mode.ANSWERS || refusesAnonymous && anonymous || refusesLogin) && !ends) {
+		if ((mode != Mode.ANSWERS || refusesAnonymous && anonymous || refusesLogin) && !hangsUp) {
 			a.add("HIRMG", 2, "", "9800::Dialog abgebrochen");
 			boolean product = mode == Mode.UNKNOWN_PRODUCT;
 			a.add("HIRMS", 2, product ? "3" : "2", product ? "9078::Produkt " + PRODUCT + " nicht registriert" : "9210::Anonymer Dialog nicht unterst\u00fctzt");
@@ -215,7 +218,7 @@ final class MadeUpBank {
 		}
 		boolean closed = !closes.isEmpty() && asked.stream().anyMatch(s -> Anonymizer.Message.code(s).equals(closes));
 		if (closed) closes = "";
-		a.add("HIRMG", 2, "", closed ? "9800::Dialog abgebrochen" : ends ? "0100::Dialog beendet" : "0010::Nachricht entgegengenommen, Guten Tag Erika");
+		a.add("HIRMG", 2, "", closed ? "9800::Dialog abgebrochen" : hangsUp ? ends.getOrDefault(++ended, "0100::Dialog beendet") : "0010::Nachricht entgegengenommen, Guten Tag Erika");
 		if (asked.stream().anyMatch(s -> ORDERS.contains(Anonymizer.Message.code(s)))) {
 			orders.add(String.join(" & ", asked.stream().filter(s -> ORDERS.contains(Anonymizer.Message.code(s)) || Anonymizer.Message.code(s).equals("HKTAN"))
 				.map(s -> Anonymizer.Message.code(s) + ":" + s.get(0).get(2) + "+" + String.join("+", s.stream().skip(1).map(f -> String.join(":", f)).toList())).toList()));

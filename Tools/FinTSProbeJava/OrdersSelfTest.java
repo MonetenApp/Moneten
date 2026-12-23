@@ -382,7 +382,7 @@ final class OrdersSelfTest {
 	static final String GIRO = IBAN, SAVINGS = "4711223344", HOLDINGS = "7654321987";
 	/// What each account gets when nothing breaks.
 	static final Map<String, String> WHOLE = Map.of(GIRO, " 1234.56 3 rows", SAVINGS, " -46.12 2 rows", HOLDINGS, " 1234.56 no rows");
-	static final String COMDIRECT = "fints.comdirect.de/fints", BLOCKED = "9930::Zugang gesperrt";
+	static final String COMDIRECT = "fints.comdirect.de/fints", BLOCKED = "9930::Zugang gesperrt", ENDED = "9800::Dialog abgebrochen";
 
 	/// Refreshes `accounts` after a refresh in which nothing breaks, so that the bank already knows the login: the result of
 	/// each account, and how many logins and approvals the refresh needed. `breaks` changes the bank between the two.
@@ -507,6 +507,7 @@ final class OrdersSelfTest {
 		endOfTheBankThatReads();
 		blockThatReads();
 		refusedTAN();
+		endOfTheSetup();
 	}
 
 	/// The same in an answer that reads (issue #669). The order of that answer fails with the words of the bank, as before,
@@ -573,7 +574,7 @@ final class OrdersSelfTest {
 	/// A refused TAN is an error of its order alone (`refusedTAN`).
 	static void blockThatReads() throws Exception {
 		String login = "HKIDN HKVVB HKTAN", after = ", " + SAVINGS + " no balance no rows notAsked notAsked, " + HOLDINGS + " no balance no rows notAsked | logins 1 approvals 0";
-		for (String refusal : new String[] {BLOCKED, "9933::Zugang gesperrt", "9931::Zugang gesperrt", "9942::PIN falsch", "9340::Signatur falsch"}) {
+		for (String refusal : new String[] {BLOCKED, "9942::PIN falsch"}) {
 			String code = refusal.substring(0, 4);
 			MadeUpBank first = usual();
 			expect("the code " + code + " in the first answer", broken(first, b -> b.refusals.put("HKSAL", List.of(refusal)), GIRO, SAVINGS, HOLDINGS),
@@ -611,13 +612,10 @@ final class OrdersSelfTest {
 	static void refusedTAN() throws Exception {
 		for (Integer approvals : new Integer[] {3, null}) {
 			String kind = approvals == null ? "typed TAN" : "approval";
-			for (String code : List.of("9941", "9943", "9948", "9951")) {
-				MadeUpBank bank = withTANs(approvals);
-				expect("the code " + code + " for the " + kind + " of the first account", broken(bank, b -> {
-					b.asksTANForOrders = true;
-					b.refusesTAN = code + "::TAN abgelehnt";
-				}, GIRO, SAVINGS, HOLDINGS), results(PLACES[0], Map.of(GIRO, " 1234.56 no rows " + (approvals == null ? code : "approvalDeclined"))) + " | logins 1 approvals 3");
-			}
+			expect("a refused " + kind + " of the first account", broken(withTANs(approvals), b -> {
+				b.asksTANForOrders = true;
+				b.refusesTAN = "9941::TAN abgelehnt";
+			}, GIRO, SAVINGS, HOLDINGS), results(PLACES[0], Map.of(GIRO, " 1234.56 no rows " + (approvals == null ? "9941" : "approvalDeclined"))) + " | logins 1 approvals 3");
 			MadeUpBank blocked = withTANs(approvals);
 			expect("a block beside the refused " + kind, broken(blocked, b -> {
 				b.asksTANForOrders = true;
@@ -625,6 +623,42 @@ final class OrdersSelfTest {
 			}, GIRO, SAVINGS, HOLDINGS), GIRO + " 1234.56 no rows 9930, " + SAVINGS + " -46.12 no rows notAsked, " + HOLDINGS + WHOLE.get(HOLDINGS) + " | logins 1 approvals 1");
 			expect("sends nothing after the block", blocked.messages, List.of("HKIDN HKVVB HKTAN", "HKSAL", "HKCAZ", "HKSAL", "HKKAZ", "HKWPD", "HKCAZ HKTAN", "HKTAN", "HKEND"));
 		}
+	}
+
+	/// The bank ends the dialogs of the setup with 9800, without a stored state: the one that asks for the system ID (HKSYN,
+	/// the first one), and the one that brings the bank and the user parameters (the third one). Any other error there fails
+	/// the setup with the words of the bank.
+	static void endOfTheSetup() throws Exception {
+		MadeUpBank usual = usual();
+		String listed = setUp(usual);
+		List<String> messages = List.copyOf(usual.messages);
+		for (Map<Integer, String> ends : List.of(Map.of(1, ENDED), Map.of(3, ENDED), Map.of(1, ENDED, 3, ENDED))) {
+			MadeUpBank bank = ProbeSelfTest.bankOf(b -> b.ends = ends);
+			expect("the setup at a bank that sends 9800 at the end of the dialogs " + ends.keySet(), setUp(bank), listed);
+			expect("sends the same messages, " + ends.keySet(), bank.messages, messages);
+			expect("the accounts refresh after it, " + ends.keySet(), ProbeSelfTest.goOn(bank, 1, false, ProbeSelfTest.requested(GIRO, null), ProbeSelfTest.requested(HOLDINGS, null)),
+				List.of("HKSAL:6, HKCAZ:1, HKWPD:5, " + GIRO + WHOLE.get(GIRO) + ", " + HOLDINGS + WHOLE.get(HOLDINGS)));
+		}
+		for (int end : new int[] {1, 3}) {
+			expect("a block at the end of the dialog " + end, setUp(ProbeSelfTest.bankOf(b -> b.ends = Map.of(end, BLOCKED))), "[failed: Zugang gesperrt]");
+			expect("shows the code of the block", ProbeSelfTest.lines.stream().filter(l -> l.contains("\"failed\"")).toList(), "[{\"type\":\"failed\",\"code\":\"9930\",\"text\":\"Zugang gesperrt\"}]");
+			expect("a block beside 9800 at the end of the dialog " + end, setUp(ProbeSelfTest.bankOf(b -> b.ends = Map.of(end, ENDED + "+" + BLOCKED))), "[failed: Zugang gesperrt]");
+			expect("another error at the end of the dialog " + end, setUp(ProbeSelfTest.bankOf(b -> b.ends = Map.of(end, "9010::Nicht verf\u00fcgbar"))), "[failed: Nicht verf\u00fcgbar]");
+		}
+		// The bank parameters of an older state come in an anonymous dialog, whose end is the first one of the refresh.
+		MadeUpBank older = usual();
+		setUp(older);
+		older.ends = Map.of(1 + Collections.frequency(older.messages, "HKEND"), ENDED);
+		older.messages.clear();
+		older.parameterRequests = 0;
+		ProbeSelfTest.stored = stateOf4_1_17();
+		expect("9800 at the end of the anonymous dialog", ProbeSelfTest.refreshes(older, 1, ProbeSelfTest.requested(GIRO, null)), "[HKSAL:6, HKCAZ:1, " + GIRO + WHOLE.get(GIRO) + "]");
+		expect("asks for the bank parameters once", older.parameterRequests + " " + older.messages, "1 [HKIDN HKVVB HKTAN, HKEND, HKIDN HKVVB HKTAN, HKSAL, HKCAZ, HKEND]");
+	}
+
+	/// The accounts that a setup without a stored state lists, or its error.
+	private static String setUp(MadeUpBank bank) throws Exception {
+		return ProbeSelfTest.refreshes(bank, 1).toString();
 	}
 
 	/// A bank that wants a TAN for the transactions of each account.

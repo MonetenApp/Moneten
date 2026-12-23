@@ -1194,9 +1194,13 @@ public class FinTSHelper {
 					}
 					Inbox.check();
 				}
-				// Whether hbci4java ignores an error in the result of an order. An empty answer means yes.
+				// Whether hbci4java ignores an error at the end of a dialog or in the result of an order. An empty answer means yes.
 				case HAVE_ERROR -> {
-					if (lastOrder == null || passport instanceof Passport p && p.approvalEnd != null) set(retData, "no");
+					HBCIMsgStatus end = endStatus;
+					endStatus = null;
+					if (end != null) {
+						if (!onlyEnded(end)) set(retData, "no");
+					} else if (lastOrder == null || passport instanceof Passport p && p.approvalEnd != null) set(retData, "no");
 					else UnreadableAnswer.result(lastOrder, msg);
 				}
 				case HAVE_INST_MSG -> send(message("notice", "text", Out.withoutSecrets(msg)));
@@ -1208,6 +1212,8 @@ public class FinTSHelper {
 		public void status(HBCIPassport passport, int statusTag, Object[] o) {
 			if (statusTag == STATUS_MSG_SEND || statusTag == STATUS_MSG_RAW_RECV_ENCRYPTED) send(message("alive"));
 			if (statusTag == STATUS_DIALOG_END_DONE && passport instanceof Passport p) p.open = null;
+			if (statusTag == STATUS_MSG_CREATE) endStatus = null;
+			if (statusTag == STATUS_DIALOG_END_DONE && o != null && o.length > 0 && o[0] instanceof HBCIMsgStatus s) endStatus = s;
 			if (passport instanceof Passport p) {
 				if (statusTag == STATUS_MSG_CREATE) p.answer = null;
 				if (statusTag == STATUS_MSG_RECV) p.answer = "";
@@ -1230,6 +1236,15 @@ public class FinTSHelper {
 			withdrawApproval();
 			lastProgress = index;
 			send(message("progress", "done", index, "of", jobCount));
+		}
+
+		/// The answer to the end of a dialog, until the next message.
+		private HBCIMsgStatus endStatus;
+
+		/// Whether 9800 is the only error of an answer to the end of a dialog, which ends there anyway. hbci4java would fail the
+		/// setup of an access after it.
+		private static boolean onlyEnded(HBCIMsgStatus end) {
+			return end.getExceptions().length == 0 && errors(end.globStatus, end.segStatus).stream().allMatch(r -> "9800".equals(r.code));
 		}
 
 		/// The requests that end the dialog once the user changed the TAN method or canceled the challenge for
@@ -1838,7 +1853,10 @@ public class FinTSHelper {
 		HBCIRetVal r = relevant(errors(result.getJobStatus(), result.getGlobStatus()));
 		Map<String, Object> marked = UnreadableAnswer.error(result);
 		if (r == null) return marked != null ? marked : message("error", "text", "The bank did not answer the request.");
-		if (marked != null && marked.get("code") instanceof String code && relevant(List.of(r, new HBCIRetVal(null, null, null, code, (String) marked.get("text"), null))) != r) return marked;
+		if (marked != null && marked.get("code") instanceof String code) {
+			HBCIRetVal noted = new HBCIRetVal(null, null, null, code, (String) marked.get("text"), null);
+			if (relevant(List.of(r, noted)) == noted) return marked;
+		}
 		return message("error", "kind", kind(r.code, r.text), "code", r.code, "text", Out.withoutSecrets(r.text));
 	}
 
@@ -3063,6 +3081,8 @@ public class FinTSHelper {
 			passport.callback = callback;
 			// hbci4java asks the callback (HAVE_ERROR) before an answer that does not read ends the dialog.
 			HBCIUtils.setParam("client.errors.ignoreJobResultStoreErrors", "callback");
+			// And before an error at the end of a dialog of the setup fails it.
+			HBCIUtils.setParam("client.errors.ignoreDialogEndErrors", "callback");
 			handle = open.apply(passport);
 			loggedIn(type, command, callback, handle, passport);
 			return true;
@@ -3164,16 +3184,22 @@ public class FinTSHelper {
 		return message("failed", "text", Out.withoutSecrets(String.valueOf(e.getMessage())));
 	}
 
-	/// The exception, its causes, and the exceptions that hbci4java keeps in the status of a message.
+	/// The exception, its causes, and the exceptions that hbci4java keeps in the status of a message, each one once: an error
+	/// at the end of a dialog is in the status that it holds itself.
 	static List<Throwable> causes(Throwable e) {
-		List<Throwable> all = new ArrayList<>();
-		for (Throwable t = e; t != null && !all.contains(t); t = t.getCause()) {
+		Set<Throwable> all = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+		List<Throwable> ordered = new ArrayList<>();
+		addCauses(e, all, ordered);
+		return ordered;
+	}
+
+	private static void addCauses(Throwable e, Set<Throwable> seen, List<Throwable> all) {
+		for (Throwable t = e; t != null && seen.add(t); t = t.getCause()) {
 			all.add(t);
 			if (t instanceof ProcessException p && p.getMsgStatus() != null) {
-				for (Exception x : p.getMsgStatus().getExceptions()) all.addAll(causes(x));
+				for (Exception x : p.getMsgStatus().getExceptions()) addCauses(x, seen, all);
 			}
 		}
-		return all;
 	}
 
 	static boolean canceled(Throwable e) {

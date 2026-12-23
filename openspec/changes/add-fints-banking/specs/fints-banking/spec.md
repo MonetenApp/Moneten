@@ -1549,6 +1549,22 @@ The app SHALL send the other orders of a refresh after an answer that reads and 
 - **THEN** "Giro" shows its new balance and that the user did not approve
 - **AND** the app asks for the approval for "Savings", and "Savings" and "Depot" show their new data
 
+### Requirement: Set up an access whose bank ends a dialog with 9800
+
+The app SHALL go on with the setup of an access when the code 9800 is the only error in the answer to the end of a dialog.
+
+#### Scenario: 9800 after the login for the system ID
+
+- **GIVEN** the user adds an access that Moneten does not know yet
+- **WHEN** the bank sends the system ID, and then answers the end of that dialog with the code 9800 and the text "Dialog abgebrochen"
+- **THEN** the app lists the accounts of the login, and the first refresh gets their data
+
+#### Scenario: Block at the end of a dialog
+
+- **GIVEN** the user adds an access that Moneten does not know yet
+- **WHEN** the bank answers the end of the dialog for the system ID with the code 9930 and the text "Zugang gesperrt"
+- **THEN** the setup fails and shows that the bank blocked the access
+
 ### Requirement: Keep the part of an account that reads
 
 The app SHALL store the balance or the transactions of an account when it can read only one of the two.
