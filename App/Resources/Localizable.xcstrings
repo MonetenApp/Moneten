@@ -2625,6 +2625,17 @@
         }
       }
     },
+    "At a Sparkasse, enter “Alle Geräte”. If the bank refuses it, enter the name of the medium that the online banking shows." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geben Sie bei einer Sparkasse „Alle Geräte“ ein. Lehnt die Bank das ab, geben Sie den Namen des Mediums ein, den das Online-Banking zeigt."
+          }
+        }
+      }
+    },
     "Auto-create categories" : {
       "localizations" : {
         "de" : {

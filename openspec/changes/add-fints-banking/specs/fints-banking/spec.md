@@ -1197,6 +1197,21 @@ The app SHALL ask for the name of the apoTAN device in a text field that may sta
 - **WHEN** the dialog opens
 - **THEN** the dialog asks for the name of the TAN medium, and "Continue" stays disabled while the field is empty
 
+### Requirement: Name of the TAN medium at a savings bank
+
+The app SHALL say in the dialog for the TAN medium that the user enters "Alle Geräte" when a bank on the FinTS servers of the savings banks lists no TAN media.
+
+#### Scenario: Savings bank without a list
+
+- **GIVEN** a Sparkasse with the FinTS address "https://banking-hs6.s-fints-pt-hs.de/fints30"
+- **WHEN** the bank asks for a TAN medium and lists none
+- **THEN** the dialog says "At a Sparkasse, enter “Alle Geräte”. If the bank refuses it, enter the name of the medium that the online banking shows."
+
+#### Scenario: Savings bank with a list
+
+- **WHEN** the same bank lists the TAN medium "Handy"
+- **THEN** the dialog does not name "Alle Geräte"
+
 ### Requirement: Fetch a credit card through its card statement
 
 The app SHALL fetch the transactions and the balance of a credit card from its card statement when the bank allows the card statement for the card and no transaction list.

@@ -84,6 +84,23 @@ struct SavingsBankTests {
 		#expect(Self.direkt.loginHint == nil)
 	}
 
+	@Test("The dialog for the TAN medium names \"Alle Geräte\" when a savings bank lists no TAN media, and only then", arguments: [
+		("https://banking-hs6.s-fints-pt-hs.de/fints30", "[]",
+			"At a Sparkasse, enter “Alle Geräte”. If the bank refuses it, enter the name of the medium that the online banking shows."),
+		("https://banking-hs6.s-fints-pt-hs.de/fints30", #"["Handy"]"#, nil),
+		("https://fints.musterbank.example/fints", "[]", nil),
+		("https://fints.apobank.de/FinTs30PinTanHttpGate", "[]", nil),
+	] as [(String, String, String?)])
+	func tanMediumNote(server: String, media: String, note: String?) throws {
+		let line = #"{"type":"ask","id":1,"kind":"tanMedium","purpose":"login","media":\#(media)}"#
+		guard case let .ask(_, ask) = try JSONDecoder().decode(HelperMessage.self, from: Data(line.utf8)),
+			case let .secondFactor(request) = try ask.request(server: URL(string: server)) else {
+			Issue.record("no request")
+			return
+		}
+		#expect(request.note == note)
+	}
+
 	@Test("An IBAN with the Bankleitzahl of Frankfurter Sparkasse names the Bankleitzahl of 1822direkt, and a Bankleitzahl does not")
 	func note1822direkt() async {
 		let lookup = BankLookup { BankDirectory([Self.frankfurt, Self.direkt, Self.musterbank]) }
