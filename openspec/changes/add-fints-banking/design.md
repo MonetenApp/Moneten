@@ -100,6 +100,8 @@ Some servers fail the TLS handshake now and then with "Tag mismatch" (#662). `Co
 
 hbci4java reads each answer as ISO 8859-1, as FinTS defines it. `Utf8Name` reads the name of an MT940 row as UTF-8 only when every character outside ASCII is part of a letter from "À" to "ſ" in UTF-8. The purpose stays as it came, because it is part of the identity of a stored transaction, so a change would store the transactions of the last days twice.
 
+A booked row that the app stored before keeps its "MÃ¼ller", because a refresh that finds the row again changes no name. Without an IBAN, the name is the counterparty, so the pending row "MÃ¼ller" and its booking "Müller" would be two payments. `PendingMatch` in `Domain` therefore reads the name of both rows through the same rule (`TextFolding.rereadAsUTF8`) before it compares them. This covers the booking of a pending row, a booking from before the refresh, and a moved booking. It changes no stored name by itself: a row takes the new name with its booking. The rules and the search read the name as it is.
+
 ### An answer that does not read
 
 hbci4java sends one order in each message and ends the loop over the orders as soon as the status of a message holds an error (`HBCIDialog.doJobs`). So one answer that it cannot read lost the orders of every later account, and the second part of an MT940 statement of an earlier one (#658). The dialog itself is still good, so the helper notes the error at the order (`Tools/FinTSHelper/UnreadableAnswer.java`), clears it, and the dialog goes on. This needs no second login, no second approval, and no copy of `HBCIDialog`. An answer can fail in two places:

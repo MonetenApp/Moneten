@@ -17,6 +17,28 @@ public enum TextFolding {
 		return s
 	}
 
+	/// A name as the bank meant it: "Müller" for the "MÃ¼ller" that the app stored before the FinTS helper read such a name as
+	/// UTF-8 (#662). The rule is the one of `Utf8Name` in `Tools/FinTSHelper`: a name changes only when every character outside
+	/// ASCII is part of a letter from "À" to "ſ" in UTF-8. Only a comparison of counterparties reads a name through this, and
+	/// before `fold`, which changes these characters.
+	static func rereadAsUTF8(_ name: String) -> String {
+		if name.utf8.allSatisfy({ $0 < 0x80 }) { return name }
+		var result = String.UnicodeScalarView()
+		var lead: UInt32?
+		for scalar in name.unicodeScalars {
+			switch (lead, scalar.value) {
+			case (nil, 0..<0x80): result.append(scalar)
+			case (nil, 0xC3...0xC5): lead = scalar.value
+			case let (first?, 0x80...0xBF):
+				guard let letter = Unicode.Scalar((first & 0x1F) << 6 | scalar.value & 0x3F) else { return name }
+				result.append(letter)
+				lead = nil
+			default: return name
+			}
+		}
+		return lead == nil ? String(result) : name
+	}
+
 	/// The folded words of a text, split at white space.
 	public static func words(_ text: String) -> [Substring] {
 		fold(text).split(whereSeparator: { $0.isWhitespace })

@@ -1020,6 +1020,22 @@ The app SHALL show the letters of a name that the bank sent in UTF-8 in an MT940
 - **WHEN** an MT940 statement holds the name "SÃO PAULO" in ISO 8859-1
 - **THEN** the transaction shows the name "SÃO PAULO"
 
+### Requirement: Counterparty of a transaction with a misread name
+
+The app SHALL treat a stored name that holds letters in UTF-8 as ISO 8859-1 characters and the same name with these letters as one counterparty when it looks for the stored version of a delivered transaction.
+
+#### Scenario: Booking of a pending transaction with a misread name
+
+- **GIVEN** a stored pending transaction of 3 November 2026 with the name "MÃ¼ller GmbH", the amount -500,00 €, the comment "Kitchen", and no IBAN
+- **WHEN** a refresh delivers a booking of 5 November 2026 with the name "Müller GmbH" and the amount -500,00 €
+- **THEN** the account holds one transaction with the name "Müller GmbH" and the comment "Kitchen"
+
+#### Scenario: Another name
+
+- **GIVEN** a stored pending transaction of 3 November 2026 with the name "MÃ¶ller GmbH", the amount -500,00 €, and no IBAN
+- **WHEN** a refresh delivers a booking of 5 November 2026 with the name "Müller GmbH" and the amount -500,00 €
+- **THEN** the booking is a new transaction
+
 ### Requirement: Split the structured purpose into fields
 
 The app SHALL take the counterparty name, the counterparty IBAN and BIC, the booking text, the end-to-end reference, the mandate reference, the creditor ID, and the purpose text from a transaction as separate fields, also when an MT940 statement delivers them as tagged text inside the purpose.
