@@ -1621,6 +1621,11 @@ The app SHALL store nothing of an answer that it cannot read, and say on the acc
 - **THEN** "Giro" keeps its 12 transactions, gets none of the 3, and shows "Moneten could not read the answer of the bank."
 - **AND** the next refresh asks for the transactions since the refresh of 09.11.2026 again
 
+#### Scenario: Transaction without a mark of debit or credit
+
+- **WHEN** the CAMT document of "Giro" has 3 transactions, and the last one says neither that it is a debit nor that it is a credit
+- **THEN** "Giro" gets none of the 3 and shows "Moneten could not read the answer of the bank."
+
 #### Scenario: Transaction with an amount of zero
 
 - **WHEN** the CAMT document of "Giro" has 3 transactions, and the amount of the last one is "0.00"

@@ -1,6 +1,7 @@
 // Amounts that are not a number (issue #666), in each answer from which the app stores an amount: the part of the account
 // with such an amount fails, and the rest of the refresh stays. Beside each one stands a true zero, which banks send and
-// which stays. ProbeSelfTest runs them, and no message leaves the process.
+// which stays. A CAMT row without a mark of debit or credit fails in the same way. ProbeSelfTest runs
+// them, and no message leaves the process.
 
 import java.util.Arrays;
 import java.util.List;
