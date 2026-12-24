@@ -420,6 +420,34 @@ The app SHALL recognize two transactions as the same one when one has no purpose
 - **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with the booking text "Sammelauftrag" and the purpose "Miete November"
 - **THEN** the app adds the transaction
 
+### Requirement: Recognize a booking text whose SEPA tags one source reads
+
+The app SHALL recognize two transactions as the same one when one has no purpose and no end-to-end reference, and the other has exactly those that the SEPA tags of its booking text give. Both have the same booking date, amount, currency, and booking text, and neither has a counterparty. The purpose is the text after `SVWZ+` up to the next tag, or else the reference. The reference is the text after `EREF+`.
+
+#### Scenario: Purpose and reference from the tags
+
+- **GIVEN** an imported transaction of -300,00 € on 4 November 2026 with the booking text "EREF+RE-2026-7 SVWZ+Miete November" and no purpose, counterparty, or end-to-end reference
+- **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with that booking text, the purpose "Miete November", and the end-to-end reference "RE-2026-7"
+- **THEN** the app adds no transaction
+
+#### Scenario: Import after the refresh
+
+- **GIVEN** a transaction of -300,00 € on 4 November 2026 that the bank delivered with the booking text "EREF+RE-2026-7 SVWZ+Miete November", the purpose "Miete November", and the end-to-end reference "RE-2026-7"
+- **WHEN** a file brings a transaction of -300,00 € on 4 November 2026 with that booking text and no purpose, counterparty, or end-to-end reference
+- **THEN** the app adds no transaction
+
+#### Scenario: Tags without a reference
+
+- **GIVEN** an imported transaction of -300,00 € on 4 November 2026 with the booking text "EREF+NOTPROVIDED SVWZ+Rechnung 1001 IBAN+DE02120300000000202051" and no purpose, counterparty, or end-to-end reference
+- **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with that booking text, the purpose "Rechnung 1001", and no end-to-end reference
+- **THEN** the app adds no transaction
+
+#### Scenario: Tags with another purpose
+
+- **GIVEN** an imported transaction of -300,00 € on 4 November 2026 with the booking text "EREF+RE-2026-7 SVWZ+Miete November" and no purpose, counterparty, or end-to-end reference
+- **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with the booking text "EREF+RE-2026-7 SVWZ+Miete Dezember", the purpose "Miete Dezember", and the end-to-end reference "RE-2026-7"
+- **THEN** the app adds the transaction
+
 ### Requirement: Update a transaction that the source changed
 
 The app SHALL update the stored transaction when a source that gives IDs delivers a known ID with changed details, and keep the category, the comment, and the checkmark of the user.
@@ -832,6 +860,18 @@ The app SHALL not add a transaction again that the user deleted, when a later re
 
 - **GIVEN** the user deleted an imported transaction of -5,00 € on 4 November 2026 with the name "Shop A" and no purpose, IBAN, or end-to-end reference
 - **WHEN** the bank delivers a transaction of -5,00 € on 4 November 2026 with "Entgelt" as the booking text and as the purpose
+- **THEN** the app adds the transaction
+
+#### Scenario: Deleted transaction whose booking text has SEPA tags
+
+- **GIVEN** a file and a refresh both brought a transaction of -300,00 € on 4 November 2026 with the booking text "EREF+RE-2026-7 SVWZ+Miete November", and the user deleted it
+- **WHEN** the bank delivers that transaction again with the purpose "Miete November" and the end-to-end reference "RE-2026-7"
+- **THEN** the transaction does not return to the list
+
+#### Scenario: Deleted transaction that only a file brought
+
+- **GIVEN** the user deleted an imported transaction of -300,00 € on 4 November 2026 with the booking text "Entgelt" and no purpose, counterparty, or end-to-end reference, which no refresh had delivered
+- **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with the booking text "SVWZ+Miete November" and the purpose "Miete November"
 - **THEN** the app adds the transaction
 
 ### Requirement: Mark new transactions

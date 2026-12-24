@@ -869,7 +869,8 @@ struct FinTSConnectorTests {
 		let creditCard = AccountRequest(accountID: UUID(), name: "Visa", remoteID: "1234567890123456", since: Day(year: 2026, month: 10, day: 1), currency: "EUR")
 		let undated = AccountRequest(accountID: UUID(), name: "Undated", remoteID: "1234567899", currency: "EUR")
 		let batch = AccountRequest(accountID: UUID(), name: "Batch", remoteID: "1234567898", currency: "EUR")
-		let report = try await refresh("read cmd; cat '\(lines.path)'", accounts: [Self.giro, Self.savings, card, creditCard, undated, batch] + depots)
+		let tagged = AccountRequest(accountID: UUID(), name: "Tagged", remoteID: "1234567897", currency: "EUR")
+		let report = try await refresh("read cmd; cat '\(lines.path)'", accounts: [Self.giro, Self.savings, card, creditCard, undated, batch, tagged] + depots)
 
 		guard case let .fetched(depot) = report.outcomes[depots[0].accountID] else { Issue.record("depot not fetched"); return }
 		#expect(depot.balance == Money(minorUnits: 2_451_837, currency: "EUR"))
@@ -1050,6 +1051,29 @@ struct FinTSConnectorTests {
 			ledger.apply(reconcile(delivery, into: giro, stored: ledger.transactions(ofAccount: giro.id), deleted: [], rules: Categorizer(ledger: ledger), now: Date()))
 		}
 		#expect(ledger.transactions(ofAccount: giro.id).map(\.amountMinor) == [-30_000])
+	}
+
+	@Test("A booking without details whose text has SEPA tags is one row from a file and from a refresh, in either order", arguments: [false, true])
+	func taggedBookingFromFileAndRefresh(fileFirst: Bool) async throws {
+		// The rows that the helper reads out of the same texts, as `taggedCamt` of its self-test writes them.
+		let lines = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "helper-lines.jsonl")
+		let account = AccountRequest(accountID: UUID(), name: "Giro", remoteID: "1234567897", currency: "EUR")
+		let report = try await refresh("read cmd; grep 1234567897 '\(lines.path)'", accounts: [account])
+		guard case let .fetched(result) = report.outcomes[account.accountID] else { Issue.record("not fetched"); return }
+		let fetched = try #require(result.transactions).rows
+		let entries = fetched.map { t in
+			"<Ntry><Amt Ccy=\"EUR\">\(t.amountMinor.magnitude / 100).00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>\(t.bookingDate)</Dt></BookgDt><AddtlNtryInf>\(t.bookingText ?? "")</AddtlNtryInf></Ntry>"
+		}
+		let file = try TransactionFileImporter.parse(Data("""
+			<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>\(entries.joined())</Stmt></BkToCstmrStmt></Document>
+			""".utf8), currency: "EUR").transactions
+		#expect(file.count == 9 && file.allSatisfy { $0.purpose.isEmpty && $0.endToEndReference == nil })
+		let giro = Account(id: account.accountID, position: 0, name: "Giro", kind: .giro, source: .bank)
+		var ledger = Ledger(accounts: [giro])
+		for delivery in fileFirst ? [Delivery.file(file), .refresh(result)] : [.refresh(result), .file(file)] {
+			ledger.apply(reconcile(delivery, into: giro, stored: ledger.transactions(ofAccount: giro.id), deleted: [], rules: Categorizer(ledger: ledger), now: Date()))
+		}
+		#expect(ledger.transactions(ofAccount: giro.id).map(\.amountMinor).sorted(by: >) == (1...9).map { -100 * $0 })
 	}
 
 	@Test("A row without a currency gets the currency of the account")
