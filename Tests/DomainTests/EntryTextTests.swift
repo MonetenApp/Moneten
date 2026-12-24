@@ -31,14 +31,17 @@ extension ReconcileTests {
 		func bank() -> Delivery { refresh([entry("Sammelauftrag", pending: pending)]) }
 		func file() -> Delivery { .file([entry("", pending: pending)]) }
 		let first = history(after: [fileFirst ? file() : bank()])
-		let rows = history(first, after: [fileFirst ? bank() : file()])
+		var rows = history(first, after: [fileFirst ? bank() : file()])
 		#expect(rows.map(\.id) == first.map(\.id))
 		#expect(rows.map(\.amountMinor) == [-30_000])
 		#expect(rows.map(\.isPending) == [pending])
 		for round in 1...2 {
 			expectNoChange(bank(), stored: rows, "refresh \(round)")
+			rows = history(rows, after: [bank()])
 			expectNoChange(file(), stored: rows, "import \(round)")
+			rows = history(rows, after: [file()])
 		}
+		#expect(rows.map(\.id) == first.map(\.id))
 	}
 
 	@Test("An entry without details is one row next to a pending transaction, with other case and spacing, and after an edit of the purpose")
