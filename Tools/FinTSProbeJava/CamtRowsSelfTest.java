@@ -1,6 +1,6 @@
 // CAMT rows that hbci4java leaves out or gives no day: an entry whose details hold no transaction (issue #688), and a
-// pending entry without a booking date and without a value date (issue #684). ProbeSelfTest runs them, and no message leaves
-// the process.
+// pending entry without a booking date and without a value date (issue #684), and an entry whose day comes with a time (issue
+// #697). ProbeSelfTest runs them, and no message leaves the process.
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -21,6 +21,7 @@ final class CamtRowsSelfTest {
 		unreadParts();
 		pendingWithoutADay();
 		otherRowsWithoutADay();
+		daysWithATime();
 	}
 
 	private static void expect(String name, Object actual, Object expected) {
@@ -70,7 +71,7 @@ final class CamtRowsSelfTest {
 		String text = new String("Sammelauftrag 3 Posten\n  M\u00fcller &amp; S\u00f6hne".getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
 		rows(with("BOOK", entry("BOOK", BATCH).replace("Sammelauftrag", text)));
 		expect("a long text of such an entry is whole", OrdersSelfTest.rows("bookingText").toString(), "[Gutschrift, Sammelauftrag 3 Posten\n  M\u00fcller & S\u00f6hne, Gutschrift, Gutschrift]");
-		String latin = FinTSHelper.CamtJob.withTransactions("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>" + entry("BOOK", BATCH).replace("Sammelauftrag", "M\u00fcller"));
+		String latin = FinTSHelper.CamtJob.prepared("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>" + entry("BOOK", BATCH).replace("Sammelauftrag", "M\u00fcller"));
 		expect("the text of a document in ISO 8859-1", FinTSHelper.path(FinTSHelper.xml(latin).getDocumentElement(), "AddtlNtryInf").getTextContent(), "M\u00fcller");
 		rows(with("BOOK", entry("BOOK", "<AmtDtls><InstdAmt><Amt Ccy=\"USD\">330.00</Amt></InstdAmt></AmtDtls>" + BATCH)));
 		expect("the original amount of such an entry", OrdersSelfTest.rows("originalAmount"), "[null, 330.00, null, null]");
@@ -134,7 +135,46 @@ final class CamtRowsSelfTest {
 	/// A booked row needs a date of the bank. A date that hbci4java does not read is no missing one.
 	private static void otherRowsWithoutADay() throws Exception {
 		expect("a booked row without a date", OrdersSelfTest.broken(OrdersSelfTest.usual(), dated("BOOK", ""), GIRO), UNREAD);
-		for (String days : List.of("<BookgDt><DtTm>2026-11-03T10:15:59+01:00</DtTm></BookgDt>", "<ValDt><Dt>03.11.2026</Dt></ValDt>"))
+		for (String days : List.of("<BookgDt><DtTm>03.11.2026 10:15</DtTm></BookgDt>", "<BookgDt><DtTm>2026-02-30T10:15:59</DtTm></BookgDt>", "<ValDt><Dt>03.11.2026</Dt></ValDt>"))
 			expect("a pending row with the date " + days, OrdersSelfTest.broken(OrdersSelfTest.usual(), dated("PDNG", days), GIRO), UNREAD);
+	}
+
+	/// The booking date and the value date of an entry are two days, so that neither can stand in for the other.
+	private static String dates(String booking, String value) {
+		return "<BookgDt>" + booking + "</BookgDt><ValDt>" + value + "</ValDt>";
+	}
+
+	/// A day with a time gives the row that the day alone gives, whatever the time and its zone are.
+	private static void daysWithATime() throws Exception {
+		String booking = "<Dt>2026-11-04</Dt>", value = "<Dt>2026-11-05</Dt>";
+		for (String status : List.of("BOOK", "PDNG")) {
+			List<Object> usual = rows(dated(status, dates(booking, value)));
+			expect("the days of the rows (" + status + ")", OrdersSelfTest.rows("booked") + " " + OrdersSelfTest.rows("value"), status.equals("BOOK")
+				? "[2026-11-04, 2026-11-04, 2026-11-03] [2026-11-05, 2026-11-05, 2026-11-03]" : "[2026-11-03, 2026-11-03, 2026-11-04] [2026-11-03, 2026-11-03, 2026-11-05]");
+			String timedBooking = "<DtTm>2026-11-04T23:59:59Z</DtTm>", timedValue = "<DtTm>\n2026-11-05T00:00:00+14:00 </DtTm>";
+			for (String days : List.of(dates(timedBooking, value), dates(booking, timedValue), dates(timedBooking, timedValue)))
+				expect("the rows (" + status + ") with " + days, rows(dated(status, days)), usual);
+			String only = "<DtTm>2026-11-04T23:59:59Z</DtTm>";
+			expect("the rows (" + status + ") with a booking date alone", rows(dated(status, "<BookgDt>" + only + "</BookgDt>")), rows(dated(status, "<BookgDt>" + booking + "</BookgDt>")));
+			expect("the rows (" + status + ") with a value date alone", rows(dated(status, "<ValDt>" + only + "</ValDt>")), rows(dated(status, "<ValDt>" + booking + "</ValDt>")));
+		}
+		for (int version = 1; version <= 9; version++) {
+			String format = "camt.052.001.0" + version, root = version == 1 ? "BkToCstmrAcctRptV01" : "BkToCstmrAcctRpt";
+			var dated = dated("BOOK", dates("<DtTm>2026-11-04T10:15:59+01:00</DtTm>", "<DtTm>2026-11-05T00:00:00+01:00</DtTm>"));
+			rows(dated.andThen(b -> {
+				var sends = b.sends;
+				b.sends = (code, fields) -> code.equals("text") ? sends.apply(code, fields).replace("camt.052.001.08", format).replace("BkToCstmrAcctRpt", root) : fields;
+			}));
+			expect("the days with a time in " + format, OrdersSelfTest.rows("booked").toString(), "[2026-11-04, 2026-11-04, 2026-11-03]");
+		}
+		for (String time : List.of("T00:00:00", "T23:59:59.999", "T00:00:00Z", "T23:59:59Z", "T00:00:00+14:00", "T23:59:59-12:00"))
+			expect("the day with the time " + time, FinTSHelper.CamtJob.prepared("<Ntry>" + dates("<DtTm>2026-11-04" + time + "</DtTm>", "<Dt>2026-11-05</Dt>") + "</Ntry>")
+				.contains(dates("<Dt>2026-11-04</Dt>", "<Dt>2026-11-05</Dt>")), true);
+		String both = "<Ntry>" + dates("<Dt>2026-11-04</Dt><DtTm>2026-11-06T10:15:59</DtTm>", "<Dt>2026-11-05</Dt>") + "</Ntry>";
+		expect("a day beside another one with a time stays as the bank sent it", FinTSHelper.CamtJob.prepared(both) == both, true);
+		String prefixed = "<c:Ntry xmlns:c=\"urn:example\"><c:BookgDt><c:DtTm>2026-11-04T10:15:59</c:DtTm></c:BookgDt></c:Ntry>";
+		expect("a day with a time in a document with a prefix", FinTSHelper.CamtJob.prepared(prefixed).contains("<c:BookgDt><c:Dt>2026-11-04</c:Dt></c:BookgDt>"), true);
+		String plain = entry("BOOK", "<NtryDtls>" + transaction("100", "Stadtwerke Musterstadt") + "</NtryDtls>");
+		expect("a document with days alone stays as the bank sent it", FinTSHelper.CamtJob.prepared(plain) == plain, true);
 	}
 }
