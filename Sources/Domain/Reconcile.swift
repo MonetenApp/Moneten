@@ -615,10 +615,12 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 			return (entry.element, rank)
 		})
 	}
+	// The order of a `Set` changes with each launch, so every sort of one ends at the index, which no two entries share.
+	func stableKey(_ ts: [Transaction], _ i: Int) -> (Day, Date, String, Int) {
+		(ts[i].sourceBookingDate, ts[i].createdAt, ts[i].id.uuidString, i)
+	}
 	func positions(_ ts: [Transaction], indices: Set<Int>) -> [Int: Int] {
-		let keys = Dictionary(uniqueKeysWithValues: indices.map { i in
-			(i, (ts[i].sourceBookingDate, ts[i].createdAt, ts[i].id.uuidString))
-		})
+		let keys = Dictionary(uniqueKeysWithValues: indices.map { ($0, stableKey(ts, $0)) })
 		let sorted = indices.sorted { keys[$0]! < keys[$1]! }
 		return ranks(sorted, count: ts.count) { i, j in
 			let key = keys[j]!
@@ -650,11 +652,13 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		return (identity, fields)
 	}
 	let deadKeys = Dictionary(uniqueKeysWithValues: deadCandidates.map { ($0, deadKey(deleted[$0])) })
-	let deadOrder: [Int] = deadCandidates.sorted { (left: Int, right: Int) -> Bool in
-		let lhs: DeadKey = deadKeys[left]!
-		let rhs: DeadKey = deadKeys[right]!
-		return lhs.0 == rhs.0 ? lhs.1 < rhs.1 : lhs.0 < rhs.0
+	func deadPrecedes(_ left: Int, _ right: Int) -> Bool {
+		let lhs: DeadKey = deadKeys[left] ?? deadKey(deleted[left])
+		let rhs: DeadKey = deadKeys[right] ?? deadKey(deleted[right])
+		if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
+		return lhs.1 == rhs.1 ? left < right : lhs.1 < rhs.1
 	}
+	let deadOrder: [Int] = deadCandidates.sorted(by: deadPrecedes)
 	let deadPositions = ranks(deadOrder, count: deleted.count) { i, j in
 		if deleted[i].bookingDate != deleted[j].bookingDate { return deleted[i].bookingDate < deleted[j].bookingDate }
 		let lhs = deadKeys[i] ?? deadKey(deleted[i])
@@ -667,6 +671,16 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		case let .deleted(k): legacy ? stored.count + k : deadPositions[k]!
 		}
 	}
+	/// Whether the stable position of a stored or deleted row comes first. A legacy position is an index and any other one a
+	/// rank, so two rows can have the same number, and then this decides.
+	func precedes(_ left: Slot, _ right: Slot) -> Bool {
+		switch (left, right) {
+		case let (.live(i), .live(j)): stableKey(stored, i) < stableKey(stored, j)
+		case let (.deleted(i), .deleted(j)): deadPrecedes(i, j)
+		case (.live, .deleted): true
+		case (.deleted, .live): false
+		}
+	}
 	candidates.sort { (left: Candidate, right: Candidate) -> Bool in
 		let leftHistory: Int = left.historical * 2 + left.identityTombstone
 		let rightHistory: Int = right.historical * 2 + right.identityTombstone
@@ -676,7 +690,7 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		let rightStored: Int = position(right.slot, legacy: right.legacy)
 		let lhs: (Int, Int, Int, Int, Int, Int) = (left.priority.rawValue, leftHistory, left.fit, left.distance, leftDelivered, leftStored)
 		let rhs: (Int, Int, Int, Int, Int, Int) = (right.priority.rawValue, rightHistory, right.fit, right.distance, rightDelivered, rightStored)
-		return lhs < rhs
+		return lhs == rhs ? precedes(left.slot, right.slot) : lhs < rhs
 	}
 	var result = [Partner?](repeating: nil, count: rows.count)
 	var taken = Set<Slot>()
