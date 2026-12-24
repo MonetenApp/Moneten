@@ -659,7 +659,7 @@ The app SHALL assign the category from a category column to each imported transa
 #### Scenario: Skipped rows and failed storage leave no new categories
 
 - **GIVEN** rows whose category cells name new categories
-- **WHEN** every row is skipped as already imported
+- **WHEN** every row is skipped as already imported, and no stored transaction takes its category
 - **THEN** the result reports 0 new categories and no new category remains
 - **AND** a failed transaction merge leaves no new category or transaction from that file
 
@@ -814,7 +814,7 @@ The app SHALL pair each free delivered pending transaction with at most one free
 
 ### Requirement: Pending file transactions already stored
 
-The app SHALL skip a pending file transaction when one free stored pending row fits PendingMatch within seven days. Conflicting explicit identities never pair. The closest day wins; tied candidates use stable delivered booking day, creation time and UUID, then stored position. Each stored row absorbs one file row. Stored bank fields and fetched status stay. A relaxed file match fills empty user fields; identified repeats preserve cleared fields.
+The app SHALL skip a pending file transaction when one free stored pending row fits PendingMatch within seven days. Conflicting explicit identities never pair. The closest day wins; tied candidates use stable delivered booking day, creation time and UUID, then stored position. Each stored row absorbs one file row. Stored bank fields and fetched status stay. "Fields of an import for a stored transaction" states what the stored row takes.
 
 #### Scenario: The bank pending rent is one day earlier
 
@@ -862,8 +862,8 @@ The app SHALL skip a pending file transaction when one free stored pending row f
 
 - **GIVEN** the file transaction from "The bank reported the scheduled rent before the import" has the comment "Shared rent", the category "Housing" assigned by hand, and a checkmark
 - **WHEN** the import skips that transaction in favor of the stored pending transaction
-- **THEN** the stored transaction takes the comment when its own comment is empty, the category when it is uncategorized, and the checkmark when it is unchecked
-- **AND** an existing comment "Bank note", category "Bills", or checkmark stays
+- **THEN** the stored transaction takes the comment, the category, and the checkmark
+- **AND** when it already has the comment "Bank note", the category "Bills" assigned by hand, and a checkmark, the comment is "Bank note" and, on the next line, "Shared rent", and the rest stays
 
 ### Requirement: Order-independent pending pairing
 
@@ -963,7 +963,7 @@ Booked rows without file identity keep the existing booked-only rule.
 
 #### Scenario: An agreeing identity preserves cleared user fields
 
-- **GIVEN** a pending bank rent with reference "RENT-A", purpose "BANK", and cleared comment, category and checkmark
+- **GIVEN** a pending bank rent with reference "RENT-A" and purpose "BANK" that took its comment, category and checkmark from a file, and the user cleared all three
 - **WHEN** the file repeats "RENT-A" with purpose "Miete Dezember", comment "Shared rent", category "Housing" and a checkmark
 - **THEN** the stored comment, category and checkmark stay cleared
 
@@ -1116,6 +1116,86 @@ The app SHALL keep the checkmark of the imported row, and its category when the 
 - **WHEN** the same migration runs
 - **THEN** the booked transaction has a checkmark and the category "Family"
 
+### Requirement: Fields of an import for a stored transaction
+
+The app SHALL give a stored transaction the comment, the checkmark, and the category that only the imported row of a file or a migration has. Two comments join as in "Comment of an imported booking". A category that the user assigned by hand in the app stays, and one that a rule assigned gives way. The same category from a file leaves the transaction to the rules. A checkmark ends no review, and a pending transaction under review takes none.
+
+#### Scenario: The bank came first
+
+- **GIVEN** a refresh on 22.12.2026 stored a booked transaction of -500,00 € to "Hotel Beispiel" without a comment, which a rule put into "Travel"
+- **WHEN** the user imports on 23.12.2026 a file with the same transaction, the comment "Tax 2026", and the category "Work"
+- **THEN** the account still has one transaction of -500,00 €, with the comment "Tax 2026" and the category "Work"
+- **AND** the message counts it as already existing
+
+#### Scenario: Comment and category of the user
+
+- **GIVEN** the user gave the stored transaction of the scenario "The bank came first" the comment "Trip" and put it into "Family" by hand
+- **WHEN** the user imports the same file
+- **THEN** the transaction has the comment "Trip" and, on the next line, "Tax 2026", and stays in "Family"
+
+#### Scenario: A refresh after the import
+
+- **GIVEN** the import of the scenario "The bank came first"
+- **WHEN** a refresh delivers the transaction again
+- **THEN** the transaction keeps the comment "Tax 2026" and the category "Work"
+
+#### Scenario: The file has the category of the rule
+
+- **GIVEN** a rule put a fetched transaction of -500,00 € to "Hotel Beispiel" into "Travel"
+- **WHEN** the user imports a file that has the transaction in "Travel", and later changes the rule so that it puts "Hotel" into "Work"
+- **THEN** the transaction moves to "Work"
+
+#### Scenario: Checkmark for a booked transaction under review
+
+- **GIVEN** a booked transaction of -500,00 € to "Hotel Beispiel" that is marked for review
+- **WHEN** a migration brings it with a checkmark
+- **THEN** the transaction has the checkmark and stays marked for review
+
+#### Scenario: Checkmark for a transaction under review
+
+- **GIVEN** a pending transaction of -800,00 € to "Vermieter A" that is marked for review
+- **WHEN** a migration brings the same pending transaction with a checkmark
+- **THEN** the transaction gets no checkmark, so the next refresh does not remove it
+
+### Requirement: Each field from an import only once
+
+The app SHALL take each of the comment, the checkmark, and the category of a transaction from an import only once. After that, a file or a migration that brings the same transaction again leaves the field as the user has it. The exception is a comment that comes with the booking of a pending transaction, which joins a comment that is not empty.
+
+#### Scenario: Cleared after the first import
+
+- **GIVEN** a file gave a fetched transaction of -500,00 € to "Hotel Beispiel" the comment "Tax 2026" and the category "Work"
+- **AND** the user clears the comment and removes the category
+- **WHEN** the user imports the file again
+- **THEN** the transaction has no comment and no category
+
+#### Scenario: Two imports with different fields
+
+- **GIVEN** a file gave a fetched transaction of -500,00 € to "Hotel Beispiel" the category "Work" and no comment
+- **WHEN** a migration brings the same transaction with the comment "Tax 2026", a checkmark, and the category "Travel"
+- **THEN** the transaction has the comment "Tax 2026", a checkmark, and the category "Work"
+
+#### Scenario: Cleared before the booking
+
+- **GIVEN** a file gave a fetched pending transaction of -500,00 € to "Hotel Beispiel" the comment "Tax 2026", and the user cleared it
+- **WHEN** a file brings the booking with the comment "Tax 2026"
+- **THEN** the booked transaction has no comment
+
+### Requirement: Transactions of an earlier version of the app
+
+The app SHALL treat the comment, the checkmark, and the category of a transaction from an earlier version as taken when a file or a migration brought the transaction or left its identifier on it. The same holds for a transaction with an identifier of its bank in an account that the migration created, or that has a transaction with an identifier of the migration. Every other transaction can still take each field once.
+
+#### Scenario: Update of the app
+
+- **GIVEN** an earlier version migrated a transaction with the comment "Lunch", which the user cleared, and stored another transaction only through a refresh
+- **WHEN** the migration runs again after the update of the app and brings "Lunch" for the first and "Tax 2026" for the second
+- **THEN** the first transaction has no comment, and the second has the comment "Tax 2026"
+
+#### Scenario: Identifier of the bank in a migrated account
+
+- **GIVEN** an earlier version stored a transaction with the identifier "bank-7" through a refresh, in an account where another transaction came from the migration
+- **WHEN** the migration runs again after the update of the app and brings the comment "Tax 2026" for the transaction
+- **THEN** the transaction has no comment, because the bank can have replaced the identifier of a migrated transaction
+
 ### Requirement: MT940 import
 
 The app SHALL import MT940 files, with the usual extension `.sta`, including the structured purpose fields of German banks for the counterparty name, the account, the bank code, the booking text, and the SEPA references.
@@ -1208,7 +1288,7 @@ The app SHALL compare the IBAN or account number inside a CAMT or MT940 file wit
 
 ### Requirement: Existing transactions are skipped
 
-The app SHALL not import a transaction that the account already holds, and it SHALL not change the stored transaction. The result message states the number of skipped transactions.
+The app SHALL not import a transaction that the account already holds. The stored transaction takes only what "Fields of an import for a stored transaction" names. The result message states the number of skipped transactions.
 
 #### Scenario: Overlap with fetched transactions
 

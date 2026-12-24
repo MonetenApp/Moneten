@@ -278,7 +278,7 @@ extension ReconcileTests {
 		repeated.isChecked = true
 		let again = merge(.file([repeated]), stored: file.added, at: noon(21, month: 11))
 		#expect(again.skipped == 1)
-		#expect(again.updated == [])
+		#expect(again.updated.map(\.fileIdentity) == [identity] && again.updated.map(\.comment) == ["Another comment"])
 		var booked = delivered
 		booked.isPending = false
 		let booking = merge(.file([booked]), stored: file.added, at: noon(21, month: 11))
@@ -673,6 +673,7 @@ extension ReconcileTests {
 		if reference { file.endToEndReference = "RENT-A" }
 		var live = file
 		live.comment = ""
+		live.importedFields = .comment
 		let r = merge(.file([file]), stored: [live], at: noon(21, month: 11))
 		#expect(r.updated.map(\.comment) == [""])
 		let identified = history([live], after: r)
@@ -715,7 +716,7 @@ extension ReconcileTests {
 		#expect(r.skipped == 0)
 	}
 
-	@Test("An agreeing identity repeat preserves cleared user fields after a relaxed import", arguments: [false, true])
+	@Test("An agreeing identity repeat preserves the user fields that the user cleared after the first import", arguments: [false, true])
 	func gate3KnownIdentityKeepsClearedFields(bankAlreadyKnows: Bool) throws {
 		let housing = Domain.Category(position: 0, name: "Housing")
 		var file = rent(1)
@@ -726,11 +727,8 @@ extension ReconcileTests {
 		file.isChecked = true
 		var bank = stored(rent(1, purpose: "BANK"))
 		bank.endToEndReference = bankAlreadyKnows ? "RENT-A" : nil
-		var live = bank
-		if !bankAlreadyKnows {
-			live = try #require(history([bank], after: merge(.file([file]), stored: [bank], categories: [housing])).first)
-			#expect(live.comment == "Shared rent" && live.categoryID == housing.id && live.isChecked)
-		}
+		var live = try #require(history([bank], after: merge(.file([file]), stored: [bank], categories: [housing])).first)
+		#expect(live.comment == "Shared rent" && live.categoryID == housing.id && live.isChecked)
 		live.comment = ""
 		live.categoryID = nil
 		live.categorizedBy = .none
