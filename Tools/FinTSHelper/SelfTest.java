@@ -470,6 +470,7 @@ final class SelfTest {
 			undatedCamt();
 			batchCamt();
 			taggedCamt();
+			withoutPurpose();
 			GVRKUms undated = new GVRKUms();
 			undated.jobStatus.addRetVal(new HBCIRetVal(null, null, null, "0020", "ok", null));
 			GVRKUms.BTag day = new GVRKUms.BTag();
@@ -768,6 +769,40 @@ final class SelfTest {
 		expect("the purpose and the reference of an entry whose text has SEPA tags", read, "[Miete November|RE-2026-7|null|null, Abschlag Strom|null|null|null, RE-2026-8|RE-2026-8|null|null, "
 			+ "Rechnung 1001|null|null|null, Kunde 7|A|null|null, Müller Posten 3|null|null|null, 1+1 gratis|null|null|null, RE 9|RE 9|null|null, |null|null|null, "
 			+ "Strom|\u00a0NOTPROVIDED|null|null, Wasser|\u00a0|null|null, Müller & Sohn|R&D-1|null|null]");
+	}
+
+	/// Bookings with a reference and without a purpose, in CAMT and in MT940 (issue #705). The helper gives such a row its reference
+	/// as the purpose, and a file does not. FinTSConnectorTests writes the same bookings into files and compares the rows.
+	static void withoutPurpose() {
+		String party = "<RltdPties><Cdtr><Pty><Nm>Stadtwerke Musterstadt</Nm></Pty></Cdtr><CdtrAcct><Id><IBAN>DE02120300000000202051</IBAN></Id></CdtrAcct></RltdPties>";
+		List<String> details = List.of("<TxDtls><Refs><EndToEndId>RE-2026-7</EndToEndId></Refs>" + party + "</TxDtls>",
+			"<TxDtls><Refs><EndToEndId> RE 2026 8 </EndToEndId></Refs></TxDtls>", "<TxDtls><Refs><EndToEndId>NOTPROVIDED</EndToEndId></Refs>" + party + "</TxDtls>",
+			"<TxDtls><Refs><EndToEndId>  </EndToEndId></Refs>" + party + "</TxDtls>",
+			"<TxDtls><Refs><EndToEndId>RE-2026-9</EndToEndId></Refs>" + party + "</TxDtls><TxDtls><Refs><EndToEndId>RE-2026-9</EndToEndId></Refs>" + party + "</TxDtls>");
+		List<String> entries = new ArrayList<>();
+		for (String detail : details) entries.add(camtEntry((entries.size() + 1) + ".00", "", detail));
+		withoutPurpose("1234567896", camtStatements(List.of(camtReport(entries.toArray(String[]::new))), null),
+			"[RE-2026-7|RE-2026-7|Stadtwerke Musterstadt|DE02120300000000202051, RE 2026 8|RE 2026 8|null|null, |null|Stadtwerke Musterstadt|DE02120300000000202051, "
+				+ "|null|Stadtwerke Musterstadt|DE02120300000000202051, RE-2026-9|RE-2026-9|Stadtwerke Musterstadt|DE02120300000000202051]");
+		List<String> fields = List.of("105?00FOLGELASTSCHRIFT?20EREF+RE-2026-7?21MREF+M-1?22CRED+DE98ZZZ09999999999?30BYLADEM1001?31DE02120300000000202051?32Stadtwerke Musterstadt",
+			"105?00FOLGELASTSCHRIFT?20EREF+RE-2026-1001-ABCDEFGHI?21JKL?22KREF+K-7?32Stadtwerke Musterstadt Verso?33rgung GmbH",
+			"105?00FOLGELASTSCHRIFT?20Abschlag EREF+RE-2026-9?32Stadtwerke Musterstadt", "105?00FOLGELASTSCHRIFT?20EREF+RE-2026-10?21SVWZ+?32Stadtwerke Musterstadt");
+		List<String> lines = new ArrayList<>(List.of(":20:STARTUMS", ":25:12030000/0000202051", ":28C:00000/001", ":60F:C261101EUR1000,00"));
+		int amount = 0;
+		for (String field : fields) lines.addAll(List.of(":61:2611091109D" + ++amount + ",00NDDTNONREF", ":86:" + field));
+		lines.addAll(List.of(":62F:C261109EUR990,00", "-"));
+		withoutPurpose("1234567895", statements(String.join("\r\n", lines) + "\r\n"),
+			"[RE-2026-7|RE-2026-7|Stadtwerke Musterstadt|DE02120300000000202051, RE-2026-1001-ABCDEFGHIJKL|RE-2026-1001-ABCDEFGHIJKL|Stadtwerke Musterstadt Verso|null, "
+				+ "RE-2026-9|RE-2026-9|Stadtwerke Musterstadt|null, RE-2026-10|RE-2026-10|Stadtwerke Musterstadt|null]");
+	}
+
+	private static void withoutPurpose(String account, GVRKUms statements, String expected) {
+		Map<String, Object> result = FinTSHelper.result(account, null, TODAY, null, statements, false);
+		fixture.add(FinTSHelper.Json.write(result));
+		List<String> read = new ArrayList<>();
+		for (Object row : (List<?>) ((Map<?, ?>) result.get("transactions")).get("rows"))
+			read.add(((Map<?, ?>) row).get("purpose") + "|" + ((Map<?, ?>) row).get("endToEnd") + "|" + ((Map<?, ?>) row).get("name") + "|" + ((Map<?, ?>) row).get("iban"));
+		expect("the purpose and the reference of a booking without a purpose, account " + account, read, expected);
 	}
 
 	static GVRKUms camt() {

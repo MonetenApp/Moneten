@@ -1,0 +1,226 @@
+import Domain
+import Foundation
+import Testing
+
+/// "Do not store a transaction twice" for a booking with an end-to-end reference and no purpose (issue #705): a refresh has the
+/// reference as the purpose. A CAMT file leaves the purpose empty, and an MT940 file keeps the whole text with its SEPA tags.
+extension ReconcileTests {
+	static let reference = "RE-2026-7"
+	static let iban = "DE02120300000000202051"
+	/// The purpose of the row in a CAMT file and in an MT940 file.
+	static let filePurposes = ["", "EREF+RE-2026-7 MREF+M-1 CRED+DE98ZZZ09999999999"]
+
+	func paid(_ purpose: String = "RE-2026-7", _ minor: Int64 = -30_000, day d: Int = 14, name: String = "Stadtwerke Musterstadt", pending: Bool = false,
+		iban: String? = ReconcileTests.iban, e2e: String? = ReconcileTests.reference) -> Transaction {
+		entry(purpose, text: nil, minor, day: d, name: name, pending: pending, iban: iban, e2e: e2e)
+	}
+
+	@Test("A booking with a reference and no purpose is one row in either order, and a second refresh and a second import change nothing",
+		arguments: [false, true], [false, true])
+	func referenceAloneFromBothSources(fileFirst: Bool, pending: Bool) {
+		for purpose in Self.filePurposes {
+			func bank() -> Delivery { refresh([paid(pending: pending)]) }
+			func file() -> Delivery { .file([paid(purpose, pending: pending)]) }
+			let first = history(after: [fileFirst ? file() : bank()])
+			var rows = history(first, after: [fileFirst ? bank() : file()])
+			#expect(rows.map(\.id) == first.map(\.id))
+			#expect(rows.map(\.amountMinor) == [-30_000])
+			#expect(rows.map(\.purpose) == first.map(\.purpose))
+			for round in 1...2 {
+				expectNoChange(bank(), stored: rows, "refresh \(round)")
+				rows = history(rows, after: [bank()])
+				expectNoChange(file(), stored: rows, "import \(round)")
+				rows = history(rows, after: [file()])
+			}
+			#expect(rows.map(\.id) == first.map(\.id))
+		}
+	}
+
+	@Test("A row of an earlier version with a reference and no purpose takes the row of the other source, also next to a pending transaction", arguments: [false, true])
+	func referenceAloneOfEarlierVersion(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		for purpose in Self.filePurposes {
+			// Versions before the file identity stored a row of a file without one.
+			#expect(merge(refresh([paid()] + others), stored: [paid(purpose)] + others).added.isEmpty)
+			#expect(merge(.file([paid(purpose)]), stored: [stored(paid())] + others).added.isEmpty)
+		}
+	}
+
+	@Test("A reference with other spacing in the purpose, a name or an IBAN that one source lacks, and a name that MT940 cuts keep a booking one row",
+		arguments: [false, true])
+	func referenceAloneVariants(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		let pairs: [(String, Transaction, Transaction)] = [
+			("other spacing and case", paid("re 2026 7", e2e: "RE 2026 7"), paid("", e2e: "RE 2026 7")),
+			("no IBAN in the file", paid(), paid("", iban: nil)),
+			("no IBAN at the bank", paid(iban: nil), paid("")),
+			("no name in the file", paid(iban: nil), paid("", name: "", iban: nil)),
+			("no counterparty in the file", paid(), paid("", name: "", iban: nil)),
+			("a name that is cut inside a word", paid(name: "Stadtwerke Musterstadt Verso", iban: nil), paid("", name: "Stadtwerke Musterstadt Versorgung GmbH", iban: nil)),
+			("another name of the same IBAN", paid(name: "SWM"), paid("")),
+			("a text before the tags", paid(), paid("Abschlag EREF+RE-2026-7")),
+			("a reference that a line end cuts", paid(), paid("EREF+RE-20 26-7 KREF+K-7")),
+		]
+		for (name, bank, file) in pairs {
+			#expect(merge(.file([file]), stored: [stored(bank)] + others).added.isEmpty, "file after refresh: \(name)")
+			#expect(merge(refresh([bank] + others), stored: [file] + others).added.isEmpty, "refresh after file: \(name)")
+		}
+	}
+
+	@Test("A pending booking with a reference and no purpose is one row with its booked version from the other source", arguments: ReconcileTests.filePurposes)
+	func referenceAloneGetsBooked(purpose: String) {
+		#expect(history(after: [.file([paid(purpose, pending: true)]), refresh([paid()])]).map(\.isPending) == [false])
+		#expect(history(after: [refresh([paid(pending: true)]), .file([paid(purpose)])]).map(\.isPending) == [false])
+		// A pending repeat of a booked row.
+		#expect(history(after: [.file([paid(purpose)]), refresh([paid(pending: true)])]).map(\.isPending) == [false])
+		#expect(history(after: [refresh([paid()]), .file([paid(purpose, pending: true)])]).map(\.isPending) == [false])
+	}
+
+	@Test("A booking with a reference and no purpose takes the comment, the checkmark, and the category of the file once", arguments: [false, true])
+	func referenceAloneTakesImportedFields(pending: Bool) {
+		let work = UUID()
+		for purpose in Self.filePurposes {
+			var file = paid(purpose, pending: pending)
+			file.comment = "Tax 2026"
+			file.isChecked = true
+			file.categoryID = work
+			file.categorizedBy = .manual
+			var rows = history(after: [refresh([paid(pending: pending)]), .file([file])])
+			#expect(rows.map(\.comment) == ["Tax 2026"] && rows.map(\.isChecked) == [true] && rows.map(\.categoryID) == [work])
+			rows[0].comment = nil
+			rows[0].isChecked = false
+			rows[0].categoryID = nil
+			rows[0].categorizedBy = .none
+			#expect(history(rows, after: [.file([file])]) == rows)
+		}
+	}
+
+	@Test("Two bookings of one day and amount stay apart when a purpose, the reference, or the counterparty differs", arguments: [false, true])
+	func referenceAloneStaysApart(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		let bank = paid(), file = paid("")
+		let pairs: [(String, Transaction, Transaction)] = [
+			("a real purpose at the bank", paid("Miete November"), file),
+			("a purpose that holds more than the reference", paid("RE-2026-7 Miete"), file),
+			("a real purpose in the file", bank, paid("Miete November")),
+			("a purpose in the tags of the file", bank, paid("EREF+RE-2026-7 SVWZ+Miete November")),
+			("a real purpose at the bank and the tags in the file", paid("Miete November"), paid("EREF+RE-2026-7 MREF+M-1")),
+			("another reference", paid("RE-2026-8", e2e: "RE-2026-8"), file),
+			("another reference in the tags", bank, paid("EREF+RE-2026-8", e2e: "RE-2026-8")),
+			("the purpose of the bank is another reference", paid("RE-2026-8"), file),
+			("no reference in the file", bank, paid("", e2e: nil)),
+			("no reference at the bank", paid(e2e: nil), file),
+			("a placeholder in the file", bank, paid("", e2e: "NOTPROVIDED")),
+			("an empty reference in the file", bank, paid("", e2e: "")),
+			("another IBAN", paid(iban: "DE89370400440532013000"), file),
+			("another name without an IBAN", paid(name: "Vermieter A", iban: nil), file),
+			("another day", bank, paid("", day: 13)),
+			("another amount", bank, paid("", -30_001)),
+		]
+		for (name, bank, file) in pairs {
+			#expect(merge(.file([file]), stored: [stored(bank)] + others).added.map(\.id) == [file.id], "file after refresh: \(name)")
+			#expect(merge(refresh([bank] + others), stored: [file] + others).added.map(\.id) == [bank.id], "refresh after file: \(name)")
+		}
+		var dollars = file
+		dollars.currency = "USD"
+		#expect(merge(.file([dollars]), stored: [stored(bank)] + others).added.count == 1)
+		// Two MT940 rows whose tags differ are two bookings, as before.
+		#expect(merge(.file([paid("EREF+RE-2026-7 MREF+M-2")]), stored: [paid("EREF+RE-2026-7 MREF+M-1")] + others).added.count == 1)
+	}
+
+	@Test("Equal bookings with one reference are all real, so each one of a file takes one of the bank", arguments: [1, 2, 3], [1, 2, 3])
+	func equalReferencesCount(inFile: Int, atBank: Int) {
+		for purpose in Self.filePurposes {
+			func bank() -> Delivery { refresh((0..<atBank).map { _ in paid() }) }
+			func file() -> Delivery { .file((0..<inFile).map { _ in paid(purpose) }) }
+			for order in [[file(), bank()], [bank(), file()]] {
+				let rows = history(after: order)
+				#expect(rows.count == max(inFile, atBank))
+				expectNoChange(bank(), stored: rows, "second refresh")
+				expectNoChange(file(), stored: rows, "second import")
+			}
+		}
+	}
+
+	@Test("Of two bookings with one reference, the one with the same IBAN comes before one without an IBAN", arguments: [false, true])
+	func sameIBANFirst(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		let known = [stored(paid(iban: nil)), stored(paid())]
+		for file in [[paid(""), paid("", iban: nil)], [paid("", iban: nil), paid("")]] {
+			for order in [known, known.reversed()] {
+				var delivered = file
+				let i = delivered.firstIndex { $0.counterpartyIBAN != nil }!
+				delivered[i].comment = "with IBAN"
+				let rows = history(order + others, after: [.file(delivered)])
+				#expect(rows.count == known.count + others.count)
+				#expect(rows.first { $0.comment != nil }?.id == known[1].id)
+			}
+		}
+	}
+
+	@Test("A deleted booking with a reference and no purpose stays deleted for the other source, and keeps out one row", arguments: [false, true])
+	func deletedReferenceAlone(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		for purpose in Self.filePurposes {
+			let ofBank = deleted(refresh([paid()])), ofFile = deleted(.file([paid(purpose)]))
+			#expect(merge(.file([paid(purpose)]), stored: others, deleted: ofBank).added.isEmpty)
+			#expect(merge(.file([paid(purpose), paid(purpose)]), stored: others, deleted: ofBank).added.count == 1)
+			#expect(merge(refresh([paid()] + others), stored: others, deleted: ofFile).added.isEmpty)
+			#expect(merge(refresh([paid(), paid()] + others), stored: others, deleted: ofFile).added.count == 1)
+			// The file and the bank both brought the row before the user deleted it.
+			for order in [[Delivery.file([paid(purpose)]), refresh([paid()])], [refresh([paid()]), .file([paid(purpose)])]] {
+				let ofBoth = history(after: order).map { DeletedTransaction($0, deletedAt: now) }
+				#expect(ofBoth.count == 1)
+				#expect(merge(refresh([paid()] + others), stored: others, deleted: ofBoth).added.isEmpty)
+				#expect(merge(.file([paid(purpose)]), stored: others, deleted: ofBoth).added.isEmpty)
+			}
+		}
+	}
+
+	@Test("A deleted booking keeps out no other booking of the same day and amount without the same reference", arguments: [false, true])
+	func deletedReferenceHidesNoOther(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		let bank = paid()
+		let cases: [(String, Transaction, Transaction)] = [
+			("a deleted row without a reference", paid("", e2e: nil), bank),
+			("a deleted row with a placeholder", paid("", e2e: "NOTPROVIDED"), bank),
+			("another reference", paid("", e2e: "RE-2026-8"), bank),
+			("another reference in the tags", paid("EREF+RE-2026-8 MREF+M-1", e2e: "RE-2026-8"), bank),
+			("a real purpose", paid(""), paid("Miete November")),
+			("another IBAN", paid("", iban: "DE89370400440532013000"), bank),
+		]
+		for (name, gone, new) in cases {
+			let ofFile = deleted(.file([gone]))
+			#expect(merge(refresh([new] + others), stored: others, deleted: ofFile).added.map(\.id) == [new.id], "refresh: \(name)")
+			let ofBank = deleted(refresh([new]))
+			#expect(merge(.file([gone]), stored: others, deleted: ofBank).added.map(\.id) == [gone.id], "file: \(name)")
+		}
+	}
+
+	@Test("Next to a deleted booking, another one of the same day and amount with another reference stays visible in every refresh", arguments: [false, true])
+	func otherReferenceNextToDeletedOne(otherFirst: Bool) {
+		func bank() -> Delivery {
+			let a = paid(), b = paid("RE-2026-8", e2e: "RE-2026-8")
+			return refresh(otherFirst ? [b, a] : [a, b])
+		}
+		let gone = history(after: [.file([paid("")]), refresh([paid()])]).map { DeletedTransaction($0, deletedAt: now) }
+		#expect(gone.count == 1)
+		var rows: [Transaction] = []
+		for _ in 0..<3 {
+			rows = history(rows, after: merge(bank(), stored: rows, deleted: gone))
+			#expect(rows.map(\.endToEndReference) == ["RE-2026-8"])
+		}
+	}
+
+	@Test("A stored booking comes before a deleted one, and the deleted one keeps out no second row", arguments: [false, true])
+	func storedReferenceBeforeDeleted(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		// The deleted row and the delivered one have an empty purpose, and the stored row has the reference as its purpose.
+		let gone = deleted(refresh([paid("")]))
+		let r = merge(.file([paid("", iban: nil)]), stored: [stored(paid())] + others, deleted: gone)
+		#expect(r.added.isEmpty && r.skipped == 1)
+		var file = paid("", iban: nil)
+		file.comment = "Tax 2026"
+		#expect(merge(.file([file]), stored: [stored(paid())] + others, deleted: gone).updated.map(\.comment) == ["Tax 2026"])
+	}
+}
