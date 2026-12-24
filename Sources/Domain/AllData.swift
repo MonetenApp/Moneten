@@ -253,7 +253,9 @@ private struct File: Codable {
 	func allData() throws -> AllData {
 		let currencies = Dictionary(accounts.map { ($0.id, $0.currency) }, uniquingKeysWith: { first, _ in first })
 		guard version == 1 || splitParts != nil else { throw AllData.ReadError.damaged("at splitParts, the required list is missing") }
-		let stored = try each("transactions", transactions) { try $0.transaction(version: version) }
+		// The accounts that a migration reached, by the rule of v40 of the database.
+		let reached = Set(accounts.filter { $0.sourceID != nil }.map(\.id) + transactions.filter { $0.sourceID?.hasPrefix("moneymoney") == true }.map(\.accountID))
+		let stored = try each("transactions", transactions) { try $0.transaction(version: version, migrated: reached.contains($0.accountID)) }
 		let originals = Dictionary(stored.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 		return AllData(exportedAt: exportedAt, groups: accountGroups, accounts: try each("accounts", accounts) { try $0.account() }, accesses: accesses.map(\.access),
 			categories: try each("categories", categories) { try currencyCode($0.currency); return $0 }, transactions: stored,
@@ -538,6 +540,8 @@ private struct TransactionEntry: Codable {
 	var isPending: Bool
 	var categoryID: UUID?
 	var categorizedBy: Categorization
+	/// Missing in a file of an earlier version.
+	var importedFields: ImportedFields?
 	var isNew: Bool
 	var needsReview: Bool?
 	var review: ReviewReason?
@@ -573,6 +577,7 @@ private struct TransactionEntry: Codable {
 		isPending = t.isPending
 		categoryID = t.categoryID
 		categorizedBy = t.categorizedBy
+		importedFields = t.importedFields
 		isNew = t.isNew
 		needsReview = nil
 		review = t.review
@@ -584,7 +589,7 @@ private struct TransactionEntry: Codable {
 		original = t.original.map { OriginalEntry($0, currency: t.currency) }
 	}
 
-	func transaction(version: Int) throws -> Transaction {
+	func transaction(version: Int, migrated: Bool) throws -> Transaction {
 		try currencyCode(currency)
 		if version == 1 && needsReview == nil { throw AllData.ReadError.damaged("the key \"needsReview\" is missing") }
 		var t = Transaction(id: id, accountID: accountID, bookingDate: try day(bookingDate), valueDate: try valueDate.map(day),
@@ -595,6 +600,8 @@ private struct TransactionEntry: Codable {
 			createdAt: createdAt, returnReason: returnReason, fileIdentity: fileIdentity.map { tokenPlaces($0, version: version) }, isManual: isManual == true)
 		t.original = try original?.values(currency: currency)
 		t.deviatingParty = deviatingParty
+		// As v40 of the database does: a row that an import can have brought does not say what the user cleared since.
+		t.importedFields = importedFields ?? (fileIdentity != nil || !(isFetched || t.isManual) || (migrated && sourceID != nil) ? .all : [])
 		switch (originalAmount, originalCurrency) {
 		case (nil, nil): break
 		case let (amount?, code?):

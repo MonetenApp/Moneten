@@ -163,6 +163,7 @@ An access is a login at a bank. The file never holds its PIN or the data that it
 | `isPending` | Whether the bank has not booked the transaction yet |
 | `categoryID` | The category, missing for "Uncategorized" |
 | `categorizedBy` | `none`, `rule` for a category from a rule, or `manual` for a category the user chose |
+| `importedFields` | Which fields a file or a migration gave the transaction, as a sum: 1 for the comment, 2 for the checkmark, 4 for the category. A later import does not give them again. A file of an earlier version has no such key. Then 7 counts for a transaction with a `fileIdentity`, for one that neither a refresh nor the user added, and for one with a `sourceID` in an account that has a `sourceID` or a transaction with a `sourceID` of a migration. All others count as 0. |
 | `isNew` | Whether the transaction is marked as new |
 | `review` | Optional `"unclearBooking"` for an unclear pending match or `"splitUndone"` for a split undone by a bank correction. Missing means no review. |
 | `isFetched` | Whether a refresh delivered the transaction |

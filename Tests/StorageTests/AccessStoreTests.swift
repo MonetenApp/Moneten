@@ -284,6 +284,28 @@ struct AccessStoreTests {
 		#expect(try store.refreshSchedule().ended[depot.id] == now)
 	}
 
+	@Test("A refresh stores a row that it only updates, such as one of a file with its comment, in the same transaction as the account")
+	func refreshUpdatesAnImportedRow() throws {
+		let store = try Vault(testing: folder).create(password: Self.password, starterCategories: [])
+		let giro = giro()
+		try store.add(Self.access, state: nil, accounts: [giro])
+		var row = Transaction(accountID: giro.id, bookingDate: Day(year: 2026, month: 12, day: 23), amountMinor: -1_250, currency: "EUR", name: "Kaffeehaus", purpose: "Coffee")
+		var imported = row
+		imported.comment = "With Max"
+		try store.merge(.file([imported]), into: giro.id)
+		row.id = UUID()
+		row.sourceID = "bank-1"
+		let now = Date(timeIntervalSince1970: 1_798_120_800)
+		let (merged, complete) = try store.merge(refresh: RefreshResult(balance: nil, transactions: FetchedTransactions(rows: [row], from: nil)), into: giro.id, now: now)
+		#expect(merged.added.isEmpty)
+		#expect(merged.updated.map(\.comment) == ["With Max"])
+		#expect(merged.updated.map(\.importedFields) == [.comment])
+		let ledger = try store.loadLedger()
+		#expect(ledger.transactions == merged.updated)
+		#expect(ledger.account(giro.id) == complete)
+		#expect(try store.refreshSchedule().ended == [giro.id: now])
+	}
+
 	@Test("A change of the schedule that the database refused is stored with the next change, also with one that changes nothing", arguments: [false, true])
 	func refusedSchedule(changes: Bool) throws {
 		let store = try Vault(testing: folder).create(password: Self.password, starterCategories: [])
@@ -329,10 +351,11 @@ struct AccessStoreTests {
 		#expect(try store.refreshSchedule() == RefreshSchedule(ended: [giro.id: now]))
 	}
 
-	@Test("v41 takes the last refresh of each account from its success and its error, and counts it as the automatic login of a bank access")
-	func scheduleOfEarlierVersion() throws {
+	@Test("v41 takes the last refresh of each account from its success and its error, and counts it as the automatic login of a bank access",
+		arguments: ["v39", "v40"])
+	func scheduleOfEarlierVersion(version: String) throws {
 		let queue = try DatabaseQueue()
-		try Schema.migrator.migrate(queue, upTo: "v39")
+		try Schema.migrator.migrate(queue, upTo: version)
 		let store = Store(queue: queue)
 		let eight = Date(timeIntervalSince1970: 1_798_099_200.123)
 		let wallet = Access(source: .extension(id: "Wallet"), bankName: "Wallet", loginName: "erika77")
@@ -353,6 +376,7 @@ struct AccessStoreTests {
 		}
 
 		try Schema.migrator.migrate(queue)
+		#expect(try queue.read { try Schema.migrator.appliedIdentifiers($0) }.isSuperset(of: ["v40", "v41"]))
 		let schedule = try store.refreshSchedule()
 		// The database keeps milliseconds.
 		func seconds(_ dates: [UUID: Date]) -> [UUID: Double] { dates.mapValues { ($0.timeIntervalSince(eight) * 100).rounded() / 100 } }

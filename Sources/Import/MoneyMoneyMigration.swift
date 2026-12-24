@@ -29,7 +29,7 @@ public struct MoneyMoneyMigration: Sendable {
 		/// or the color of their icon.
 		public var updatedAccounts: [Account] = []
 		/// Stored transactions that this run books, marks for review, or gives changed bank fields or a source ID,
-		/// as a refresh would. User fields stay.
+		/// as a refresh would, or the comment, the checkmark, or the category of the source. User fields stay.
 		public var updatedTransactions: [Transaction] = []
 		/// Categories of an earlier run without a color of their own, with the color of MoneyMoney.
 		public var updatedCategories: [Domain.Category] = []
@@ -256,6 +256,7 @@ public struct MoneyMoneyMigration: Sendable {
 			if isCanceled() { throw CancellationError() }
 			guard let review = added[t.id] else { continue }
 			t.review = review
+			t.importedFields = t.fieldsForImport
 			plan.transactions.append(t)
 		}
 		try Self.setInitialBalances(of: &plan, ledger: ledger, stored: stored, deleted: tombstones, relinked: relinked, exported: Set(accountMap.values),

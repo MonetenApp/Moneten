@@ -1265,7 +1265,7 @@ struct ReconcileTests {
 		#expect(refreshed.map(\.isFetched) == (legacy ? [false] : [false, false]))
 	}
 
-	@Test("A skipped pending file row fills only empty user fields of the stored row", arguments: [false, true], [false, true])
+	@Test("A skipped pending file row fills the user fields of the stored row and joins its comment", arguments: [false, true], [false, true])
 	func skippedFileUserFields(bankHasFields: Bool, nilComment: Bool) throws {
 		let housing = Domain.Category(position: 0, name: "Housing")
 		let bills = Domain.Category(position: 1, name: "Bills", rule: #"purpose:"DAUERAUFTRAG""#)
@@ -1287,7 +1287,7 @@ struct ReconcileTests {
 		#expect(kept.id == bank.id)
 		#expect(kept.amountMinor == -80_000)
 		#expect(kept.purpose == "MIETE DEZEMBER WHG 3 DAUERAUFTRAG")
-		#expect(kept.comment == (bankHasFields ? "Bank note" : "Shared rent"))
+		#expect(kept.comment == (bankHasFields ? "Bank note\nShared rent" : "Shared rent"))
 		#expect(kept.categoryID == (bankHasFields ? bills.id : housing.id))
 		#expect(kept.categorizedBy == .manual)
 		#expect(kept.isChecked)

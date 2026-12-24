@@ -521,11 +521,25 @@ enum Schema {
 				t.rename(column: "newInterval", to: "refreshInterval")
 			}
 		}
+		// Which of the comment (1), the checkmark (2), and the category (4) an import gave a row (issue #694). An earlier
+		// version did not record it, so every row that an import or a migration brought or linked counts as having all
+		// three, and no later run brings back what the user cleared. The bank can have replaced the migration ID of a row
+		// with its own, so in an account that a migration reached a row with any ID counts too. A row that only a refresh or
+		// the user stored has none. It comes after v39.
+		m.registerMigration("v40") { db in
+			try db.alter(table: "bankTransaction") { t in t.add(column: "importedFields", .integer).notNull().defaults(to: 0) }
+			try db.execute(sql: """
+				UPDATE bankTransaction SET importedFields = 7
+				WHERE sourceID LIKE 'moneymoney%' OR fileIdentity IS NOT NULL OR (isFetched = 0 AND isManual = 0)
+					OR (sourceID IS NOT NULL AND accountID IN (SELECT id FROM account WHERE sourceID IS NOT NULL
+						UNION SELECT accountID FROM bankTransaction WHERE sourceID LIKE 'moneymoney%'))
+				""")
+		}
 		// What the automatic refresh remembers (`RefreshSchedule`, #693): the end of the last refresh of each account, also a
 		// failed or canceled one, and the last automatic login of each bank access. An earlier version stored
 		// only the last success and the error, whose date is JSON in milliseconds since 1970. It does not say which login was
 		// automatic, so the last refresh of a bank access counts as one, and no update makes the app log in early. An access
-		// of an extension has no limit and gets none. It comes after v39.
+		// of an extension has no limit and gets none. It comes after v40.
 		m.registerMigration("v41") { db in
 			try db.alter(table: "account") { t in t.add(column: "refreshEndedAt", .datetime) }
 			try db.alter(table: "access") { t in t.add(column: "automaticLoginAt", .datetime) }
