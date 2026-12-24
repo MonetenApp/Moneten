@@ -756,16 +756,18 @@ final class SelfTest {
 	static void taggedCamt() {
 		List<String> texts = List.of("EREF+RE-2026-7 MREF+M-1 SVWZ+Miete November", "SVWZ+Abschlag  Strom EREF+NOTPROVIDED", "EREF+RE-2026-8",
 			"KREF+K-7 SVWZ+Rechnung 1001 IBAN+DE02120300000000202051 BIC+BYLADEM1001", "EREF+A SVWZ+Kunde 7 EREF+B SVWZ+Kunde 8",
-			"Gutschrift SVWZ+Müller\n Posten 3", "SVWZ+1+1 gratis", "EREF+RE 9 SVWZ+", "MREF+M-2");
+			"Gutschrift SVWZ+Müller\n Posten 3", "SVWZ+1+1 gratis", "EREF+RE 9 SVWZ+", "MREF+M-2",
+			"EREF+\u00a0NOTPROVIDED SVWZ+Strom", "EREF+\u00a0 SVWZ+Wasser", "EREF+R&D-1 SVWZ+Müller & Sohn");
 		List<String> entries = new ArrayList<>();
-		for (String text : texts) entries.add(camtEntry((entries.size() + 1) + ".00", "", "").replaceAll("(?s)<NtryDtls>.*</NtryDtls>", "<AddtlNtryInf>" + text + "</AddtlNtryInf>"));
+		for (String text : texts) entries.add(camtEntry((entries.size() + 1) + ".00", "", "").replaceAll("(?s)<NtryDtls>.*</NtryDtls>", "<AddtlNtryInf>" + text.replace("&", "&amp;") + "</AddtlNtryInf>"));
 		Map<String, Object> result = FinTSHelper.result("1234567897", null, TODAY, null, camtStatements(List.of(camtReport(entries.toArray(String[]::new))), null), false);
 		fixture.add(FinTSHelper.Json.write(result));
 		List<String> read = new ArrayList<>();
 		for (Object row : (List<?>) ((Map<?, ?>) result.get("transactions")).get("rows"))
 			read.add(((Map<?, ?>) row).get("purpose") + "|" + ((Map<?, ?>) row).get("endToEnd") + "|" + ((Map<?, ?>) row).get("name") + "|" + ((Map<?, ?>) row).get("iban"));
 		expect("the purpose and the reference of an entry whose text has SEPA tags", read, "[Miete November|RE-2026-7|null|null, Abschlag Strom|null|null|null, RE-2026-8|RE-2026-8|null|null, "
-			+ "Rechnung 1001|null|null|null, Kunde 7|A|null|null, Müller Posten 3|null|null|null, 1+1 gratis|null|null|null, RE 9|RE 9|null|null, |null|null|null]");
+			+ "Rechnung 1001|null|null|null, Kunde 7|A|null|null, Müller Posten 3|null|null|null, 1+1 gratis|null|null|null, RE 9|RE 9|null|null, |null|null|null, "
+			+ "Strom|\u00a0NOTPROVIDED|null|null, Wasser|\u00a0|null|null, Müller & Sohn|R&D-1|null|null]");
 	}
 
 	static GVRKUms camt() {

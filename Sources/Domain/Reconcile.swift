@@ -720,7 +720,7 @@ struct Identity {
 		/// The row has a name, or it is a deleted row that nothing shows to have none.
 		case none
 		/// A deleted row, which keeps no booking text.
-		case unknown(wasFetched: Bool)
+		case unknown
 		/// The folded text, and what a refresh can read out of it, the more likely one first.
 		case text(String, readings: [Reading])
 
@@ -761,11 +761,14 @@ struct Identity {
 			func value(_ tag: String) -> String? {
 				guard let i = tags.firstIndex(where: { $0.name == tag }) else { return nil }
 				let end = i + 1 < tags.count ? tags[i + 1].start : bytes.count
-				let value = String(decoding: bytes[tags[i].end..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-				return value.isEmpty ? nil : value
+				// `trim` of Java removes the ASCII spaces and controls only.
+				let value = bytes[tags[i].end..<end].drop { $0 <= 0x20 }
+				guard let last = value.lastIndex(where: { $0 > 0x20 }) else { return nil }
+				return String(decoding: value[...last], as: UTF8.self)
 			}
-			let reference = value("EREF").flatMap { $0 == "NOTPROVIDED" ? nil : $0 }
-			self.init(purpose: Identity.folded(value("SVWZ") ?? reference ?? ""), endToEnd: reference.map(Identity.folded))
+			let reference = value("EREF").flatMap { $0 == "NOTPROVIDED" ? nil : $0 }.map(Identity.folded)
+			let purpose = Identity.folded(value("SVWZ") ?? "")
+			self.init(purpose: purpose.isEmpty ? reference ?? "" : purpose, endToEnd: reference)
 		}
 	}
 
@@ -843,7 +846,7 @@ struct Identity {
 		let unnamed = purpose.isEmpty && d.fileIdentity != nil && d.fileIdentity == Transaction.fileIdentity(day: d.bookingDate, amount: d.amountMinor,
 			currency: d.currency, purpose: "", counterparty: "name:", sourceID: nil, endToEnd: nil)
 		self.init(fileIdentity: d.fileIdentity, sourceID: d.sourceID, day: d.bookingDate, amount: d.amountMinor, currency: d.currency, isPending: d.isPending, purpose: d.purpose,
-			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: !purpose.isEmpty || unnamed ? .unknown(wasFetched: d.wasFetched) : .none)
+			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: !purpose.isEmpty || unnamed ? .unknown : .none)
 	}
 
 	static func remote(_ sourceID: String?) -> String? {
@@ -876,11 +879,12 @@ struct Identity {
 		guard plain.endToEnd == nil else { return false }
 		switch (plain.entryText, read.entryText) {
 		case let (.text(text, readings), .text(other, _)): return text == other && readings.contains(read.reading)
-		case let (.text(_, readings), .unknown): return readings.contains(read.reading)
-		case let (.unknown(wasFetched), .text(text, readings)):
-			// The file identity of a deleted row says nothing about a row with an ID of its source. A purpose of its own needs
-			// more: the bank had delivered the deleted row, so its next refresh brings that row again.
-			return read.remoteID == nil && readings.contains(read.reading) && (wasFetched || read.reading == Reading(purpose: text, endToEnd: nil))
+		// The text of a deleted row is gone, so a purpose alone must be the whole text. A row that returns is better than a
+		// booking that is missing.
+		case let (.text(text, readings), .unknown): return readings.contains(read.reading) && (read.endToEnd != nil || read.key.purpose == text)
+		// Nothing shows that the deleted row had this text, so the purpose must say no more than the text does. The file
+		// identity of the deleted row says nothing about a row with an ID of its source.
+		case let (.unknown, .text(text, _)): return read.remoteID == nil && read.reading == Reading(purpose: text, endToEnd: nil)
 		default: return false
 		}
 	}

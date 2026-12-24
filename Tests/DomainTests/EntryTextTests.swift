@@ -214,6 +214,8 @@ extension ReconcileTests {
 		("SVWZ+Abschlag  Strom EREF+NOTPROVIDED", "Abschlag Strom", nil), ("EREF+RE-2026-8", "RE-2026-8", "RE-2026-8"), ("EREF+RE-9 SVWZ+", "RE-9", "RE-9"),
 		("KREF+K-7 SVWZ+Rechnung 1001 IBAN+DE02120300000000202051", "Rechnung 1001", nil), ("EREF+A SVWZ+Kunde 7 EREF+B SVWZ+Kunde 8", "Kunde 7", "A"),
 		("Gutschrift SVWZ+M\u{fc}ller\n Posten 3", "M\u{fc}ller Posten 3", nil), ("SVWZ+1+1 gratis", "1+1 gratis", nil),
+		// Java trims no space that does not break, so the reference stays.
+		("EREF+\u{a0}NOTPROVIDED SVWZ+Strom", "Strom", "\u{a0}NOTPROVIDED"), ("EREF+\u{a0} SVWZ+Wasser", "Wasser", "\u{a0}"),
 	] as [(String, String, String?)])
 	func tagsOfText(text: String, purpose: String, reference: String?) {
 		let bank = entry(purpose, text: text, e2e: reference), file = entry("", text: text)
@@ -289,16 +291,55 @@ extension ReconcileTests {
 		#expect(merge(.file([file, taggedFile()]), stored: others, deleted: ofBank).added.count == 1)
 		#expect(merge(.file([entry("", text: "EREF+RE-2026-7 SVWZ+Miete Dezember")]), stored: others, deleted: ofBank).added.count == 1)
 		#expect(merge(.file([entry("", text: "EREF+RE-2026-8 SVWZ+Miete November")]), stored: others, deleted: ofBank).added.count == 1)
-		// The bank had brought the row before the user deleted it, so its next refresh brings the same one.
-		for order in [[Delivery.file([file]), refresh([bank])], [refresh([bank]), .file([file])]] {
-			let ofBoth = history(after: order).map { DeletedTransaction($0, deletedAt: now) }
-			#expect(ofBoth.count == 1)
-			#expect(merge(refresh([bank] + others), stored: others, deleted: ofBoth).added.isEmpty)
-			#expect(merge(refresh([bank, taggedBank()] + others), stored: others, deleted: ofBoth).added.count == 1)
-			#expect(merge(.file([file]), stored: others, deleted: ofBoth).added.isEmpty)
-		}
+		// The bank had brought the row first, so the record has the purpose and the reference.
+		let ofBoth = history(after: [refresh([bank]), .file([file])]).map { DeletedTransaction($0, deletedAt: now) }
+		#expect(ofBoth.count == 1)
+		#expect(merge(refresh([bank] + others), stored: others, deleted: ofBoth).added.isEmpty)
+		#expect(merge(refresh([bank, taggedBank()] + others), stored: others, deleted: ofBoth).added.count == 1)
+		#expect(merge(.file([file]), stored: others, deleted: ofBoth).added.isEmpty)
 		// A row that only a file brought keeps no text, so nothing shows that the booking of the bank is the same one.
 		#expect(merge(refresh([bank] + others), stored: others, deleted: deleted(.file([file]))).added.count == 1)
 		#expect(merge(refresh([bank] + others), stored: others, deleted: deleted(.file([entry("", text: "Entgelt")]))).added.count == 1)
+	}
+
+	@Test("A deleted row without a purpose hides no booking with a purpose of its own, also when a refresh had delivered the row", arguments: [false, true])
+	func deletedRowHidesNoTaggedBooking(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		let fee = history(after: [.file([entry("", text: "Entgelt")]), refresh([entry("Entgelt", text: "Entgelt")])]).map { DeletedTransaction($0, deletedAt: now) }
+		#expect(fee.count == 1 && fee[0].wasFetched)
+		var rent = entry("Miete November", text: "SVWZ+Miete November")
+		#expect(merge(.file([rent]), stored: others, deleted: fee).added.map(\.id) == [rent.id])
+		rent.id = UUID()
+		#expect(merge(refresh([rent] + others), stored: others, deleted: fee).added.map(\.id) == [rent.id])
+	}
+
+	@Test("Next to a deleted booking, another one of the same day and amount stays visible in every refresh", arguments: [false, true])
+	func otherBookingNextToDeletedOne(otherFirst: Bool) {
+		let a = taggedBank(), b = entry("Strom November", text: "EREF+RE-2 SVWZ+Strom November", e2e: "RE-2")
+		func bank() -> Delivery { refresh(otherFirst ? [fresh(b, text: b.bookingText), fresh(a, text: a.bookingText)] : [fresh(a, text: a.bookingText), fresh(b, text: b.bookingText)]) }
+		var rows = history(after: [.file([taggedFile()]), refresh([a])])
+		var records: [DeletedTransaction] = []
+		// The first refresh brings the deleted booking back once, because its record of the file has no text. The user deletes it again.
+		for _ in 0..<2 {
+			records += rows.filter { $0.purpose != b.purpose }.map { DeletedTransaction($0, deletedAt: now) }
+			rows.removeAll { $0.purpose != b.purpose }
+			rows = history(rows, after: merge(bank(), stored: rows, deleted: records))
+			#expect(rows.contains { $0.purpose == b.purpose })
+		}
+		#expect(rows.map(\.purpose) == [b.purpose])
+	}
+
+	private func fresh(_ t: Transaction, text: String?) -> Transaction {
+		var t = fresh(t)
+		t.bookingText = text
+		return t
+	}
+
+	@Test("A deleted row without a reference keeps out no row whose text has more than its purpose", arguments: [false, true])
+	func deletedPurposeWithoutReference(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		let record = deleted(refresh([entry("Miete November", text: "MREF+A SVWZ+Miete November")]))
+		#expect(merge(.file([entry("", text: "MREF+B SVWZ+Miete November")]), stored: others, deleted: record).added.count == 1)
+		#expect(merge(.file([entry("", text: "Miete November")]), stored: others, deleted: record).added.isEmpty)
 	}
 }

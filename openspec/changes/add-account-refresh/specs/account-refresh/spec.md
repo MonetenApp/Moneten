@@ -864,14 +864,20 @@ The app SHALL not add a transaction again that the user deleted, when a later re
 
 #### Scenario: Deleted transaction whose booking text has SEPA tags
 
-- **GIVEN** a file and a refresh both brought a transaction of -300,00 € on 4 November 2026 with the booking text "EREF+RE-2026-7 SVWZ+Miete November", and the user deleted it
+- **GIVEN** a refresh and then a file brought a transaction of -300,00 € on 4 November 2026 with the booking text "EREF+RE-2026-7 SVWZ+Miete November", and the user deleted it
 - **WHEN** the bank delivers that transaction again with the purpose "Miete November" and the end-to-end reference "RE-2026-7"
 - **THEN** the transaction does not return to the list
 
-#### Scenario: Deleted transaction that only a file brought
+#### Scenario: Deleted transaction without a purpose
 
-- **GIVEN** the user deleted an imported transaction of -300,00 € on 4 November 2026 with the booking text "Entgelt" and no purpose, counterparty, or end-to-end reference, which no refresh had delivered
+- **GIVEN** a file and then a refresh brought a transaction of -300,00 € on 4 November 2026 with the booking text "Entgelt" and no purpose, counterparty, or end-to-end reference in the file, and the user deleted it
 - **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with the booking text "SVWZ+Miete November" and the purpose "Miete November"
+- **THEN** the app adds the transaction
+
+#### Scenario: Deleted transaction with a purpose and without a reference
+
+- **GIVEN** the user deleted a transaction of -300,00 € on 4 November 2026 with the booking text "MREF+A SVWZ+Miete November", the purpose "Miete November", and no end-to-end reference, which a refresh had delivered
+- **WHEN** the user imports a file with a transaction of -300,00 € on 4 November 2026 with the booking text "MREF+B SVWZ+Miete November" and no purpose
 - **THEN** the app adds the transaction
 
 ### Requirement: Mark new transactions
