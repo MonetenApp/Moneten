@@ -242,7 +242,8 @@ final class AutoRefreshTests {
 		let coordinator = SyncCoordinator()
 		var connectors: [UUID: ScriptedConnector] = [:]
 		private(set) var accesses: [UUID: Access] = [:]
-		private(set) var schedule = RefreshSchedule()
+		private var kept = KeptRefreshSchedule()
+		var schedule: RefreshSchedule { kept.current }
 		/// Runs in `ended` before the ledger takes the results, as `AppModel` waits there for the drawing.
 		var beforeRecord: @MainActor () async -> Void = {}
 
@@ -256,14 +257,18 @@ final class AutoRefreshTests {
 			}
 			ledger = try store.loadLedger()
 			coordinator.deliver = { [unowned self] id, result in
-				let merged = try store.merge(.refresh(result), into: id)
+				let now = Date()
+				let (merged, complete) = try store.merge(refresh: result, into: id, now: now)
 				ledger.apply(merged)
 				announcer.stored(merged.added)
-				if result.transactionFailure == nil { remember { $0.complete(id, at: Date()) } }
+				if let complete {
+					ledger.upsert(complete)
+					kept.take { $0.end([id], at: now) }
+				}
 			}
 			coordinator.startedUnattended = { [unowned self] access in remember { $0.startLogin(of: access, at: Date()) } }
-			coordinator.ended = { [unowned self] access, results, attended in
-				remember { $0.record(results, of: access, attended: attended) }
+			coordinator.ended = { [unowned self] access, results, _ in
+				remember { $0.record(results, of: access, automatic: coordinator.isAutomatic(access)) }
 				await beforeRecord()
 				for (id, result) in results {
 					guard var a = ledger.account(id) else { continue }
@@ -275,9 +280,7 @@ final class AutoRefreshTests {
 		}
 
 		private func remember(_ change: (inout RefreshSchedule) -> Void) {
-			let old = schedule
-			change(&schedule)
-			do { try store.save(schedule, replacing: old) } catch { Issue.record(error) }
+			do { try kept.change(in: store, change) } catch { Issue.record(error) }
 		}
 
 		/// The automatic refresh at `now`. Returns the names of the accounts that it asks for, in the order of the ledger.
@@ -294,7 +297,7 @@ final class AutoRefreshTests {
 			let stopped = coordinator.unfinishedAutomaticRefreshes
 			remember { $0.takeBackLogins(of: stopped) }
 			coordinator.cancelAll()
-			schedule = try store.refreshSchedule()
+			kept = KeptRefreshSchedule(stored: try store.refreshSchedule())
 		}
 
 		func refresh(_ plan: [UUID: [AccountRequest]], attended: Bool) {
@@ -350,7 +353,7 @@ final class AutoRefreshTests {
 		await until { !bank.coordinator.isRefreshing }
 	}
 
-	// MARK: At most four automatic logins a day for each bank access
+	// MARK: At most four automatic refreshes a day for each bank access
 
 	/// "Giro" and "Card" at one bank, never refreshed.
 	func twoAccounts() throws -> (bank: Bank, access: Access, giro: Account, card: Account) {
@@ -376,6 +379,22 @@ final class AutoRefreshTests {
 		// Nothing was fetched, as after a quit during the refresh, and the login still counts.
 		#expect(bank.refreshDue(at: Date() + 5.9 * 3600).isEmpty)
 		#expect(bank.ledger.dueAccounts(at: Date() + 6 * 3600 + 60, schedule: bank.schedule)[access.id]?.map(\.name) == ["Giro", "Card"])
+	}
+
+	@Test("The six hours count from the end of an automatic refresh, also when a command of the user joined it")
+	func commandJoinsAutomaticRefresh() async throws {
+		let (bank, access, giro, card) = try twoAccounts()
+		bank.connectors[access.id] = ScriptedConnector([.wait(.milliseconds(300)), .fetched(giro.id, fetched([])), .fetched(card.id, fetched([]))])
+		bank.refreshDue(at: Date())
+		let login = try #require(bank.schedule.logins[access.id])
+		bank.refresh(bank.ledger.refreshAccounts(.account(giro.id)), attended: true)
+		#expect(!bank.coordinator.runsUnattended(access.id))
+		await until { !bank.coordinator.isRefreshing }
+		let end = try #require(bank.schedule.logins[access.id])
+		#expect(end.timeIntervalSince(login) > 0.2)  // time-ok: the refresh waits 0.3 seconds, a lower bound
+		#expect(end == bank.schedule.ended[giro.id])
+		// A run in between fetches nothing, instead of one account without the other.
+		#expect(bank.refreshDue(at: login + 6 * 3600 + 0.1).isEmpty)
 	}
 
 	@Test("After a lock during an automatic refresh, the unlock fetches only the account that was not complete, and then nothing for six hours")

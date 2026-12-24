@@ -246,7 +246,7 @@ struct AccessStoreTests {
 		#expect(schedule == RefreshSchedule())
 		let empty = schedule
 		schedule.startLogin(of: Self.access, at: two)
-		schedule.cancel([giro.id], at: two + 60)
+		schedule.end([giro.id], at: two + 60)
 		try store.save(schedule, replacing: empty)
 		try store.save(giro)
 		try store.recordRefresh(of: Self.access.id, state: AccessState(Data([1])), accounts: [giro])
@@ -260,6 +260,73 @@ struct AccessStoreTests {
 		after.takeBackLogins(of: [Self.access.id])
 		try reopened.save(after, replacing: schedule)
 		#expect(try reopened.refreshSchedule() == RefreshSchedule(ended: [giro.id: two + 60]))
+	}
+
+	@Test("The accounts of a setup that bring the end of a refresh are in the schedule with it, also a failed one, and a later try that is stored stays")
+	func scheduleOfSetup() throws {
+		let store = try Vault(testing: folder).create(password: Self.password, starterCategories: [])
+		let now = Date(timeIntervalSince1970: 1_798_120_800)
+		let access = Access(source: .extension(id: "Wallet"), bankName: "Wallet", loginName: "erika77")
+		func account(_ remoteID: String, _ refreshedAt: Date?, _ error: RefreshError? = nil) -> Account {
+			Account(position: 0, name: remoteID, kind: .giro, source: .bank, accessID: access.id, remoteID: remoteID, refreshedAt: refreshedAt, refreshError: error)
+		}
+		let wallet = account("Wallet", now), depot = account("Depot", nil, RefreshError(failure: .network("timeout"), date: now)), listed = account("Listed", nil)
+		let accounts = try store.add(access, state: nil, accounts: [wallet, depot, listed]).accounts
+		let schedule = try store.refreshSchedule()
+		#expect(schedule == RefreshSchedule(ended: [wallet.id: now, depot.id: now]))
+		#expect(Ledger(accounts: accounts).dueAccounts(at: now + 60, schedule: schedule).mapValues { $0.map(\.name) } == [access.id: ["Listed"]])
+
+		// The failed try of "Depot" stays known after its error went, and the account is connected again.
+		var again = depot
+		again.refreshError = nil
+		again.refreshedAt = now - 86_400
+		try store.add(access, state: nil, accounts: [again])
+		#expect(try store.refreshSchedule().ended[depot.id] == now)
+	}
+
+	@Test("A change of the schedule that the database refused is stored with the next change, also with one that changes nothing", arguments: [false, true])
+	func refusedSchedule(changes: Bool) throws {
+		let store = try Vault(testing: folder).create(password: Self.password, starterCategories: [])
+		let giro = giro()
+		try store.add(Self.access, state: nil, accounts: [giro])
+		let now = Date(timeIntervalSince1970: 1_798_120_800)
+		var kept = KeptRefreshSchedule(stored: try store.refreshSchedule())
+		try store.queue.write { db in
+			try db.execute(sql: "CREATE TRIGGER refuse BEFORE UPDATE ON account BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
+		}
+		#expect(throws: DatabaseError.self) { try kept.change(in: store) { $0.end([giro.id], at: now) } }
+		#expect(kept.current.ended == [giro.id: now])
+		#expect(try store.refreshSchedule() == RefreshSchedule())
+		try store.queue.write { db in try db.execute(sql: "DROP TRIGGER refuse") }
+		try kept.change(in: store) { if changes { $0.startLogin(of: Self.access, at: now) } }
+		#expect(try store.refreshSchedule() == RefreshSchedule(ended: [giro.id: now], logins: changes ? [Self.access.id: now] : [:]))
+	}
+
+	@Test("A refresh stores its rows, the time of the account, and its place in the schedule together or not at all")
+	func refreshOfAnAccount() throws {
+		let store = try Vault(testing: folder).create(password: Self.password, starterCategories: [])
+		let giro = giro()
+		try store.add(Self.access, state: nil, accounts: [giro])
+		let now = Date(timeIntervalSince1970: 1_798_120_800)
+		func result(_ failure: SyncFailure? = nil) -> RefreshResult {
+			let row = Transaction(accountID: giro.id, bookingDate: Day(year: 2026, month: 12, day: 23), amountMinor: -1_250, currency: "EUR", name: "Kaffeehaus", purpose: "Coffee")
+			return RefreshResult(balance: nil, transactions: failure == nil ? FetchedTransactions(rows: [row], from: nil) : nil, transactionFailure: failure)
+		}
+		try store.queue.write { db in
+			try db.execute(sql: "CREATE TRIGGER refuse BEFORE UPDATE OF refreshEndedAt ON account BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
+		}
+		#expect(throws: DatabaseError.self) { try store.merge(refresh: result(), into: giro.id, now: now) }
+		#expect(try store.loadLedger().transactions.isEmpty)
+		#expect(try store.loadLedger().account(giro.id)?.refreshedAt == nil)
+		try store.queue.write { db in try db.execute(sql: "DROP TRIGGER refuse") }
+
+		#expect(try store.merge(refresh: result(.network("timeout")), into: giro.id, now: now).complete == nil)
+		#expect(try store.refreshSchedule() == RefreshSchedule())
+		let (_, complete) = try store.merge(refresh: result(), into: giro.id, now: now)
+		#expect(complete?.refreshedAt == now)
+		#expect(try store.loadLedger().account(giro.id) == complete)
+		#expect(try store.loadLedger().transactions.count == 1)
+		#expect(try store.refreshSchedule() == RefreshSchedule(ended: [giro.id: now]))
 	}
 
 	@Test("v41 takes the last refresh of each account from its success and its error, and counts it as the automatic login of a bank access")

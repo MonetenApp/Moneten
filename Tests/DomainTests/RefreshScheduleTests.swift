@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import Domain
 
-/// When the automatic refresh may log in to an access (add-account-refresh, "At most four automatic logins a day for
-/// each bank access"). `run` plays the app: it asks once a minute what is due and refreshes it at once.
+/// When the automatic refresh may log in to an access (add-account-refresh, "At most four automatic refreshes a day
+/// for each bank access"). `run` plays the app: it asks once a minute what is due and refreshes it at once.
 @Suite("Refresh schedule")
 struct RefreshScheduleTests {
 	static let bank = Access(source: .fints(bankCode: "12030000", url: URL(string: "https://fints.musterbank.example/")!), bankName: "Musterbank", loginName: "erika77")
@@ -37,7 +37,7 @@ struct RefreshScheduleTests {
 			let date = RefreshScheduleTests.at(hour)
 			let end = failure.map(SyncState.failed) ?? .finished(SyncSummary(finishedAt: date, fetched: Set(ids), failures: [:]))
 			let results = end.accountRefreshes(of: ids, notices: [], at: date)
-			schedule.record(results, of: access.id, attended: attended)
+			schedule.record(results, of: access.id, automatic: !attended)
 			for a in ledger.recorded(results, of: access.id, attended: attended) { ledger.upsert(a) }
 		}
 
@@ -187,6 +187,39 @@ struct RefreshScheduleTests {
 		let schedule = RefreshSchedule(accounts: [giro, card, wallet, Self.account("New")], accesses: [Self.bank, Self.service])
 		#expect(schedule.ended == [giro.id: Self.at(8), card.id: Self.at(10), wallet.id: Self.at(9)])
 		#expect(schedule.logins == [Self.bank.id: Self.at(10)])
+	}
+
+	@Test("Accounts that come with the end of a refresh are not due at once, also a failed one, and a later try that is known stays")
+	func addedAccounts() {
+		var wallet = Self.account("Wallet", of: Self.service), depot = Self.account("Depot", of: Self.service), old = Self.account("Old", of: Self.service)
+		wallet.refreshedAt = Self.at(8)
+		depot.refreshError = RefreshError(failure: .network("timeout"), date: Self.at(8))
+		old.refreshedAt = Self.at(1)
+		var app = App([wallet, depot, old, Self.account("Listed", of: Self.service)], of: Self.service)
+		app.schedule.end([old.id], at: Self.at(7))
+		app.schedule.add(app.ledger.accounts)
+		#expect(app.due(at: 8 + 1.0 / 60) == ["Listed"])
+		#expect(app.due(at: 13) == ["Old", "Listed"])
+		#expect(app.due(at: 14) == ["Wallet", "Depot", "Old", "Listed"])
+	}
+
+	@Test("An account that the setup of an extension connects takes how its fetch ended, and one of a bank keeps its last refresh")
+	func connectedAccount() throws {
+		var migrated = Account(position: 0, name: "Giro", kind: .giro, source: .migrated, iban: "DE02120300000000202051")
+		migrated.refreshedAt = Self.at(-24)
+		var listed = Self.account("1", of: Self.service)
+		listed.iban = "DE02120300000000202051"
+		let ledger = Ledger(accounts: [migrated])
+		#expect(try #require(ledger.accountsToAdd([listed], listed: [listed]).first).refreshedAt == Self.at(-24))
+		listed.refreshedAt = Self.at(8)
+		let connected = try #require(ledger.accountsToAdd([listed], listed: [listed]).first)
+		#expect(connected.id == migrated.id)
+		#expect(connected.refreshedAt == Self.at(8))
+		listed.refreshedAt = nil
+		listed.refreshError = RefreshError(failure: .network("timeout"), date: Self.at(8))
+		let failed = try #require(ledger.accountsToAdd([listed], listed: [listed]).first)
+		#expect(failed.refreshedAt == Self.at(-24))
+		#expect(failed.refreshError == listed.refreshError)
 	}
 
 	@Test("A complete account takes its time and loses its error before the refresh ends, and the lock of ING stays until the end")

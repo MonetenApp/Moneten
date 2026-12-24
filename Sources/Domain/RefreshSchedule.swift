@@ -1,7 +1,7 @@
 import Foundation
 
-/// What the automatic refresh remembers to decide when it may ask a source again ("At most four automatic logins a
-/// day for each bank access"). `Ledger.dueAccounts(at:schedule:calendar:)` is the one place that decides it.
+/// What the automatic refresh remembers to decide when it may ask a source again ("At most four automatic
+/// refreshes a day for each bank access"). `Ledger.dueAccounts(at:schedule:calendar:)` is the one place that decides it.
 ///
 /// It is no part of an account: closing an account and the end of a lock of ING clear the error of a failed refresh, but
 /// the time of the try stays. The database keeps it, so it also survives a restart.
@@ -25,35 +25,38 @@ public struct RefreshSchedule: Equatable, Sendable {
 	/// counts as an automatic login, because nothing says that a user started it. Migration v41 does the same in SQL.
 	public init(accounts: [Account], accesses: [Access]) {
 		self.init()
+		add(accounts)
 		let limited = Set(accesses.filter(\.source.limitsAutomaticLogins).map(\.id))
 		for a in accounts {
+			guard let last = ended[a.id], let access = a.accessID, limited.contains(access) else { continue }
+			logins[access] = max(logins[access] ?? last, last)
+		}
+	}
+
+	/// Accounts that come with the end of a refresh, such as those that the setup of an extension fetched while it listed
+	/// them. A later end that the schedule has already stays, such as the failed try of an account that was closed since.
+	public mutating func add(_ accounts: [Account]) {
+		for a in accounts {
 			guard let last = [a.refreshedAt, a.refreshError?.date].compactMap(\.self).max() else { continue }
-			ended[a.id] = last
-			if let access = a.accessID, limited.contains(access) { logins[access] = max(logins[access] ?? last, last) }
+			ended[a.id] = max(ended[a.id] ?? last, last)
 		}
 	}
 
 	/// The refresh of the access ended with `results`. The six hours of an automatic login then count from this end, as the
 	/// intervals of its accounts do. Otherwise the next login could come some seconds before these accounts are due, fetch
-	/// only another account, and let them wait for six more hours.
-	public mutating func record(_ results: [UUID: AccountRefresh], of access: UUID, attended: Bool) {
+	/// only another account, and let them wait for six more hours. `automatic` says that the automatic refresh started
+	/// this one, also when a command of the user joined it.
+	public mutating func record(_ results: [UUID: AccountRefresh], of access: UUID, automatic: Bool) {
 		for (id, result) in results {
-			let date = switch result {
-			case let .refreshed(date): date
-			case let .failed(error): error.date
-			}
+			let date = result.date
 			ended[id] = date
-			if !attended, let login = logins[access] { logins[access] = max(login, date) }
+			if automatic, let login = logins[access] { logins[access] = max(login, date) }
 		}
 	}
 
-	/// The refresh stored everything of the account, and the other accounts of the access can still be open.
-	public mutating func complete(_ account: UUID, at now: Date) {
-		ended[account] = now
-	}
-
-	/// The user canceled the refresh of the accounts, which counts as a try.
-	public mutating func cancel(_ accounts: Set<UUID>, at now: Date) {
+	/// The refresh of these accounts ended before the one of their access: it stored everything of an account, or the user
+	/// canceled it, which counts as a try.
+	public mutating func end(_ accounts: Set<UUID>, at now: Date) {
 		for id in accounts { ended[id] = now }
 	}
 

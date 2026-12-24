@@ -182,6 +182,20 @@ public final class Store: SavedPINStore {
 		try write { db in try merge(delivery, into: accountID, now: now, in: db) }
 	}
 
+	/// Merges a refresh of one account as `merge(_:into:now:)` does. When the refresh brought everything of the account, the
+	/// same transaction records it as complete: its time and its place in the refresh schedule, so the account never shows
+	/// an error for rows that are stored. Returns the complete account, or nil when it is not complete.
+	public func merge(refresh result: RefreshResult, into accountID: UUID, now: Date = Date()) throws -> (merged: Reconciliation, complete: Account?) {
+		try write { db in
+			let merged = try merge(.refresh(result), into: accountID, now: now, in: db)
+			guard result.transactionFailure == nil, var account = try Account.fetchOne(db, key: accountID), !account.isClosed else { return (merged, nil) }
+			account.recordComplete(at: now)
+			try account.update(db)
+			try db.execute(sql: "UPDATE account SET refreshEndedAt = ? WHERE id = ?", arguments: [now, accountID])
+			return (merged, account)
+		}
+	}
+
 	/// `check` runs before each row that the merge compares or writes, and may throw to stop it. The write then rolls
 	/// back. A file import passes its cancel, so that "Cancel" does not wait for every row of a large file.
 	func merge(_ delivery: Delivery, into accountID: UUID, now: Date, in db: Database, check: () throws -> Void = {}) throws -> Reconciliation {
@@ -241,7 +255,8 @@ public final class Store: SavedPINStore {
 	/// failure leaves no access without accounts. A login that the app has already keeps its access: the
 	/// accounts join it, and it takes the new source. It keeps its stored state, because a refresh that
 	/// waited for the login of the setup starts from that state and may end before or after "Done", so
-	/// the state of the setup would roll it back. Returns the stored access and accounts.
+	/// the state of the setup would roll it back. The end of a refresh that the accounts bring counts for the automatic
+	/// refresh too, so it does not fetch them again at once. Returns the stored access and accounts.
 	@discardableResult
 	public func add(_ access: Access, state: AccessState?, accounts: [Account]) throws -> (access: Access, accounts: [Account]) {
 		try write { db in
@@ -251,6 +266,10 @@ public final class Store: SavedPINStore {
 			try record.save(db)
 			let linked = accounts.map { a -> Account in var a = a; a.accessID = record.id; return a }
 			for a in linked { try a.save(db) }
+			let old = try Self.refreshSchedule(in: db)
+			var schedule = old
+			schedule.add(linked)
+			try Self.save(schedule, replacing: old, in: db)
 			return (record.access, linked)
 		}
 	}
@@ -281,18 +300,20 @@ public final class Store: SavedPINStore {
 
 	/// What the automatic refresh remembers. The app reads it when it unlocks.
 	public func refreshSchedule() throws -> RefreshSchedule {
-		try queue.read { db in
-			func dates(_ sql: String) throws -> [UUID: Date] {
-				Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: sql).map { ($0[0], $0[1]) })
-			}
-			return RefreshSchedule(ended: try dates("SELECT id, refreshEndedAt FROM account WHERE refreshEndedAt IS NOT NULL"),
-				logins: try dates("SELECT id, automaticLoginAt FROM access WHERE automaticLoginAt IS NOT NULL"))
+		try queue.read(Self.refreshSchedule)
+	}
+
+	private static func refreshSchedule(in db: Database) throws -> RefreshSchedule {
+		func dates(_ sql: String) throws -> [UUID: Date] {
+			Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: sql).map { ($0[0], $0[1]) })
 		}
+		return RefreshSchedule(ended: try dates("SELECT id, refreshEndedAt FROM account WHERE refreshEndedAt IS NOT NULL"),
+			logins: try dates("SELECT id, automaticLoginAt FROM access WHERE automaticLoginAt IS NOT NULL"))
 	}
 
 	/// Stores the entries of `schedule` that differ from `old`, the one that the database holds. `Account` and `Access`
 	/// do not have the two columns, so no other write of an account or an access changes them.
-	public func save(_ schedule: RefreshSchedule, replacing old: RefreshSchedule) throws {
+	func save(_ schedule: RefreshSchedule, replacing old: RefreshSchedule) throws {
 		try write { db in try Self.save(schedule, replacing: old, in: db) }
 	}
 

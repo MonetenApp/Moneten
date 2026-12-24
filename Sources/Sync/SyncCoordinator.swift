@@ -68,7 +68,7 @@ public final class SyncCoordinator {
 	/// its turn comes. Its accounts stay due, and a refresh by hand still runs.
 	@ObservationIgnored public var pausesUnattended: @MainActor (UUID) -> Bool = { _ in false }
 	/// Runs on the main actor when a refresh that may not ask the user starts, before its connector does, so that the app
-	/// counts its login ("At most four automatic logins a day for each bank access").
+	/// counts its login ("At most four automatic refreshes a day for each bank access").
 	@ObservationIgnored public var startedUnattended: @MainActor (Access) -> Void = { _ in }
 	/// For each access, one entry per run that ended and that the app has not recorded yet, in order: whether an account
 	/// of the run ended with the lock of ING. The app may record a run later, after the table is drawn, so until then
@@ -167,6 +167,12 @@ public final class SyncCoordinator {
 	/// True while the access runs a refresh that may not ask the user.
 	public func runsUnattended(_ access: UUID) -> Bool {
 		attendance[access].map { !$0.isOn } ?? false
+	}
+
+	/// True while the access runs a refresh that the automatic refresh started, also when a command joined it, until
+	/// `ended` returns.
+	public func isAutomatic(_ access: UUID) -> Bool {
+		attendance[access]?.isAutomatic ?? false
 	}
 
 	/// Makes attended the refreshes of the access that fetch a named account. A job in the queue exists only

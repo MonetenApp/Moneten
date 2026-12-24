@@ -95,7 +95,7 @@ struct AutomaticRefreshTests {
 	func canceled() {
 		let giro = Self.account("Giro")
 		var schedule = RefreshSchedule(accounts: [giro], accesses: [])
-		schedule.cancel([giro.id], at: Self.hours(3))
+		schedule.end([giro.id], at: Self.hours(3))
 		#expect(Self.due([giro], schedule, at: Self.hours(8.9)).isEmpty)
 		#expect(Self.due([giro], schedule, at: Self.hours(9)) == [Self.access: ["Giro"]])
 	}

@@ -101,6 +101,20 @@ The app SHALL offer the setting "Refresh" in the account settings with the value
 - **THEN** "Giro" shows no error
 - **AND** the automatic refresh fetches "Giro" not before 14:00
 
+#### Scenario: New accounts of an extension
+
+- **GIVEN** the setup of an extension fetched "Wallet" and failed for "Depot" at 10:00, and both have the interval "four times a day"
+- **WHEN** the automatic refresh runs at 10:01
+- **THEN** it fetches neither "Wallet" nor "Depot"
+- **AND** the first automatic run after 16:00 fetches both
+
+#### Scenario: Extension that connects an account
+
+- **GIVEN** the migrated account "Giro", which was never refreshed
+- **WHEN** the setup of an extension connects "Giro" and fetches it at 10:00
+- **THEN** "Giro" shows 10:00 as the time of its last refresh
+- **AND** the automatic refresh does not fetch it before 16:00
+
 #### Scenario: Automatic run at the end of a refresh
 
 - **GIVEN** "Giro" has the interval "four times a day" and its refresh ends at 14:00:30
@@ -115,9 +129,9 @@ The app SHALL offer the setting "Refresh" in the account settings with the value
 - **THEN** "Giro" has the interval "four times a day"
 - **AND** "Card" keeps "once a day"
 
-### Requirement: At most four automatic logins a day for each bank access
+### Requirement: At most four automatic refreshes a day for each bank access
 
-The app SHALL start the next automatic login of a bank access at least six hours after the end of its last automatic refresh, or after the start of one that did not end. So at most four start in 24 hours, also after a restart. The login fetches every account of the access that is due then. An account that becomes due earlier waits for that login. A refresh by hand is always possible, is no automatic login, and moves only the accounts that it fetched. An access of an extension has no such limit.
+The app SHALL start an automatic refresh of a bank access at least six hours after the end of the last one, or after the start of one that did not end. So at most four start in 24 hours, also after a restart. It fetches every account that is due then. A second login of the same refresh counts with it: after an unlock, or for a second dialog that the bank needs. A refresh by hand is always possible and moves only the accounts that it fetched. An access of an extension has no such limit.
 
 #### Scenario: Two accounts that are due at different times
 
@@ -140,6 +154,19 @@ The app SHALL start the next automatic login of a bank access at least six hours
 - **THEN** its logins at 14:00, 20:00, and 02:00 fetch only "Giro"
 - **AND** its login at 08:00 fetches "Giro" and "Savings"
 - **AND** no login fetches "Old card"
+
+#### Scenario: Command during an automatic refresh
+
+- **GIVEN** the app started an automatic refresh of "Giro" and "Card" of one bank access at 14:00:00
+- **WHEN** the user refreshes "Giro" by hand at 14:00:10, and the running refresh fetches both accounts until 14:00:30
+- **THEN** the app logs in to this bank by itself again at the first automatic run after 20:00:30, and fetches both accounts
+
+#### Scenario: Second dialog of comdirect
+
+- **GIVEN** the app started an automatic refresh of "Giro" at comdirect at 14:00, and comdirect asks to send the request again
+- **WHEN** the app fetches "Giro" in a second dialog, and the refresh ends at 14:01
+- **THEN** both dialogs count as one automatic refresh
+- **AND** the next one starts not before 20:01
 
 #### Scenario: Quit during an automatic refresh
 

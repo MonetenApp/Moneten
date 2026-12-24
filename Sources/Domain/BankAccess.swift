@@ -190,6 +190,8 @@ extension Ledger {
 				account.bankBalanceDate = nil
 				account.accessID = candidate.accessID
 				account.remoteID = candidate.remoteID
+				// The setup of an extension fetches the accounts while it lists them, so the candidate brings how that ended.
+				if let refresh = candidate.lastRefresh { account.record(refresh) }
 				return account
 			}
 			var account = candidate
@@ -496,6 +498,13 @@ public struct RefreshError: Codable, Hashable, Sendable {
 public enum AccountRefresh: Sendable, Equatable {
 	case refreshed(Date)
 	case failed(RefreshError)
+
+	var date: Date {
+		switch self {
+		case let .refreshed(date): date
+		case let .failed(error): error.date
+		}
+	}
 }
 
 extension Ledger {
@@ -574,6 +583,9 @@ extension RefreshError {
 }
 
 extension Account {
+	/// How the last refresh ended, or nil when there was none.
+	var lastRefresh: AccountRefresh? { refreshError.map(AccountRefresh.failed) ?? refreshedAt.map(AccountRefresh.refreshed) }
+
 	/// A success records its time and clears the error ("An error ends with the next success"). A
 	/// failure keeps the time of the last success. A closed account records neither, because the end of a refresh
 	/// that ran while the user closed it says nothing about the account any more.
