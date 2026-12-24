@@ -870,7 +870,8 @@ struct FinTSConnectorTests {
 		let undated = AccountRequest(accountID: UUID(), name: "Undated", remoteID: "1234567899", currency: "EUR")
 		let batch = AccountRequest(accountID: UUID(), name: "Batch", remoteID: "1234567898", currency: "EUR")
 		let tagged = AccountRequest(accountID: UUID(), name: "Tagged", remoteID: "1234567897", currency: "EUR")
-		let report = try await refresh("read cmd; cat '\(lines.path)'", accounts: [Self.giro, Self.savings, card, creditCard, undated, batch, tagged] + depots)
+		let withoutPurpose = ["1234567896", "1234567895"].map { AccountRequest(accountID: UUID(), name: $0, remoteID: $0, currency: "EUR") }
+		let report = try await refresh("read cmd; cat '\(lines.path)'", accounts: [Self.giro, Self.savings, card, creditCard, undated, batch, tagged] + withoutPurpose + depots)
 
 		guard case let .fetched(depot) = report.outcomes[depots[0].accountID] else { Issue.record("depot not fetched"); return }
 		#expect(depot.balance == Money(minorUnits: 2_451_837, currency: "EUR"))
@@ -1082,6 +1083,49 @@ struct FinTSConnectorTests {
 		}
 		let amounts: [Int64] = ledger.transactions(ofAccount: giro.id).map(\.amountMinor).sorted(by: >)
 		let expected: [Int64] = texts.indices.map { Int64($0 + 1) * -100 }
+		#expect(amounts == expected)
+	}
+
+	/// The bookings of `withoutPurpose` of the self-test of the helper in a CAMT file.
+	private static var camtWithoutPurpose: String {
+		let party = "<RltdPties><Cdtr><Pty><Nm>Stadtwerke Musterstadt</Nm></Pty></Cdtr><CdtrAcct><Id><IBAN>DE02120300000000202051</IBAN></Id></CdtrAcct></RltdPties>"
+		func detail(_ reference: String, _ party: String) -> String { "<TxDtls><Refs><EndToEndId>\(reference)</EndToEndId></Refs>\(party)</TxDtls>" }
+		let details: [String] = [detail("RE-2026-7", party), detail(" RE 2026 8 ", ""), detail("NOTPROVIDED", party), detail("  ", party),
+			detail("RE-2026-9", party) + detail("RE-2026-9", party)]
+		let entries: [String] = details.enumerated().map { i, detail in
+			"<Ntry><Amt Ccy=\"EUR\">\(i + 1).00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-09</Dt></BookgDt><NtryDtls>\(detail)</NtryDtls></Ntry>"
+		}
+		return "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.053.001.08\"><BkToCstmrStmt><Stmt>\(entries.joined())</Stmt></BkToCstmrStmt></Document>"
+	}
+
+	/// The same bookings of the self-test in an MT940 file. No text has a purpose after `SVWZ+`.
+	private static var mt940WithoutPurpose: String {
+		let fields: [String] = [
+			"105?00FOLGELASTSCHRIFT?20EREF+RE-2026-7?21MREF+M-1?22CRED+DE98ZZZ09999999999?30BYLADEM1001?31DE02120300000000202051?32Stadtwerke Musterstadt",
+			"105?00FOLGELASTSCHRIFT?20EREF+RE-2026-1001-ABCDEFGHI?21JKL?22KREF+K-7?32Stadtwerke Musterstadt Vers?33orgung GmbH",
+			"105?00FOLGELASTSCHRIFT?20Abschlag EREF+RE-2026-9?32Stadtwerke Musterstadt", "105?00FOLGELASTSCHRIFT?20EREF+RE-2026-10?21SVWZ+?32Stadtwerke Musterstadt",
+		]
+		let bookings: [String] = fields.enumerated().flatMap { i, field in [":61:2611091109D\(i + 1),00NDDTNONREF", ":86:" + field] }
+		return ([":20:STARTUMS", ":25:12030000/0000202051", ":28C:00000/001", ":60F:C261101EUR1000,00"] + bookings + [":62F:C261109EUR990,00", "-"]).joined(separator: "\r\n") + "\r\n"
+	}
+
+	@Test("A booking with a reference and without a purpose is one row from a file and from a refresh, in either order", arguments: [
+		("1234567896", FinTSConnectorTests.camtWithoutPurpose, 5), ("1234567895", FinTSConnectorTests.mt940WithoutPurpose, 4),
+	], [false, true])
+	func bookingWithoutPurposeFromFileAndRefresh(statement: (account: String, file: String, count: Int), fileFirst: Bool) async throws {
+		let lines = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "helper-lines.jsonl")
+		let account = AccountRequest(accountID: UUID(), name: "Giro", remoteID: statement.account, currency: "EUR")
+		let report = try await refresh("read cmd; grep \(statement.account) '\(lines.path)'", accounts: [account])
+		guard case let .fetched(result) = report.outcomes[account.accountID] else { Issue.record("not fetched"); return }
+		let file = try TransactionFileImporter.parse(Data(statement.file.utf8), currency: "EUR").transactions
+		#expect(file.count == statement.count)
+		let giro = Account(id: account.accountID, position: 0, name: "Giro", kind: .giro, source: .bank)
+		var ledger = Ledger(accounts: [giro])
+		for delivery in fileFirst ? [Delivery.file(file), .refresh(result)] : [.refresh(result), .file(file)] {
+			ledger.apply(reconcile(delivery, into: giro, stored: ledger.transactions(ofAccount: giro.id), deleted: [], rules: Categorizer(ledger: ledger), now: Date()))
+		}
+		let amounts: [Int64] = ledger.transactions(ofAccount: giro.id).map(\.amountMinor).sorted(by: >)
+		let expected: [Int64] = (1...statement.count).map { Int64($0) * -100 }
 		#expect(amounts == expected)
 	}
 

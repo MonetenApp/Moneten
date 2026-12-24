@@ -410,22 +410,22 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 	for (j, t) in stored.enumerated() where days.contains(t.sourceBookingDate) && !taken.contains(.live(j)) {
 		try checkpoint()
 		let identity = Identity(t)
-		candidates[identity.key, default: []].append((.live(j), identity))
+		for key in identity.storedKeys { candidates[key, default: []].append((.live(j), identity)) }
 	}
 	for (k, d) in deleted.enumerated() where days.contains(d.bookingDate) && !taken.contains(.deleted(k)) {
 		try checkpoint()
 		let identity = Identity(d)
-		candidates[identity.key, default: []].append((.deleted(k), identity))
+		for key in identity.storedKeys { candidates[key, default: []].append((.deleted(k), identity)) }
 	}
 	let identities = rows.map(Identity.init)
 	for step in Identity.steps {
 		for i in rows.indices where result[i] == nil {
 			try checkpoint()
 			let delivered = identities[i]
-			let keys = step.fit == .entryText ? delivered.entryTextKeys : [delivered.key]
-			guard let match = keys.lazy.compactMap({ key in
+			let matches = delivered.keys(for: step.fit).compactMap { key in
 				candidates[key]?.first { !taken.contains($0.slot) && step.accepts(delivered, $0.identity) }
-			}).first else { continue }
+			}
+			guard let match = matches.first(where: { if case .live = $0.slot { true } else { false } }) ?? matches.first else { continue }
 			taken.insert(match.slot)
 			result[i] = Partner(slot: match.slot, evidence: .fingerprint)
 		}
@@ -484,7 +484,7 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		try checkpoint()
 		let t = stored[j]
 		byDay[liveMatches[j]!.day, default: []].append(.live(j))
-		byKey[liveMatches[j]!.identity.key, default: []].append(.live(j))
+		for key in liveMatches[j]!.identity.storedKeys { byKey[key, default: []].append(.live(j)) }
 		if let reference = liveMatches[j]!.identity.endToEnd { byReference[reference, default: []].append(.live(j)) }
 		if let id = t.fileIdentity { byFileIdentity[id, default: []].append(.live(j)) }
 		if let id = t.sourceID { byID[Transaction.matchingID(id), default: []].append(.live(j)) }
@@ -493,7 +493,7 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		try checkpoint()
 		let d = deleted[k]
 		byDay[deadMatches[k]!.day, default: []].append(.deleted(k))
-		byKey[deadMatches[k]!.identity.key, default: []].append(.deleted(k))
+		for key in deadMatches[k]!.identity.storedKeys { byKey[key, default: []].append(.deleted(k)) }
 		if let reference = deadMatches[k]!.identity.endToEnd { byReference[reference, default: []].append(.deleted(k)) }
 		if let id = d.fileIdentity { byFileIdentity[id, default: []].append(.deleted(k)) }
 		if let id = d.sourceID { byID[Transaction.matchingID(id), default: []].append(.deleted(k)) }
@@ -504,7 +504,7 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		try checkpoint()
 		let initialSlots: [Slot] = (t.isPending ? byDay[matches[i].day] : byKey[incoming[i].key]) ?? []
 		var slots: Set<Slot> = Set(initialSlots)
-		if !t.isPending { for key in incoming[i].entryTextKeys { slots.formUnion(byKey[key] ?? []) } }
+		if !t.isPending { for key in incoming[i].keys(for: .entryText) { slots.formUnion(byKey[key] ?? []) } }
 		if let id = t.sourceID { slots.formUnion(byID[id] ?? []) }
 		if let id = t.fileIdentity { slots.formUnion(byFileIdentity[id] ?? []) }
 		if t.isPending, let reference = incoming[i].endToEnd { slots.formUnion(byReference[reference] ?? []) }
@@ -712,6 +712,7 @@ struct Identity {
 	let counterparty: String?
 	let endToEnd: String?
 	let entryText: EntryText
+	let referenceAlone: ReferenceAlone?
 
 	/// The booking text of a row without a name and an IBAN. A CAMT entry without details is such a row. A refresh reads the
 	/// purpose and the reference out of its text, and a file does not, so the two rows are the same booking although their
@@ -772,6 +773,51 @@ struct Identity {
 		}
 	}
 
+	/// A row with a reference and without a purpose of its own (issue #705). A refresh gives it the reference as the purpose. A CAMT
+	/// file has no purpose for it, and an MT940 file keeps the whole text when its SEPA tags name no purpose.
+	struct ReferenceAlone {
+		/// The folded reference, which is the purpose that a refresh gives the row.
+		let purpose: String
+		/// The purpose of the row is the whole text of MT940.
+		let isWholeText: Bool
+		/// Nil when it is unknown, which is not the same as an empty name: a deleted row keeps only what its file identity holds.
+		/// The name and the mandate are folded only for a comparison, because folding them for every row slows a long history.
+		private let name: String?
+		private let mandate: String?
+
+		/// `folded` is the folded `purpose`.
+		init?(reference: String?, purpose: String, folded: String, name: String?, mandate: String?) {
+			guard let reference = reference.map(Identity.folded), !reference.isEmpty else { return nil }
+			isWholeText = !folded.isEmpty && folded != reference
+			if isWholeText, Reading(tagsOf: purpose) != Reading(purpose: reference, endToEnd: reference) { return nil }
+			self.purpose = reference
+			self.name = name
+			self.mandate = mandate
+		}
+
+		enum Names { case equal, cut, different, unknown }
+
+		func names(_ other: ReferenceAlone) -> Names {
+			guard let name, let otherName = other.name else { return .unknown }
+			let mine = Self.foldedName(name), others = Self.foldedName(otherName)
+			if mine == others { return .equal }
+			return (Self.isCut(name) && others.hasPrefix(mine)) || (Self.isCut(otherName) && mine.hasPrefix(others)) ? .cut : .different
+		}
+
+		/// Two texts of MT940 that differ, or two mandates that differ, are two bookings.
+		func contradicts(_ other: ReferenceAlone) -> Bool {
+			if isWholeText && other.isWholeText { return true }
+			guard let mandate, let otherMandate = other.mandate else { return false }
+			return Identity.folded(mandate) != Identity.folded(otherMandate)
+		}
+
+		private static func foldedName(_ name: String) -> String { Identity.folded(TextFolding.rereadAsUTF8(name)) }
+
+		/// Whether a name fills the first name field of MT940, the only one that a refresh gives. The field has 27 characters, and
+		/// the helper trims a space at its end.
+		private static func isCut(_ name: String) -> Bool { (26...27).contains(name.unicodeScalars.count) }
+	}
+
 	/// The purpose is folded without white space, so the 27-character lines of an MT940 purpose and the
 	/// same text in one line have the same key.
 	struct Key: Hashable {
@@ -785,7 +831,8 @@ struct Identity {
 	/// The better fit first.
 	enum Fit: Int {
 		case exact
-		/// One row has no purpose, and the other has only what a refresh reads out of the booking text of both (`EntryText`).
+		/// One row has no purpose, and the other has only what a refresh reads out of the booking text of both (`EntryText`), or
+		/// both say no more than the same reference, and their IBANs or, when both lack one, their names are equal (`ReferenceAlone`).
 		case entryText
 		/// A file often lacks the counterparty or the reference where a refresh has them.
 		case compatible
@@ -814,8 +861,8 @@ struct Identity {
 	static let steps = [Step(fit: .exact, pending: .same), Step(fit: .entryText, pending: .same), Step(fit: .compatible, pending: .same),
 		Step(fit: .exact, pending: .bookedVersion), Step(fit: .entryText, pending: .bookedVersion), Step(fit: .compatible, pending: .bookedVersion)]
 
-	init(fileIdentity: String?, sourceID: String?, day: Day, amount: Int64, currency: String, isPending: Bool, purpose: String, counterparty: String?, endToEnd: String?,
-		entryText: EntryText) {
+	init(fileIdentity: String?, sourceID: String?, day: Day, amount: Int64, currency: String, isPending: Bool, name: String?, purpose: String, counterparty: String?, endToEnd: String?,
+		mandate: String?, entryText: EntryText) {
 		self.fileIdentity = fileIdentity
 		self.sourceID = sourceID.map(Transaction.matchingID)
 		remoteID = Self.remote(sourceID)
@@ -824,6 +871,7 @@ struct Identity {
 		self.counterparty = counterparty.map(TextFolding.accountKey).flatMap { $0.isEmpty ? nil : $0 }
 		self.endToEnd = endToEnd.flatMap { $0.isEmpty || $0 == "NOTPROVIDED" ? nil : $0 }
 		self.entryText = self.counterparty == nil ? entryText : .none
+		referenceAlone = ReferenceAlone(reference: self.endToEnd, purpose: purpose, folded: key.purpose, name: name, mandate: mandate)
 	}
 
 	static func folded(_ text: String) -> String {
@@ -833,20 +881,20 @@ struct Identity {
 	/// An edited row is found by the values of its source.
 	init(_ t: Transaction) {
 		let delivered = t.sourceValues
-		self.init(fileIdentity: t.fileIdentity, sourceID: t.sourceID, day: delivered.bookingDate, amount: delivered.amountMinor, currency: t.currency, isPending: t.isPending, purpose: delivered.purpose,
-			counterparty: t.counterpartyIBAN, endToEnd: t.endToEndReference,
+		self.init(fileIdentity: t.fileIdentity, sourceID: t.sourceID, day: delivered.bookingDate, amount: delivered.amountMinor, currency: t.currency, isPending: t.isPending, name: delivered.name, purpose: delivered.purpose,
+			counterparty: t.counterpartyIBAN, endToEnd: t.endToEndReference, mandate: t.mandateReference,
 			entryText: delivered.name.allSatisfy(\.isWhitespace) ? EntryText(t.bookingText ?? "") : .none)
 	}
 
-	/// A deleted row keeps neither its name nor its booking text. Its purpose can come from the booking text of the other row.
+	/// A deleted row keeps neither its name, except in a file identity without an IBAN, nor its booking text and its mandate. Its purpose can come from the booking text of the other row.
 	/// Without a purpose, only its file identity can show that it had no name. Without that proof the two rows stay apart, because a
 	/// deleted row that returns is better than a real booking that is missing from the balance.
 	init(_ d: DeletedTransaction) {
 		let purpose = Self.folded(d.purpose)
 		let unnamed = purpose.isEmpty && d.fileIdentity != nil && d.fileIdentity == Transaction.fileIdentity(day: d.bookingDate, amount: d.amountMinor,
 			currency: d.currency, purpose: "", counterparty: "name:", sourceID: nil, endToEnd: nil)
-		self.init(fileIdentity: d.fileIdentity, sourceID: d.sourceID, day: d.bookingDate, amount: d.amountMinor, currency: d.currency, isPending: d.isPending, purpose: d.purpose,
-			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: !purpose.isEmpty || unnamed ? .unknown : .none)
+		self.init(fileIdentity: d.fileIdentity, sourceID: d.sourceID, day: d.bookingDate, amount: d.amountMinor, currency: d.currency, isPending: d.isPending, name: d.fileIdentity.flatMap(Transaction.name(inFileIdentity:)), purpose: d.purpose,
+			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, mandate: nil, entryText: !purpose.isEmpty || unnamed ? .unknown : .none)
 	}
 
 	static func remote(_ sourceID: String?) -> String? {
@@ -863,12 +911,29 @@ struct Identity {
 		return true
 	}
 
-	/// The keys of the rows that can fit this one by `Fit.entryText`.
-	var entryTextKeys: [Key] {
-		guard case let .text(_, readings) = entryText else { return [] }
-		let purposes = key.purpose.isEmpty ? readings.map(\.purpose).filter { !$0.isEmpty } : readings.contains(reading) ? [""] : []
-		return purposes.map { Key(day: key.day, amount: key.amount, currency: key.currency, purpose: $0) }
+	/// The keys under which a stored or deleted row is found: its own one, and the one that a refresh gives the row.
+	var storedKeys: [Key] {
+		guard let referenceKey, referenceKey != key else { return [key] }
+		return [key, referenceKey]
 	}
+
+	/// The keys of the stored and deleted rows that can fit this one by `fit`.
+	func keys(for fit: Fit) -> [Key] {
+		switch fit {
+		case .exact: [key]
+		case .entryText: entryTextPurposes.map(key(purpose:)) + (referenceKey.map { [$0] } ?? [])
+		case .compatible: storedKeys
+		}
+	}
+
+	private var referenceKey: Key? { referenceAlone.map { key(purpose: $0.purpose) } }
+
+	private var entryTextPurposes: [String] {
+		guard case let .text(_, readings) = entryText else { return [] }
+		return key.purpose.isEmpty ? readings.map(\.purpose).filter { !$0.isEmpty } : readings.contains(reading) ? [""] : []
+	}
+
+	private func key(purpose: String) -> Key { Key(day: key.day, amount: key.amount, currency: key.currency, purpose: purpose) }
 
 	private var reading: Reading { Reading(purpose: key.purpose, endToEnd: endToEnd.map(Self.folded)) }
 
@@ -889,9 +954,40 @@ struct Identity {
 		}
 	}
 
+	/// How the counterparties of two rows with `ReferenceAlone` compare. The names decide when an IBAN is missing. Nil when one of the
+	/// rows is no such row.
+	private func names(_ other: Identity) -> ReferenceAlone.Names? {
+		guard let referenceAlone, let others = other.referenceAlone else { return nil }
+		if counterparty != nil && other.counterparty != nil { return counterparty == other.counterparty ? .equal : .different }
+		return referenceAlone.names(others)
+	}
+
+	/// The fit of two rows with other purposes that say no more than the same reference. An unknown name is no agreement, because a
+	/// deleted row that returns is better than a real booking that is missing from the balance.
+	private func referenceFit(_ other: Identity) -> Fit? {
+		guard let mine = referenceAlone, let others = other.referenceAlone, endToEnd == other.endToEnd,
+			key.day == other.key.day, key.amount == other.key.amount, key.currency == other.key.currency, !mine.contradicts(others) else { return nil }
+		return switch names(other) {
+		case .equal: counterparty == other.counterparty ? .entryText : .compatible
+		case .cut: .compatible
+		default: nil
+		}
+	}
+
 	func fit(_ other: Identity) -> Fit? {
-		guard key == other.key else { return sharesEntryText(with: other) ? .entryText : nil }
-		if counterparty == other.counterparty && endToEnd == other.endToEnd { return .exact }
+		guard key == other.key else { return referenceFit(other) ?? (sharesEntryText(with: other) ? .entryText : nil) }
+		if counterparty == other.counterparty && endToEnd == other.endToEnd {
+			// Equal rows match whatever their names say, because a bank can change a name and a deleted row can have none. But a
+			// row of the same name comes first.
+			return switch names(other) {
+			case .cut: .entryText
+			case .different: .compatible
+			// A refresh removes a stored pending row that it does not match, so a pending row takes that one before a deleted row.
+			case .unknown where isPending && other.isPending: .entryText
+			default: .exact
+			}
+		}
+		if names(other) == .unknown { return nil }
 		func agree(_ a: String?, _ b: String?) -> Bool { a == nil || b == nil || a == b }
 		return agree(counterparty, other.counterparty) && agree(endToEnd, other.endToEnd) ? .compatible : nil
 	}
@@ -1083,6 +1179,23 @@ extension Transaction {
 	static func fileIdentity(day: Day, amount: Int64, currency: String, purpose: String, counterparty: String, sourceID: String?, endToEnd: String?) -> String {
 		"file:1:" + [String(day.rawValue), String(amount), currency, purpose, counterparty, sourceID ?? "", endToEnd ?? ""]
 			.map { "\($0.utf8.count):\($0)" }.joined()
+	}
+
+	/// The folded name in the counterparty of a file identity, or nil when the identity has an IBAN there.
+	static func name(inFileIdentity identity: String) -> String? {
+		let prefix = "file:1:"
+		guard identity.hasPrefix(prefix) else { return nil }
+		var rest = identity.utf8.dropFirst(prefix.utf8.count)
+		var field = rest.prefix(0)
+		// The counterparty is the fifth field.
+		for _ in 0..<5 {
+			guard let colon = rest.firstIndex(of: UInt8(ascii: ":")), let length = Int(String(decoding: rest[..<colon], as: UTF8.self)), length >= 0 else { return nil }
+			let value = rest[colon...].dropFirst()
+			field = value.prefix(length)
+			rest = value.dropFirst(length)
+		}
+		let counterparty = String(decoding: field, as: UTF8.self)
+		return counterparty.hasPrefix("name:") ? String(counterparty.dropFirst("name:".count)) : nil
 	}
 
 	/// The migration ID of a booked row whose row in the source is still pending, because a file or a bank booked it
