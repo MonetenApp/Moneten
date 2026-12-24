@@ -37,7 +37,7 @@ struct RefreshScheduleTests {
 			let date = RefreshScheduleTests.at(hour)
 			let end = failure.map(SyncState.failed) ?? .finished(SyncSummary(finishedAt: date, fetched: Set(ids), failures: [:]))
 			let results = end.accountRefreshes(of: ids, notices: [], at: date)
-			schedule.record(results)
+			schedule.record(results, of: access.id, attended: attended)
 			for a in ledger.recorded(results, of: access.id, attended: attended) { ledger.upsert(a) }
 		}
 
@@ -91,6 +91,21 @@ struct RefreshScheduleTests {
 		app.automatic(["Giro"], at: 8)
 		#expect(app.due(at: 13.9).isEmpty)
 		#expect(app.due(at: 14) == ["Giro", "Card"])
+	}
+
+	@Test("The next login waits for the accounts of the last one, whose refresh ended some seconds after its login")
+	func countsFromTheEnd() {
+		let second = 1.0 / 3600
+		var app = App([Self.account("Giro"), Self.account("Card")])
+		app.end(["Card"], at: 10, attended: true)
+		app.schedule.startLogin(of: Self.bank, at: Self.at(14))
+		app.end(["Giro"], at: 14 + 30 * second)
+		// Without it, a run at 20:00:10 would fetch only "Card", and "Giro" would wait until 02:00.
+		#expect(app.due(at: 20 + 10 * second).isEmpty)
+		#expect(app.due(at: 20 + 30 * second) == ["Giro", "Card"])
+		// The end of a refresh by hand never moves the login.
+		app.end(["Card"], at: 15, attended: true)
+		#expect(app.due(at: 20 + 30 * second) == ["Giro"])
 	}
 
 	@Test("An access of an extension keeps only the interval of each account")

@@ -8,8 +8,8 @@ import Foundation
 public struct RefreshSchedule: Equatable, Sendable {
 	/// The end of the last refresh of each account: a success, a failure, or a cancel of the user.
 	public private(set) var ended: [UUID: Date]
-	/// The start of the last automatic login of each bank access. An access of an extension has none, because its logins
-	/// have no limit.
+	/// The last automatic login of each bank access: its start, and the end of its refresh once that ended. An access of an
+	/// extension has none, because its logins have no limit.
 	public private(set) var logins: [UUID: Date]
 
 	/// The time from one automatic login of a bank access to the next. A bank allows an access without the customer at
@@ -33,14 +33,23 @@ public struct RefreshSchedule: Equatable, Sendable {
 		}
 	}
 
-	/// The refresh of the accounts ended with `results`.
-	public mutating func record(_ results: [UUID: AccountRefresh]) {
+	/// The refresh of the access ended with `results`. The six hours of an automatic login then count from this end, as the
+	/// intervals of its accounts do. Otherwise the next login could come some seconds before these accounts are due, fetch
+	/// only another account, and let them wait for six more hours.
+	public mutating func record(_ results: [UUID: AccountRefresh], of access: UUID, attended: Bool) {
 		for (id, result) in results {
-			ended[id] = switch result {
+			let date = switch result {
 			case let .refreshed(date): date
 			case let .failed(error): error.date
 			}
+			ended[id] = date
+			if !attended, let login = logins[access] { logins[access] = max(login, date) }
 		}
+	}
+
+	/// The refresh stored everything of the account, and the other accounts of the access can still be open.
+	public mutating func complete(_ account: UUID, at now: Date) {
+		ended[account] = now
 	}
 
 	/// The user canceled the refresh of the accounts, which counts as a try.

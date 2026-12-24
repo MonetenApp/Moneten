@@ -515,7 +515,7 @@ final class AppModel {
 			let failed = accounts.values.filter { if case .failed = $0 { true } else { false } }.count
 			guard let self else { return }
 			// Before the wait below, so that a tick of the timer meanwhile does not fetch these accounts again.
-			self.remember { $0.record(accounts) }
+			self.remember { $0.record(accounts, of: access, attended: attended) }
 			Trail.log("refresh end access=\(self.trailNumber(of: access)) accounts=\(accounts.count) failed=\(failed)")
 			// The times and errors change the accounts in the ledger, which must not meet a new view in one drawing.
 			// `ended` is awaited, so a migration that pauses the refreshes starts only after this write.
@@ -2338,7 +2338,7 @@ final class AppModel {
 			try store.recordRefresh(of: access, state: nil, accounts: [account])
 			ledgerChange = "account refreshed"
 			ledger.upsert(account)
-			remember { $0.record([accountID: .refreshed(now)]) }
+			remember { $0.complete(accountID, at: now) }
 		}
 		dropEmptyAssetClass()
 		return reconciliation

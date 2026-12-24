@@ -259,11 +259,11 @@ final class AutoRefreshTests {
 				let merged = try store.merge(.refresh(result), into: id)
 				ledger.apply(merged)
 				announcer.stored(merged.added)
-				if result.transactionFailure == nil { remember { $0.record([id: .refreshed(Date())]) } }
+				if result.transactionFailure == nil { remember { $0.complete(id, at: Date()) } }
 			}
 			coordinator.startedUnattended = { [unowned self] access in remember { $0.startLogin(of: access, at: Date()) } }
-			coordinator.ended = { [unowned self] _, results, _ in
-				remember { $0.record(results) }
+			coordinator.ended = { [unowned self] access, results, attended in
+				remember { $0.record(results, of: access, attended: attended) }
 				await beforeRecord()
 				for (id, result) in results {
 					guard var a = ledger.account(id) else { continue }

@@ -117,7 +117,7 @@ The app SHALL offer the setting "Refresh" in the account settings with the value
 
 ### Requirement: At most four automatic logins a day for each bank access
 
-The app SHALL let at least six hours pass between the starts of two automatic logins of the same bank access, so at most four of them start in 24 hours, also after a restart of the app. The login fetches every account of the access that is due then. An account that becomes due earlier waits for that login. A refresh by hand is always possible, does not count as an automatic login, and changes only when the accounts that it fetched are due. An access of an extension has no such limit.
+The app SHALL start the next automatic login of a bank access at least six hours after the end of its last automatic refresh, or after the start of one that did not end. So at most four start in 24 hours, also after a restart. The login fetches every account of the access that is due then. An account that becomes due earlier waits for that login. A refresh by hand is always possible, is no automatic login, and moves only the accounts that it fetched. An access of an extension has no such limit.
 
 #### Scenario: Two accounts that are due at different times
 
