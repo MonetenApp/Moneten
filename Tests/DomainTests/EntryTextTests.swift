@@ -44,6 +44,25 @@ extension ReconcileTests {
 		#expect(rows.map(\.id) == first.map(\.id))
 	}
 
+	@Test("An entry without details that the bank brought first takes the comment, the checkmark, and the category of the file once", arguments: [false, true])
+	func entryTextTakesImportedFields(pending: Bool) {
+		let work = UUID()
+		var file = entry("", pending: pending)
+		file.comment = "Tax 2026"
+		file.isChecked = true
+		file.categoryID = work
+		file.categorizedBy = .manual
+		let bank = history(after: [refresh([entry("Sammelauftrag", pending: pending)])])
+		var rows = history(bank, after: [.file([file])])
+		#expect(rows.map(\.id) == bank.map(\.id))
+		#expect(rows.map(\.comment) == ["Tax 2026"] && rows.map(\.isChecked) == [true] && rows.map(\.categoryID) == [work])
+		rows[0].comment = nil
+		rows[0].isChecked = false
+		rows[0].categoryID = nil
+		rows[0].categorizedBy = .none
+		#expect(history(rows, after: [.file([file])]) == rows)
+	}
+
 	@Test("An entry without details is one row next to a pending transaction, with other case and spacing, and after an edit of the purpose")
 	func entryTextVariants() {
 		let bank = stored(entry("SAMMELAUFTRAG  3 Posten", text: "SAMMELAUFTRAG 3 Posten"))
