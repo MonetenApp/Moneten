@@ -577,6 +577,7 @@ struct PerformanceTests {
 				isPending: i % 50 == 0)
 		}
 		let ledger = Ledger(groups: [group], accounts: accounts, transactions: rows)
+		let schedule = RefreshSchedule(accounts: accounts, accesses: [])
 		var answers = 0
 		var due = 0
 		let time = fastest {
@@ -584,7 +585,7 @@ struct PerformanceTests {
 				if ledger.canRefresh(.all) { answers += 1 }
 				if ledger.canRefresh(.account(accounts[7].id)) { answers += 1 }
 				if ledger.canRefresh(.group(group.id)) { answers += 1 }
-				due += ledger.dueAccounts(at: refreshed.addingTimeInterval(3_600)).count
+				due += ledger.dueAccounts(at: refreshed.addingTimeInterval(3_600), schedule: schedule).count
 			}
 		}
 		print("100 times canRefresh of three scopes and dueAccounts with 50,000 rows \(time), budget \(budget(.milliseconds(10)))")

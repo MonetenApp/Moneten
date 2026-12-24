@@ -10,6 +10,6 @@
 - Search and filter the transaction list, and export it as a CSV file.
 - See the balance history and the spending by category in charts.
 - Keep all data in an encrypted database on your Mac, protected by an optional database password.
-- Refresh accounts automatically, each at most four times a day, and get a notification about new transactions.
+- Refresh accounts automatically, with at most four logins a day at each bank, and get a notification about new transactions.
 - Check for updates from the application menu, see what changed since your version, and install a new version with one click.
 - Read the licenses of the open source parts inside Moneten from "About Moneten", and download their source from each release.

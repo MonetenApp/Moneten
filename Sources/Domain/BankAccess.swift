@@ -300,7 +300,7 @@ public enum RefreshInterval: String, Codable, CaseIterable, Sendable {
 		}
 	}
 
-	/// The time after the last refresh of the account at which the automatic refresh fetches it again.
+	/// The time after the end of the last refresh of the account at which it is due again (`RefreshSchedule.isDue`).
 	var period: TimeInterval? {
 		switch self {
 		case .fourTimesADay: 6 * 3600
@@ -315,8 +315,8 @@ extension Ledger {
 	/// The accounts that a refresh command fetches, by the ID of their access. Accounts without an access
 	/// and closed accounts are left out, and so is an account with the interval "never", unless the command
 	/// names that account.
-	public func refreshAccounts(_ scope: RefreshScope, calendar: Calendar = .current) -> [UUID: [AccountRequest]] {
-		requests(for: fetched(by: scope), calendar: calendar)
+	public func refreshAccounts(_ scope: RefreshScope, at now: Date = Date(), calendar: Calendar = .current) -> [UUID: [AccountRequest]] {
+		requests(for: fetched(by: scope), at: now, calendar: calendar)
 	}
 
 	/// Whether a refresh command has an account to fetch. The commands and the views ask it several times per update,
@@ -342,11 +342,14 @@ extension Ledger {
 		return account.map { ConnectOffer(account: $0, count: waiting.count) }
 	}
 
-	/// The accounts that the automatic refresh fetches at `now`, by the ID of their access. `canceled`
-	/// holds the time at which the user canceled the refresh of an account.
-	public func dueAccounts(at now: Date, canceled: [UUID: Date] = [:], calendar: Calendar = .current) -> [UUID: [AccountRequest]] {
-		let due = fetched(by: .all).filter { $0.account.isDue(at: now, canceledAt: canceled[$0.account.id]) && !pausesAutomaticRefresh(of: $0.accessID) }
-		return requests(for: due, calendar: calendar)
+	/// The accounts that the automatic refresh fetches at `now`, by the ID of their access: those whose interval passed,
+	/// while `schedule` allows a login of their access and the lock of ING does not pause it. An account that is due
+	/// earlier waits for the next login, which fetches every due account of the access.
+	public func dueAccounts(at now: Date, schedule: RefreshSchedule, calendar: Calendar = .current) -> [UUID: [AccountRequest]] {
+		let due = fetched(by: .all).filter {
+			schedule.isDue($0.account, at: now) && schedule.allowsLogin(of: $0.accessID, at: now) && !pausesAutomaticRefresh(of: $0.accessID)
+		}
+		return requests(for: due, at: now, calendar: calendar)
 	}
 
 	/// The accounts that the automatic refresh or a command of `scope` fetches, in the order of the ledger, with their
@@ -359,7 +362,9 @@ extension Ledger {
 		}
 	}
 
-	private func requests(for chosen: [(account: Account, accessID: UUID, remoteID: String)], calendar: Calendar) -> [UUID: [AccountRequest]] {
+	/// A last refresh after `now` comes from a clock that was set back. It counts as `now`, so that no request asks for
+	/// days that have not come yet.
+	private func requests(for chosen: [(account: Account, accessID: UUID, remoteID: String)], at now: Date, calendar: Calendar) -> [UUID: [AccountRequest]] {
 		let oldestPending = oldestRemovablePending(of: Set(chosen.filter { $0.account.refreshedAt != nil }.map(\.account.id)))
 		var plan: [UUID: [AccountRequest]] = [:]
 		for (a, accessID, remoteID) in chosen {
@@ -367,14 +372,15 @@ extension Ledger {
 			// because it removes a pending row that the bank dropped only within the days it asked for. A pending row
 			// counts for no more than 90 days before the last success, so a hold that the source keeps pending for longer
 			// does not make every refresh ask for its day (#196). FinTS asks for no more than 90 days anyway.
-			let since = a.refreshedAt.map { refreshed in
+			let refreshedAt = a.refreshedAt.map { min($0, now) }
+			let since = refreshedAt.map { refreshed in
 				let last = Day(refreshed, calendar: calendar)
 				let overlap = last.adding(days: -14, calendar: calendar)
 				return oldestPending[a.id].map { min(max($0, last.adding(days: -90, calendar: calendar)), overlap) } ?? overlap
 			}
 			plan[accessID, default: []].append(AccountRequest(accountID: a.id, name: a.name, remoteID: remoteID, iban: a.iban, since: since,
-				lastFetched: a.refreshedAt.map { Day($0, calendar: calendar) }, currency: a.currency,
-				balance: a.bankBalanceMinor.map { Money(minorUnits: $0, currency: a.currency) }, refreshedAt: a.refreshedAt, comment: a.comment))
+				lastFetched: refreshedAt.map { Day($0, calendar: calendar) }, currency: a.currency,
+				balance: a.bankBalanceMinor.map { Money(minorUnits: $0, currency: a.currency) }, refreshedAt: refreshedAt, comment: a.comment))
 		}
 		return plan
 	}
@@ -405,18 +411,6 @@ extension Ledger {
 	/// the interval "never" only when the command names that account.
 	private static func refreshes(_ account: Account, _ scope: RefreshScope) -> Bool {
 		!account.isClosed && account.accessID != nil && account.remoteID != nil && (account.refreshInterval != .never || scope == .account(account.id))
-	}
-}
-
-extension Account {
-	/// The period of the interval passed since the last refresh. After a failure or a cancel that counts
-	/// from then, so a bank that is down is not asked at every run, and a refresh that the user canceled
-	/// does not start again a minute later. An account that waits for the user is never due: only a
-	/// refresh command asks the user.
-	func isDue(at now: Date, canceledAt: Date?) -> Bool {
-		guard let period = refreshInterval.period, refreshError?.waitsForUser != true else { return false }
-		guard let last = [refreshedAt, refreshError?.date, canceledAt].compactMap({ $0 }).max() else { return true }
-		return now.timeIntervalSince(last) >= period
 	}
 }
 
@@ -592,6 +586,15 @@ extension Account {
 		case let .failed(error):
 			refreshError = error
 		}
+	}
+
+	/// The refresh stored everything it fetched for the account, and the other accounts of the access can still be open.
+	/// The time counts at once, so a lock or a cancel before the end of the refresh does not lose it. An error with the
+	/// lock of ING stays until the end, because `Ledger.recorded` counts it for the access.
+	public mutating func recordComplete(at date: Date) {
+		guard !isClosed else { return }
+		refreshedAt = date
+		if refreshError?.lockedLogins == nil { refreshError = nil }
 	}
 
 	/// The name as an account keeps it, without the white space around it, or nil when nothing is left.

@@ -182,8 +182,8 @@ final class AppModel {
 	private var refreshTimer: Timer?
 	/// The accounts of a notification that the user clicked while the app was locked, selected after the unlock.
 	private var notifiedAccounts: [UUID]?
-	/// When the user canceled the refresh of each account, so that the automatic refresh does not start it again at once.
-	private var canceledRefreshes: [UUID: Date] = [:]
+	/// What the automatic refresh remembers, as the database holds it. No view reads it, so a change draws nothing.
+	@ObservationIgnored private var refreshSchedule = RefreshSchedule()
 	/// Opens the main window, also when it is closed. The window sets it, because only a view can open a scene.
 	@ObservationIgnored var openMainWindow: () -> Void = {}
 	/// The notices of the banks for the window "Notice". The lock drops them.
@@ -514,6 +514,8 @@ final class AppModel {
 		sync.ended = { [weak self] access, accounts, attended in
 			let failed = accounts.values.filter { if case .failed = $0 { true } else { false } }.count
 			guard let self else { return }
+			// Before the wait below, so that a tick of the timer meanwhile does not fetch these accounts again.
+			self.remember { $0.record(accounts) }
 			Trail.log("refresh end access=\(self.trailNumber(of: access)) accounts=\(accounts.count) failed=\(failed)")
 			// The times and errors change the accounts in the ledger, which must not meet a new view in one drawing.
 			// `ended` is awaited, so a migration that pauses the refreshes starts only after this write.
@@ -534,6 +536,7 @@ final class AppModel {
 		}
 		sync.userCanceled = { [weak self] accounts in self?.recordCancel(of: accounts) }
 		sync.mayStartUnattended = { [weak self] in self?.autoRefresh.allowsUnattended ?? false }
+		sync.startedUnattended = { [weak self] access in self?.remember { $0.startLogin(of: access, at: Date()) } }
 		sync.pausesUnattended = { [weak self] access in self?.ledger.pausesAutomaticRefresh(of: access) ?? false }
 		autoRefresh.run = { [weak self] now in self?.refreshDue(at: now) }
 		notices.onOpen = { [weak self] accounts in self?.show(notified: accounts) }
@@ -796,6 +799,7 @@ final class AppModel {
 		ledgerChange = "load"
 		ledger = loaded
 		accesses = Dictionary(uniqueKeysWithValues: try store.accesses().map { ($0.id, $0) })
+		refreshSchedule = try store.refreshSchedule()
 		savedSearches = try store.savedSearches()
 		// The saved PINs live only in the database, so a refresh after a restart or an unlock does not ask.
 		try sync.broker.open(store)
@@ -829,6 +833,9 @@ final class AppModel {
 	func lock() {
 		guard hasPassword, phase == .unlocked else { return }
 		storeVisitSeen()
+		// The lock stops these refreshes. The user is there at the unlock, so it may log in again and go on.
+		let stopped = sync.unfinishedAutomaticRefreshes
+		remember { $0.takeBackLogins(of: stopped) }
 		closeDatabase(then: .locked)
 	}
 
@@ -1887,7 +1894,7 @@ final class AppModel {
 			})
 	}
 
-	/// "Cancel Refresh". The lock cancels too, and then the accounts stay due for the unlock.
+	/// "Cancel Refresh". The lock stops the refreshes too, and then the accounts that are not complete stay due for the unlock.
 	func cancelRefresh() {
 		recordCancel(of: sync.refreshingAccounts)
 		sync.cancelAll()
@@ -1895,8 +1902,21 @@ final class AppModel {
 
 	/// The user canceled the refresh of these accounts, with "Cancel Refresh" or in a dialog.
 	private func recordCancel(of accounts: Set<UUID>) {
-		let now = Self.refreshClock()
-		for id in accounts { canceledRefreshes[id] = now }
+		remember { $0.cancel(accounts, at: Self.refreshClock()) }
+	}
+
+	/// Changes what the automatic refresh remembers. When the database cannot store it, the running app still keeps it,
+	/// so that it never logs in to a bank too early.
+	private func remember(_ change: (inout RefreshSchedule) -> Void) {
+		guard let store else { return }
+		let old = refreshSchedule
+		change(&refreshSchedule)
+		guard refreshSchedule != old else { return }
+		do {
+			try store.save(refreshSchedule, replacing: old)
+		} catch {
+			report(AlertMessage(title: String(localized: "Could not save the result of the refresh."), message: String(describing: error)), attended: false)
+		}
 	}
 
 	/// An alert for a command, and the note in the status line for an automatic refresh.
@@ -1906,7 +1926,9 @@ final class AppModel {
 
 	/// The automatic refresh: the due accounts, without any dialog.
 	private func refreshDue(at now: Date) {
-		let plan = ledger.dueAccounts(at: now, canceled: canceledRefreshes)
+		guard !isStoringMigration else { return }
+		remember { $0.correct(to: now) }
+		let plan = ledger.dueAccounts(at: now, schedule: refreshSchedule)
 		guard !plan.isEmpty else { return }
 		DebugHarness.shared?.log("autorefresh", ("accesses", .count(plan.count)), ("accounts", .count(plan.values.map(\.count).reduce(0, +))))
 		refresh(plan, attended: false)
@@ -2223,11 +2245,13 @@ final class AppModel {
 				(try store.loadLedger(), try store.accesses(), try store.savedSearches())
 			}.value
 			guard self.store === store else { return }
-			let applied = await replacingTable {
+			let applied = try await replacingTable {
 				guard ledgerRevision == revision else { return false }
 				ledgerChange = "load"
 				ledger = loaded
 				accesses = Dictionary(uniqueKeysWithValues: loadedAccesses.map { ($0.id, $0) })
+				// Read now, because the end of a refresh changes it without a new revision of the ledger.
+				refreshSchedule = try store.refreshSchedule()
 				// A complete import brings saved searches.
 				savedSearches = loadedSearches
 				filter.dropMissing(in: ledger)
@@ -2304,9 +2328,18 @@ final class AppModel {
 		return try await replacingTable { try storeRefresh(result, into: accountID) }
 	}
 
-	/// Stores a refresh, and sets the filter "Asset class" back when the refresh took the last position of its class.
+	/// Stores a refresh, and sets the filter "Asset class" back when the refresh took the last position of its class. An
+	/// account that has everything is complete, also when a lock stops the refresh of the others.
 	private func storeRefresh(_ result: RefreshResult, into accountID: UUID) throws -> Reconciliation {
 		let reconciliation = try merge(.refresh(result), into: accountID)
+		if result.transactionFailure == nil, let store, var account = ledger.account(accountID), let access = account.accessID {
+			let now = Date()
+			account.recordComplete(at: now)
+			try store.recordRefresh(of: access, state: nil, accounts: [account])
+			ledgerChange = "account refreshed"
+			ledger.upsert(account)
+			remember { $0.record([accountID: .refreshed(now)]) }
+		}
 		dropEmptyAssetClass()
 		return reconciliation
 	}

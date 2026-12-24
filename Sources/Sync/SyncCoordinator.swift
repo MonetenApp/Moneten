@@ -67,6 +67,9 @@ public final class SyncCoordinator {
 	/// (`Ledger.pausesAutomaticRefresh(of:)`). An automatic refresh of such an access that waits is dropped when
 	/// its turn comes. Its accounts stay due, and a refresh by hand still runs.
 	@ObservationIgnored public var pausesUnattended: @MainActor (UUID) -> Bool = { _ in false }
+	/// Runs on the main actor when a refresh that may not ask the user starts, before its connector does, so that the app
+	/// counts its login ("At most four automatic logins a day for each bank access").
+	@ObservationIgnored public var startedUnattended: @MainActor (Access) -> Void = { _ in }
 	/// For each access, one entry per run that ended and that the app has not recorded yet, in order: whether an account
 	/// of the run ended with the lock of ING. The app may record a run later, after the table is drawn, so until then
 	/// `pausesUnattended` reads a ledger without it, and an automatic refresh of the access waits for the record.
@@ -153,6 +156,12 @@ public final class SyncCoordinator {
 		}
 		queue = queue.map { $0.request.access.id == access.id ? updated($0) : $0 }
 		afterRun[access.id] = afterRun[access.id].map(updated)
+	}
+
+	/// The accesses whose automatic refresh runs and still has an account that is not complete, also when a command joined
+	/// it. The lock stops them, and the unlock continues them.
+	public var unfinishedAutomaticRefreshes: Set<UUID> {
+		Set(attendance.filter { $0.value.isAutomatic && requested[$0.key]?.isEmpty == false }.keys)
 	}
 
 	/// True while the access runs a refresh that may not ask the user.
@@ -368,6 +377,7 @@ public final class SyncCoordinator {
 		self.attendance[access.id] = attendance
 		let session = Session(coordinator: self, access: access, accountNames: job.request.accounts.map(\.name), attendance: attendance)
 		runningSources[access.id] = access.source
+		if !job.attended { startedUnattended(access) }
 		running[access.id] = Task {
 			let event: SyncEvent
 			var report: ConnectorReport?
@@ -517,10 +527,13 @@ private struct Session: SyncSession {
 final class Attendance: Sendable {
 	/// The accounts that the session fetches. A command makes it attended only when it names one of them.
 	let accounts: Set<UUID>
+	/// The automatic refresh started the session, also when a command makes it attended later.
+	let isAutomatic: Bool
 	private let state: Mutex<(on: Bool, asked: Bool)>
 
 	init(_ on: Bool, accounts: Set<UUID>) {
 		self.accounts = accounts
+		isAutomatic = !on
 		state = Mutex((on, false))
 	}
 

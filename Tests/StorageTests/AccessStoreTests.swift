@@ -234,4 +234,67 @@ struct AccessStoreTests {
 		try queue.write { db in try db.execute(sql: insert, arguments: [new, 7, "Later"]) }
 		#expect(try Store(queue: queue).loadLedger().account(new)?.refreshInterval == .fourTimesADay)
 	}
+
+	@Test("The schedule of the automatic refresh survives a restart, and no other write of an account or an access changes it")
+	func refreshSchedule() throws {
+		let vault = Vault(testing: folder)
+		let store = try vault.create(password: Self.password, starterCategories: [])
+		let giro = giro()
+		try store.add(Self.access, state: nil, accounts: [giro])
+		let two = Date(timeIntervalSince1970: 1_798_120_800)
+		var schedule = try store.refreshSchedule()
+		#expect(schedule == RefreshSchedule())
+		let empty = schedule
+		schedule.startLogin(of: Self.access, at: two)
+		schedule.cancel([giro.id], at: two + 60)
+		try store.save(schedule, replacing: empty)
+		try store.save(giro)
+		try store.recordRefresh(of: Self.access.id, state: AccessState(Data([1])), accounts: [giro])
+		try store.add(Self.access, state: nil, accounts: [])
+		try store.updateLogin(of: Self.access.id, loginName: "erika78", state: nil, savedPIN: nil)
+		try store.close()
+
+		let reopened = try vault.open(password: Self.password)
+		#expect(try reopened.refreshSchedule() == RefreshSchedule(ended: [giro.id: two + 60], logins: [Self.access.id: two]))
+		var after = schedule
+		after.takeBackLogins(of: [Self.access.id])
+		try reopened.save(after, replacing: schedule)
+		#expect(try reopened.refreshSchedule() == RefreshSchedule(ended: [giro.id: two + 60]))
+	}
+
+	@Test("v40 takes the last refresh of each account from its success and its error, and counts it as the automatic login of a bank access")
+	func scheduleOfEarlierVersion() throws {
+		let queue = try DatabaseQueue()
+		try Schema.migrator.migrate(queue, upTo: "v39")
+		let store = Store(queue: queue)
+		let eight = Date(timeIntervalSince1970: 1_798_099_200.123)
+		let wallet = Access(source: .extension(id: "Wallet"), bankName: "Wallet", loginName: "erika77")
+		let other = Access(source: .fints(bankCode: "10010010", url: URL(string: "https://fints.beispielbank.example/")!), bankName: "Beispielbank", loginName: "max88")
+		let failed = RefreshError(failure: .network("timeout"), date: eight + 7200)
+		func account(_ position: Int, _ access: Access, _ refreshedAt: Date?, _ error: RefreshError? = nil) -> Account {
+			Account(position: position, name: "Account \(position)", kind: .giro, source: .bank, accessID: access.id, remoteID: "\(position)", refreshedAt: refreshedAt,
+				refreshError: error)
+		}
+		let accounts = [account(0, Self.access, eight), account(1, Self.access, eight - 86_400, failed), account(2, Self.access, eight + 10_800, failed),
+			account(3, wallet, eight), account(4, other, nil), account(5, wallet, nil, failed)]
+		try queue.write { db in
+			for access in [Self.access, wallet, other] {
+				let source = String(decoding: try JSONEncoder().encode(access.source), as: UTF8.self)
+				try db.execute(sql: "INSERT INTO access (id, source, bankName, loginName) VALUES (?, ?, ?, ?)", arguments: [access.id, source, access.bankName, access.loginName])
+			}
+			for a in accounts { try a.insert(db) }
+		}
+
+		try Schema.migrator.migrate(queue)
+		let schedule = try store.refreshSchedule()
+		// The database keeps milliseconds.
+		func seconds(_ dates: [UUID: Date]) -> [UUID: Double] { dates.mapValues { ($0.timeIntervalSince(eight) * 100).rounded() / 100 } }
+		#expect(seconds(schedule.ended) == [accounts[0].id: 0, accounts[1].id: 7200, accounts[2].id: 10_800, accounts[3].id: 0, accounts[5].id: 7200])
+		#expect(seconds(schedule.logins) == [Self.access.id: 10_800])
+		#expect(seconds(RefreshSchedule(accounts: accounts, accesses: [Self.access, wallet, other]).ended) == seconds(schedule.ended))
+		#expect(try store.loadLedger().accounts.sorted { $0.position < $1.position }.map(\.refreshError) == accounts.map(\.refreshError))
+		// Six hours after the first refresh no account of the bank is due, because the last one was three hours later.
+		let due = try store.loadLedger().dueAccounts(at: eight + 6 * 3600 + 1, schedule: schedule)
+		#expect(due.mapValues { $0.map(\.name) } == [wallet.id: ["Account 3"], other.id: ["Account 4"]])
+	}
 }

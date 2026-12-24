@@ -2497,6 +2497,13 @@ The app SHALL pause the automatic refresh of an ING access after 2 automatic ref
 - **WHEN** the next automatic refresh succeeds
 - **THEN** the lock goes from every account of the access, and 1 later locked login does not pause the automatic refresh
 
+#### Scenario: The lock goes and the time of the try stays
+
+- **GIVEN** an ING access with "Giro" and "Visa", both refreshed four times a day, whose automatic refresh ended at 08:00 with the lock for both
+- **WHEN** the user logs in at https://www.ing.de/ and refreshes "Giro" by hand at 09:00
+- **THEN** "Visa" shows no error any more
+- **AND** the automatic refresh fetches "Visa" at 14:00 and not before
+
 ### Requirement: Cancel and interruption
 
 The app SHALL end the FinTS dialog with the bank when the user cancels a refresh, and it SHALL store nothing for an account whose fetch was canceled, timed out, or lost its connection. Accounts that were complete before stay stored.

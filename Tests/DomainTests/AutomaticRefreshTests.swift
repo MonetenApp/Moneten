@@ -19,7 +19,11 @@ struct AutomaticRefreshTests {
 	static func hours(_ h: Double) -> Date { eight.addingTimeInterval(h * 3600) }
 
 	static func due(_ accounts: [Account], at date: Date) -> [UUID: [String]] {
-		Ledger(accounts: accounts).dueAccounts(at: date).mapValues { $0.map(\.name) }
+		due(accounts, RefreshSchedule(accounts: accounts, accesses: []), at: date)
+	}
+
+	static func due(_ accounts: [Account], _ schedule: RefreshSchedule, at date: Date) -> [UUID: [String]] {
+		Ledger(accounts: accounts).dueAccounts(at: date, schedule: schedule).mapValues { $0.map(\.name) }
 	}
 
 	@Test("A new account starts with the interval four times a day, the shortest of the five that the settings offer")
@@ -62,8 +66,8 @@ struct AutomaticRefreshTests {
 
 	@Test("The due accounts of one access go into one request, with the first day of each account")
 	func oneRequestPerAccess() {
-		let plan = Ledger(accounts: [Self.account("Giro"), Self.account("Savings", .onceADay), Self.account("Card", access: Self.other),
-			Self.account("Depot", .onlyManually)]).dueAccounts(at: Self.hours(7))
+		let accounts = [Self.account("Giro"), Self.account("Savings", .onceADay), Self.account("Card", access: Self.other), Self.account("Depot", .onlyManually)]
+		let plan = Ledger(accounts: accounts).dueAccounts(at: Self.hours(7), schedule: RefreshSchedule(accounts: accounts, accesses: []))
 		#expect(plan.mapValues { $0.map(\.name) } == [Self.access: ["Giro"], Self.other: ["Card"]])
 		#expect(plan[Self.access]?.first?.since == Day(Self.eight).adding(days: -14))
 	}
@@ -72,7 +76,7 @@ struct AutomaticRefreshTests {
 	func requestHoldsIBAN() {
 		let iban = IBAN("DE02120300000000202051")
 		let giro = Account(position: 0, name: "Giro", kind: .giro, source: .bank, currency: "EUR", iban: iban, accessID: Self.access, remoteID: "202051")
-		let plan = Ledger(accounts: [giro, Self.account("Card")]).dueAccounts(at: Self.hours(24))[Self.access] ?? []
+		let plan = Ledger(accounts: [giro, Self.account("Card")]).dueAccounts(at: Self.hours(24), schedule: RefreshSchedule())[Self.access] ?? []
 		#expect(plan.map(\.remoteID) == ["202051", "R-Card"])
 		#expect(plan.map(\.iban) == [iban, nil])
 		let access = Access(source: .extension(id: "x"), bankName: "Musterbank", loginName: "erika77")
@@ -89,10 +93,11 @@ struct AutomaticRefreshTests {
 
 	@Test("An account whose refresh the user canceled waits one interval from the cancel")
 	func canceled() {
-		let ledger = Ledger(accounts: [Self.account("Giro")])
-		let at = [ledger.accounts[0].id: Self.hours(3)]
-		#expect(ledger.dueAccounts(at: Self.hours(8.9), canceled: at).isEmpty)
-		#expect(ledger.dueAccounts(at: Self.hours(9), canceled: at).mapValues { $0.map(\.name) } == [Self.access: ["Giro"]])
+		let giro = Self.account("Giro")
+		var schedule = RefreshSchedule(accounts: [giro], accesses: [])
+		schedule.cancel([giro.id], at: Self.hours(3))
+		#expect(Self.due([giro], schedule, at: Self.hours(8.9)).isEmpty)
+		#expect(Self.due([giro], schedule, at: Self.hours(9)) == [Self.access: ["Giro"]])
 	}
 
 	@Test("An account that waits for the user stays out of the automatic refresh, and every command still fetches it")
@@ -100,7 +105,7 @@ struct AutomaticRefreshTests {
 		let tan = RefreshError(failure: .needsUser(.secondFactor), date: Self.hours(2), waitsForUser: true)
 		let giro = Self.account("Giro", error: tan)
 		let ledger = Ledger(accounts: [giro])
-		#expect(ledger.dueAccounts(at: Self.hours(100)).isEmpty)
+		#expect(Self.due([giro], at: Self.hours(100)).isEmpty)
 		#expect(ledger.refreshAccounts(.all).mapValues { $0.map(\.name) } == [Self.access: ["Giro"]])
 		#expect(ledger.refreshAccounts(.account(giro.id)).mapValues { $0.map(\.name) } == [Self.access: ["Giro"]])
 	}

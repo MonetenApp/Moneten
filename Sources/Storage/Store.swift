@@ -279,6 +279,31 @@ public final class Store: SavedPINStore {
 		}
 	}
 
+	/// What the automatic refresh remembers. The app reads it when it unlocks.
+	public func refreshSchedule() throws -> RefreshSchedule {
+		try queue.read { db in
+			func dates(_ sql: String) throws -> [UUID: Date] {
+				Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: sql).map { ($0[0], $0[1]) })
+			}
+			return RefreshSchedule(ended: try dates("SELECT id, refreshEndedAt FROM account WHERE refreshEndedAt IS NOT NULL"),
+				logins: try dates("SELECT id, automaticLoginAt FROM access WHERE automaticLoginAt IS NOT NULL"))
+		}
+	}
+
+	/// Stores the entries of `schedule` that differ from `old`, the one that the database holds. `Account` and `Access`
+	/// do not have the two columns, so no other write of an account or an access changes them.
+	public func save(_ schedule: RefreshSchedule, replacing old: RefreshSchedule) throws {
+		try write { db in try Self.save(schedule, replacing: old, in: db) }
+	}
+
+	static func save(_ schedule: RefreshSchedule, replacing old: RefreshSchedule, in db: Database) throws {
+		for (table, column, new, old) in [("account", "refreshEndedAt", schedule.ended, old.ended), ("access", "automaticLoginAt", schedule.logins, old.logins)] {
+			for id in Set(new.keys).union(old.keys) where new[id] != old[id] {
+				try db.execute(sql: "UPDATE \(table) SET \(column) = ? WHERE id = ?", arguments: [new[id], id])
+			}
+		}
+	}
+
 	/// The PINs that the user asked to save, by access. The app reads them when it unlocks.
 	public func savedPINs() throws -> [UUID: Secret] {
 		try queue.read { db in
