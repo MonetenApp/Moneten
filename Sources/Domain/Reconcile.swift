@@ -780,17 +780,27 @@ struct Identity {
 		let purpose: String
 		/// The purpose of the row is the whole text of MT940.
 		let isWholeText: Bool
-		/// The letters and digits of the name, because a refresh cuts a long name of MT940, also inside a word. Empty for a
-		/// deleted row, which keeps no name.
-		let name: String
+		/// Nil for a deleted row, which keeps no name.
+		let name: String?
 
 		/// `folded` is the folded `purpose`.
-		init?(reference: String?, purpose: String, folded: String, name: String) {
+		init?(reference: String?, purpose: String, folded: String, name: String?) {
 			guard let reference = reference.map(Identity.folded), !reference.isEmpty else { return nil }
 			isWholeText = !folded.isEmpty && folded != reference
 			if isWholeText, Reading(tagsOf: purpose) != Reading(purpose: reference, endToEnd: reference) { return nil }
 			self.purpose = reference
-			self.name = TextFolding.fold(TextFolding.rereadAsUTF8(name)).filter { $0.isLetter || $0.isNumber }
+			self.name = name
+		}
+
+		/// Whether one name starts with the other one, by letters and digits, because a refresh cuts a long name of MT940, also
+		/// inside a word. A missing name agrees with every name.
+		static func agree(_ a: String, _ b: String) -> Bool {
+			let a = letters(a), b = letters(b)
+			return a.hasPrefix(b) || b.hasPrefix(a)
+		}
+
+		private static func letters(_ name: String) -> String {
+			TextFolding.fold(TextFolding.rereadAsUTF8(name)).filter { $0.isLetter || $0.isNumber }
 		}
 	}
 
@@ -837,7 +847,7 @@ struct Identity {
 	static let steps = [Step(fit: .exact, pending: .same), Step(fit: .entryText, pending: .same), Step(fit: .compatible, pending: .same),
 		Step(fit: .exact, pending: .bookedVersion), Step(fit: .entryText, pending: .bookedVersion), Step(fit: .compatible, pending: .bookedVersion)]
 
-	init(fileIdentity: String?, sourceID: String?, day: Day, amount: Int64, currency: String, isPending: Bool, name: String, purpose: String, counterparty: String?, endToEnd: String?,
+	init(fileIdentity: String?, sourceID: String?, day: Day, amount: Int64, currency: String, isPending: Bool, name: String?, purpose: String, counterparty: String?, endToEnd: String?,
 		entryText: EntryText) {
 		self.fileIdentity = fileIdentity
 		self.sourceID = sourceID.map(Transaction.matchingID)
@@ -869,7 +879,7 @@ struct Identity {
 		let purpose = Self.folded(d.purpose)
 		let unnamed = purpose.isEmpty && d.fileIdentity != nil && d.fileIdentity == Transaction.fileIdentity(day: d.bookingDate, amount: d.amountMinor,
 			currency: d.currency, purpose: "", counterparty: "name:", sourceID: nil, endToEnd: nil)
-		self.init(fileIdentity: d.fileIdentity, sourceID: d.sourceID, day: d.bookingDate, amount: d.amountMinor, currency: d.currency, isPending: d.isPending, name: "", purpose: d.purpose,
+		self.init(fileIdentity: d.fileIdentity, sourceID: d.sourceID, day: d.bookingDate, amount: d.amountMinor, currency: d.currency, isPending: d.isPending, name: nil, purpose: d.purpose,
 			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: !purpose.isEmpty || unnamed ? .unknown : .none)
 	}
 
@@ -930,18 +940,51 @@ struct Identity {
 		}
 	}
 
-	/// Whether both rows say no more than the same reference. Two whole texts of MT940 that differ are two bookings, and so are two
-	/// rows with different names when an IBAN is missing.
+	/// Whether both rows say no more than the same reference. Two whole texts of MT940 that differ are two bookings.
 	private func sharesReferenceAlone(with other: Identity) -> Bool {
 		guard let mine = referenceAlone, let others = other.referenceAlone, endToEnd == other.endToEnd, !(mine.isWholeText && others.isWholeText),
 			key.day == other.key.day, key.amount == other.key.amount, key.currency == other.key.currency else { return false }
-		return counterparty != nil && other.counterparty != nil || mine.name.hasPrefix(others.name) || others.name.hasPrefix(mine.name)
+		return hasSameParty(as: other, mine.name, others.name)
+	}
+
+	/// Whether nothing tells the counterparties of two rows with `ReferenceAlone` apart. The names decide when an IBAN is missing.
+	private func hasSameParty(as other: Identity, _ name: String?, _ otherName: String?) -> Bool {
+		if counterparty != nil && other.counterparty != nil { return counterparty == other.counterparty }
+		return switch (name, otherName) {
+		case let (name?, otherName?): ReferenceAlone.agree(name, otherName)
+		case let (name?, nil): other.wasInFile(withName: name, purposes: [key.purpose, other.key.purpose, ""])
+		case let (nil, name?): wasInFile(withName: name, purposes: [key.purpose, other.key.purpose, ""])
+		case (nil, nil): false
+		}
+	}
+
+	/// Whether the file identity of this deleted row holds `name` and no IBAN. The row itself keeps no name, and an unknown name
+	/// is no agreement: a deleted row that returns is better than a real booking that is missing from the balance. The purpose of
+	/// the file is one of `purposes`, because a pending row takes the purpose of the bank when the bank books it.
+	private func wasInFile(withName name: String, purposes: [String]) -> Bool {
+		fileIdentity != nil && purposes.contains {
+			fileIdentity == Transaction.fileIdentity(day: key.day, amount: key.amount, currency: key.currency, purpose: $0,
+				counterparty: "name:" + TextFolding.fold(name), sourceID: nil, endToEnd: endToEnd)
+		}
 	}
 
 	func fit(_ other: Identity) -> Fit? {
 		let sameKey = key == other.key
 		guard sameKey || sharesReferenceAlone(with: other) else { return sharesEntryText(with: other) ? .entryText : nil }
-		if counterparty == other.counterparty && endToEnd == other.endToEnd { return sameKey ? .exact : .entryText }
+		// Whether one of two rows with `ReferenceAlone` is deleted, and nothing shows that both have the same counterparty.
+		var lacksEvidence = false
+		var hasOtherName = false
+		if let mine = referenceAlone, let others = other.referenceAlone, !hasSameParty(as: other, mine.name, others.name) {
+			lacksEvidence = mine.name == nil || others.name == nil
+			hasOtherName = !lacksEvidence
+		}
+		if counterparty == other.counterparty && endToEnd == other.endToEnd {
+			// Equal rows still match: a bank can change a name, and a deleted row has none. They come after a row of the same name.
+			// A refresh removes a stored pending row that it does not match, so a pending row prefers that one to a deleted row.
+			if hasOtherName { return .compatible }
+			return sameKey && !(lacksEvidence && isPending && other.isPending) ? .exact : .entryText
+		}
+		if lacksEvidence { return nil }
 		func agree(_ a: String?, _ b: String?) -> Bool { a == nil || b == nil || a == b }
 		return agree(counterparty, other.counterparty) && agree(endToEnd, other.endToEnd) ? .compatible : nil
 	}

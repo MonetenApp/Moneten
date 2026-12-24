@@ -200,8 +200,8 @@ extension ReconcileTests {
 	@Test("Next to a deleted booking, another one of the same day and amount with another reference stays visible in every refresh", arguments: [false, true])
 	func otherReferenceNextToDeletedOne(otherFirst: Bool) {
 		func bank() -> Delivery {
-			let a = paid(), b = paid("RE-2026-8", e2e: "RE-2026-8")
-			return refresh(otherFirst ? [b, a] : [a, b])
+			let references = otherFirst ? ["RE-2026-8", Self.reference] : [Self.reference, "RE-2026-8"]
+			return refresh(references.map { paid($0, e2e: $0) })
 		}
 		let gone = history(after: [.file([paid("")]), refresh([paid()])]).map { DeletedTransaction($0, deletedAt: now) }
 		#expect(gone.count == 1)
@@ -209,6 +209,73 @@ extension ReconcileTests {
 		for _ in 0..<3 {
 			rows = history(rows, after: merge(bank(), stored: rows, deleted: gone))
 			#expect(rows.map(\.endToEndReference) == ["RE-2026-8"])
+		}
+	}
+
+	@Test("Without an IBAN, a deleted booking hides none of another name in any refresh, and stays deleted itself", arguments: [false, true], [false, true])
+	func otherNameNextToDeletedOne(otherFirst: Bool, withPending: Bool) {
+		for purpose in Self.filePurposes {
+			func bank() -> Delivery {
+				// The order in which the rows are created is the order of the bank.
+				let names = otherFirst ? ["Beta", "Alpha"] : ["Alpha", "Beta"]
+				return refresh(names.map { paid(name: $0, iban: nil) } + (withPending ? [otherPending] : []))
+			}
+			var gone = deleted(.file([paid(purpose, name: "Alpha", iban: nil)]))
+			var rows: [Transaction] = []
+			for _ in 0..<3 {
+				rows = history(rows, after: merge(bank(), stored: rows, deleted: gone)).filter { !$0.isPending }
+				#expect(rows.map(\.name) == ["Beta"])
+				gone += rows.filter { $0.name == "Alpha" }.map { DeletedTransaction($0, deletedAt: now) }
+				rows.removeAll { $0.name == "Alpha" }
+			}
+		}
+	}
+
+	@Test("Without an IBAN, a deleted booking of the bank takes no other one away from its stored row of a file", arguments: ReconcileTests.filePurposes)
+	func storedNameBeforeDeletedOne(purpose: String) {
+		let gone = deleted(refresh([paid(name: "Alpha", iban: nil)]))
+		let beta = history(after: [.file([paid(purpose, name: "Beta", pending: true, iban: nil)])])
+		// The bank reports Beta first. If Beta took the deleted row, its stored pending row would go.
+		let bank = refresh(["Beta", "Alpha"].map { paid(name: $0, pending: true, iban: nil) })
+		let deletedPending = gone.map { var d = $0; d.isPending = true; return d }
+		let r = merge(bank, stored: beta, deleted: deletedPending)
+		#expect(r.added.isEmpty && r.dropped.isEmpty)
+		#expect(history(beta, after: r).map(\.name) == ["Beta"])
+	}
+
+	@Test("Without an IBAN on both sides, only the name in the file identity of a deleted booking shows that it is the same one", arguments: [false, true])
+	func deletedReferenceNeedsEvidence(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		for purpose in Self.filePurposes {
+			func added(_ new: Transaction, _ gone: [DeletedTransaction]) -> Int {
+				merge(refresh([new] + others), stored: others, deleted: gone).added.count
+			}
+			let named = deleted(.file([paid(purpose, name: "Alpha", iban: nil)]))
+			#expect(added(paid(name: "ALPHA", iban: nil), named) == 0)
+			#expect(added(paid(name: "Alpha"), named) == 0, "the file lacks the IBAN")
+			var withID = paid(name: "Alpha", iban: nil)
+			withID.sourceID = "tx-1"
+			#expect(added(withID, named) == 0)
+			withID.name = "Beta"
+			#expect(added(withID, named) == 1)
+			#expect(added(paid(name: "Alp", iban: nil), named) == 1, "a name that the bank cuts")
+			#expect(added(paid(name: "", iban: nil), named) == 1)
+			#expect(added(paid(name: "Beta"), named) == 1)
+			let unnamed = deleted(.file([paid(purpose, name: "", iban: nil)]))
+			#expect(added(paid(name: "", iban: nil), unnamed) == 0)
+			#expect(added(paid(name: "Alpha", iban: nil), unnamed) == 1)
+			#expect(added(paid(name: "Alpha", iban: nil), deleted(.file([paid(purpose, name: "Alpha")]))) == 1, "the bank lacks the IBAN")
+			// The record of a row that only the bank brought has no name.
+			let ofBank = deleted(refresh([paid(name: "Alpha", iban: nil)]))
+			#expect(added(paid(name: "Alpha", iban: nil), ofBank) == 0, "an equal row stays deleted")
+			#expect(added(paid(name: "Beta"), ofBank) == 1, "only the bank row has an IBAN")
+			#expect(merge(.file([paid(purpose, name: "Alpha", iban: nil)]), stored: others, deleted: ofBank).added.count == 1)
+			// A pending row of the file that the bank booked keeps the file identity and has the purpose of the bank.
+			let booked = history(after: [.file([paid(purpose, name: "Alpha", pending: true, iban: nil)]), refresh([paid(name: "Alpha", iban: nil)])])
+				.map { DeletedTransaction($0, deletedAt: now) }
+			#expect(booked.count == 1)
+			#expect(merge(.file([paid(purpose, name: "Alpha", iban: nil)]), stored: others, deleted: booked).added.isEmpty)
+			#expect(merge(.file([paid(purpose, name: "Beta", iban: nil)]), stored: others, deleted: booked).added.count == 1)
 		}
 	}
 

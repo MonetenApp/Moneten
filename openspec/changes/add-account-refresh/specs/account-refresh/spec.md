@@ -939,9 +939,26 @@ The app SHALL not add a transaction again that the user deleted, when a later re
 
 #### Scenario: Deleted transaction with a reference and without a purpose
 
-- **GIVEN** the user deleted an imported transaction of -300,00 € on 4 November 2026 with no purpose and the end-to-end reference "RE-2026-7"
-- **WHEN** the bank delivers two transactions of -300,00 € on 4 November 2026, one with "RE-2026-7" and one with "RE-2026-8" as the purpose and as the end-to-end reference
+- **GIVEN** the user deleted an imported transaction of -300,00 € on 4 November 2026 with the IBAN DE02120300000000202051, no purpose, and the end-to-end reference "RE-2026-7"
+- **WHEN** the bank delivers two transactions of -300,00 € on 4 November 2026 with the same IBAN, one with "RE-2026-7" and one with "RE-2026-8" as the purpose and as the end-to-end reference
 - **THEN** the app adds only the transaction with "RE-2026-8"
+
+### Requirement: Compare a deleted transaction with the same reference
+
+The app SHALL let a deleted transaction with an end-to-end reference and no purpose of its own keep out a transaction with the same reference only when both have the same IBAN, when the name of the other one is the name that the file gave the deleted one, or when all fields that the app keeps of the deleted one are equal. The app keeps no name of a deleted transaction, so without one of these the transaction appears again.
+
+#### Scenario: Deleted transaction next to another name
+
+- **GIVEN** the user deleted an imported transaction of -300,00 € to "Alpha" on 4 November 2026 with no IBAN, no purpose, and the end-to-end reference "Miete"
+- **WHEN** the bank delivers two transactions of -300,00 € on 4 November 2026 without an IBAN, first to "Beta" and then to "Alpha", each with "Miete" as the purpose and as the end-to-end reference
+- **THEN** the app adds only the transaction to "Beta"
+- **AND** the next refresh with the same transactions adds none
+
+#### Scenario: Deleted transaction whose name the bank cuts
+
+- **GIVEN** the user deleted an imported transaction of -300,00 € to "Stadtwerke Musterstadt Versorgung GmbH" on 4 November 2026 with no IBAN, no purpose, and the end-to-end reference "RE-2026-7"
+- **WHEN** the bank delivers a transaction of -300,00 € to "Stadtwerke Musterstadt Verso" on 4 November 2026 with no IBAN and "RE-2026-7" as the purpose and as the end-to-end reference
+- **THEN** the app adds the transaction
 
 ### Requirement: Mark new transactions
 
