@@ -478,6 +478,23 @@ The app SHALL keep the category, the comment, and the checkmark of each transact
 - **WHEN** the migration finishes and a refresh runs later
 - **THEN** the transaction is in "Gifts", with its comment and its checkmark
 
+### Requirement: Fields of transactions that a refresh stored first
+
+The app SHALL give a transaction that a refresh stored before the migration the category, the comment, and the checkmark that it has in the source. The user's own category and comment in the app stay, as "Fields of an import for a stored transaction" states. The summary counts such a transaction under "Updated".
+
+#### Scenario: Bank connected before the migration
+
+- **GIVEN** a refresh on 22 December 2026 stored a booked transaction of -500,00 € to "Hotel Beispiel", and the source has it with the category "Work", the comment "Tax 2026", and a checkmark
+- **WHEN** the user runs the migration on 23 December 2026
+- **THEN** the summary shows 0 new transactions and 1 updated transaction
+- **AND** after the import the account has the transaction once, in "Work", with the comment "Tax 2026" and a checkmark
+
+#### Scenario: Own comment and category in the app
+
+- **GIVEN** the user gave the stored transaction the comment "Trip" and put it into "Family" by hand before the migration
+- **WHEN** the migration finishes
+- **THEN** the transaction has the comment "Trip" and, on the next line, "Tax 2026", a checkmark, and the category "Family"
+
 ### Requirement: Migration is all or nothing
 
 The app SHALL store the result of a migration run completely or not at all. When the user cancels during the import, or an error occurs, the database is as it was before the run.
@@ -605,6 +622,13 @@ The app SHALL recognize accounts, categories, and transactions from an earlier r
 - **GIVEN** the user moved a migrated transaction from "Food" to "Pets" in the app
 - **WHEN** the migration runs again
 - **THEN** the transaction stays in "Pets"
+
+#### Scenario: Fields cleared in the app
+
+- **GIVEN** a first run gave a transaction of a bank the comment "Tax 2026", a checkmark, and the category "Work", and the user cleared all three in the app
+- **WHEN** the migration runs again
+- **THEN** the transaction has no comment, no checkmark, and no category, also when the bank gives the transaction an identifier of its own
+- **AND** the assistant finds nothing new in the transactions
 
 #### Scenario: Transaction deleted in the app
 
