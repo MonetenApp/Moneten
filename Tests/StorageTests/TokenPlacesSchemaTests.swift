@@ -40,7 +40,7 @@ extension SchemaTests {
 		// The accounts and the holding as v33 stores them, without the columns that later migrations add.
 		try queue.write { db in
 			for a in old.accounts { try a.insertOld(db) }
-			for t in old.transactions { try t.insert(db) }
+			for t in old.transactions { try t.insertOld(db) }
 			try deleted.insert(db)
 			for v in old.portfolioValues { try v.insert(db) }
 			try HoldingRecord(holding).insertOld(db)
@@ -55,6 +55,8 @@ extension SchemaTests {
 		expected.accounts[0].otherBankBalances = [Money(minorUnits: 4_000_000, currency: "USDC"), Money(minorUnits: 1_234, currency: "EUR")]
 		expected.accounts[0].clearingEntry?.values.amountMinor = -50_000_000
 		expected.accounts[2].bankBalanceMinor = 3_000_000_000
+		// v40 counts the fields of a row that no refresh brought as taken.
+		for i in expected.transactions.indices { expected.transactions[i].importedFields = .all }
 		expected.transactions[0].amountMinor = -100_000_000
 		expected.transactions[0].original?.amountMinor = -90_000_000
 		expected.transactions[0].originalAmount = Money(minorUnits: -45_000_000, currency: "USDT")
@@ -124,7 +126,7 @@ extension SchemaTests {
 		try queue.write { db in
 			try wallet.insertOld(db)
 			try food.insert(db)
-			for t in [huge, converted, wide, fitting] { try t.insert(db) }
+			for t in [huge, converted, wide, fitting] { try t.insertOld(db) }
 			for part in parts { try part.insert(db) }
 		}
 

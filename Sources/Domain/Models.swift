@@ -374,6 +374,17 @@ public enum ReviewReason: String, Codable, Sendable {
 	}
 }
 
+/// The fields of a transaction that the user writes and an import can bring.
+public struct ImportedFields: OptionSet, Hashable, Sendable, Codable {
+	public let rawValue: Int
+	public init(rawValue: Int) { self.rawValue = rawValue }
+
+	public static let comment = Self(rawValue: 1)
+	public static let checkmark = Self(rawValue: 2)
+	public static let category = Self(rawValue: 4)
+	public static let all: Self = [.comment, .checkmark, .category]
+}
+
 public struct Transaction: Identifiable, Hashable, Sendable, Codable {
 	public var id: UUID
 	public var accountID: UUID
@@ -404,6 +415,9 @@ public struct Transaction: Identifiable, Hashable, Sendable, Codable {
 	public var isPending: Bool
 	public var categoryID: UUID?
 	public var categorizedBy: Categorization
+	/// What a file or a migration gave the row. Each field comes from an import only once, so that a later import does
+	/// not bring back what the user cleared: an empty comment alone does not tell whether the row never had one.
+	public var importedFields: ImportedFields
 	/// True from the moment the transaction arrives until the user has seen it.
 	public var isNew: Bool
 	/// Why a merge marked this row for review. The list shows a
@@ -429,7 +443,7 @@ public struct Transaction: Identifiable, Hashable, Sendable, Codable {
 		counterpartyIBAN: String? = nil, counterpartyBIC: String? = nil, bookingText: String? = nil, endToEndReference: String? = nil, mandateReference: String? = nil,
 		creditorID: String? = nil, comment: String? = nil, isChecked: Bool = false, isPending: Bool = false, categoryID: UUID? = nil, categorizedBy: Categorization = .none,
 		isNew: Bool = false, review: ReviewReason? = nil, isFetched: Bool = false, sourceID: String? = nil, createdAt: Date = Date(), returnReason: String? = nil, fileIdentity: String? = nil, isManual: Bool = false,
-		originalAmount: Money? = nil, deviatingParty: String? = nil) {
+		originalAmount: Money? = nil, deviatingParty: String? = nil, importedFields: ImportedFields = []) {
 		self.id = id
 		self.accountID = accountID
 		self.bookingDate = bookingDate
@@ -460,6 +474,7 @@ public struct Transaction: Identifiable, Hashable, Sendable, Codable {
 		self.fileIdentity = fileIdentity
 		self.createdAt = createdAt
 		self.isManual = isManual
+		self.importedFields = importedFields
 	}
 
 	public var amount: Money { Money(minorUnits: amountMinor, currency: currency) }

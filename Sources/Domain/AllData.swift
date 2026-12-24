@@ -538,6 +538,8 @@ private struct TransactionEntry: Codable {
 	var isPending: Bool
 	var categoryID: UUID?
 	var categorizedBy: Categorization
+	/// Missing in a file of an earlier version.
+	var importedFields: ImportedFields?
 	var isNew: Bool
 	var needsReview: Bool?
 	var review: ReviewReason?
@@ -573,6 +575,7 @@ private struct TransactionEntry: Codable {
 		isPending = t.isPending
 		categoryID = t.categoryID
 		categorizedBy = t.categorizedBy
+		importedFields = t.importedFields
 		isNew = t.isNew
 		needsReview = nil
 		review = t.review
@@ -595,6 +598,8 @@ private struct TransactionEntry: Codable {
 			createdAt: createdAt, returnReason: returnReason, fileIdentity: fileIdentity.map { tokenPlaces($0, version: version) }, isManual: isManual == true)
 		t.original = try original?.values(currency: currency)
 		t.deviatingParty = deviatingParty
+		// As v40 of the database does: a row that an import can have brought does not say what the user cleared since.
+		t.importedFields = importedFields ?? (sourceID == nil && fileIdentity == nil && (isFetched || t.isManual) ? [] : .all)
 		switch (originalAmount, originalCurrency) {
 		case (nil, nil): break
 		case let (amount?, code?):
