@@ -111,15 +111,46 @@ extension ReconcileTests {
 		}
 	}
 
+	/// The record of a row that `delivery` brought and the user deleted.
+	func deleted(_ delivery: Delivery) -> [DeletedTransaction] {
+		history(after: [delivery]).map { DeletedTransaction($0, deletedAt: now) }
+	}
+
 	@Test("A deleted entry without details stays deleted for the other source, and keeps out one row", arguments: [false, true])
 	func deletedEntryText(withPending: Bool) {
 		let others = withPending ? [otherPending] : []
-		func deleted(_ t: Transaction) -> [DeletedTransaction] { [DeletedTransaction(t, deletedAt: now)] }
 		let bank = entry("Sammelauftrag"), file = entry("")
-		#expect(merge(.file([file]), stored: others, deleted: deleted(stored(bank))).added.isEmpty)
-		#expect(merge(refresh([bank] + others), stored: others, deleted: deleted(file)).added.isEmpty)
-		#expect(merge(refresh([bank, entry("Sammelauftrag")] + others), stored: others, deleted: deleted(file)).added.count == 1)
-		#expect(merge(refresh([entry("Miete November")] + others), stored: others, deleted: deleted(file)).added.count == 1)
-		#expect(merge(refresh([bank] + others), stored: others, deleted: deleted(entry("", iban: "DE02120300000000202051"))).added.count == 1)
+		let ofBank = deleted(refresh([bank])), ofFile = deleted(.file([file]))
+		#expect(merge(.file([file]), stored: others, deleted: ofBank).added.isEmpty)
+		#expect(merge(.file([entry("", text: "Entgelt")]), stored: others, deleted: ofBank).added.count == 1)
+		#expect(merge(refresh([bank] + others), stored: others, deleted: ofFile).added.isEmpty)
+		#expect(merge(refresh([bank, entry("Sammelauftrag")] + others), stored: others, deleted: ofFile).added.count == 1)
+		#expect(merge(refresh([entry("Miete November")] + others), stored: others, deleted: ofFile).added.count == 1)
+		// The file and the bank both brought the row before the user deleted it.
+		let ofBoth = history(after: [.file([file]), refresh([bank])]).map { DeletedTransaction($0, deletedAt: now) }
+		#expect(ofBoth.count == 1)
+		#expect(merge(refresh([bank] + others), stored: others, deleted: ofBoth).added.isEmpty)
+		#expect(merge(.file([file]), stored: others, deleted: ofBoth).added.isEmpty)
+	}
+
+	@Test("A deleted row without a purpose keeps out no booking that nothing connects with it", arguments: [false, true])
+	func deletedRowWithoutPurpose(withPending: Bool) {
+		let others = withPending ? [otherPending] : []
+		let fee = entry("Entgelt", text: "Entgelt", -500)
+		var withID = fee
+		withID.sourceID = "tx-1"
+		let iban = "DE02120300000000202051"
+		let cases: [(String, [DeletedTransaction], Transaction)] = [
+			("an imported row with a name", deleted(.file([entry("", text: "Kartenzahlung", -500, name: "Shop A")])), fee),
+			("an imported row with a name and no booking text", deleted(.file([entry("", text: nil, -500, name: "Shop A")])), fee),
+			("an imported row with an IBAN", deleted(.file([entry("", -500, iban: iban)])), fee),
+			("an imported row with a reference", deleted(.file([entry("", -500, e2e: "RE-1")])), fee),
+			("a row of the bank", deleted(refresh([entry("", text: "Kartenzahlung", -500, name: "Shop A")])), fee),
+			("a row of the bank with its ID", deleted(.file([entry("", -500)])), withID),
+		]
+		for (name, records, booking) in cases {
+			let r = merge(refresh([booking] + others), stored: others, deleted: records)
+			#expect(records.count == 1 && r.added.map(\.amountMinor) == [-500], "\(name)")
+		}
 	}
 }

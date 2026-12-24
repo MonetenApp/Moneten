@@ -715,9 +715,9 @@ struct Identity {
 	/// details is such a row. A refresh has its text as the purpose too, and a file does not, so the two rows are the same
 	/// booking although their purposes differ (issue #698).
 	enum EntryText {
-		/// The row has a name, an IBAN, or a reference.
+		/// The row has a name, an IBAN, or a reference, or it is a deleted row that nothing shows to have none.
 		case none
-		/// A deleted row keeps neither its name nor its booking text.
+		/// A deleted row without a purpose whose file identity shows that it had no name. It keeps no booking text.
 		case unknown
 		case text(String)
 
@@ -796,9 +796,15 @@ struct Identity {
 			entryText: delivered.name.allSatisfy(\.isWhitespace) ? .text(Self.folded(t.bookingText ?? "")) : .none)
 	}
 
+	/// A deleted row keeps neither its name nor its booking text. Its purpose can be the booking text of the other row. Without
+	/// a purpose, only its file identity can show that it had no name. Without that proof the two rows stay apart, because a
+	/// deleted row that returns is better than a real booking that is missing from the balance.
 	init(_ d: DeletedTransaction) {
+		let purpose = Self.folded(d.purpose)
+		let unnamed = purpose.isEmpty && d.fileIdentity != nil && d.fileIdentity == Transaction.fileIdentity(day: d.bookingDate, amount: d.amountMinor,
+			currency: d.currency, purpose: "", counterparty: "name:", sourceID: nil, endToEnd: nil)
 		self.init(fileIdentity: d.fileIdentity, sourceID: d.sourceID, day: d.bookingDate, amount: d.amountMinor, currency: d.currency, isPending: d.isPending, purpose: d.purpose,
-			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: .unknown)
+			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: purpose.isEmpty ? (unnamed ? .unknown : .none) : .text(purpose))
 	}
 
 	static func remote(_ sourceID: String?) -> String? {
@@ -824,6 +830,8 @@ struct Identity {
 	private func sharesEntryText(with other: Identity) -> Bool {
 		guard key.day == other.key.day, key.amount == other.key.amount, key.currency == other.key.currency,
 			key.purpose.isEmpty != other.key.purpose.isEmpty else { return false }
+		// The file identity of a deleted row says nothing about a row with an ID of its source.
+		if case .unknown = other.entryText, remoteID != nil { return false }
 		let text = key.purpose.isEmpty ? other.key.purpose : key.purpose
 		return entryText.canBe(text) && other.entryText.canBe(text)
 	}
@@ -1014,8 +1022,14 @@ extension Transaction {
 	var originalFileIdentity: String {
 		let identity = Identity(self)
 		let counterparty = identity.counterparty.map { "iban:" + $0 } ?? "name:" + TextFolding.fold(name)
-		return "file:1:" + [String(bookingDate.rawValue), String(amountMinor), currency, identity.key.purpose,
-			counterparty, identity.sourceID ?? "", identity.endToEnd ?? ""].map { "\($0.utf8.count):\($0)" }.joined()
+		return Self.fileIdentity(day: bookingDate, amount: amountMinor, currency: currency, purpose: identity.key.purpose,
+			counterparty: counterparty, sourceID: identity.sourceID, endToEnd: identity.endToEnd)
+	}
+
+	/// `purpose` is folded, and `counterparty` starts with "iban:" or "name:".
+	static func fileIdentity(day: Day, amount: Int64, currency: String, purpose: String, counterparty: String, sourceID: String?, endToEnd: String?) -> String {
+		"file:1:" + [String(day.rawValue), String(amount), currency, purpose, counterparty, sourceID ?? "", endToEnd ?? ""]
+			.map { "\($0.utf8.count):\($0)" }.joined()
 	}
 
 	/// The migration ID of a booked row whose row in the source is still pending, because a file or a bank booked it
