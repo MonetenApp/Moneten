@@ -422,8 +422,10 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		for i in rows.indices where result[i] == nil {
 			try checkpoint()
 			let delivered = identities[i]
-			guard let key = step.fit == .entryText ? delivered.entryTextKey : delivered.key,
-				let match = candidates[key]?.first(where: { !taken.contains($0.slot) && step.accepts(delivered, $0.identity) }) else { continue }
+			let keys = step.fit == .entryText ? delivered.entryTextKeys : [delivered.key]
+			guard let match = keys.lazy.compactMap({ key in
+				candidates[key]?.first { !taken.contains($0.slot) && step.accepts(delivered, $0.identity) }
+			}).first else { continue }
 			taken.insert(match.slot)
 			result[i] = Partner(slot: match.slot, evidence: .fingerprint)
 		}
@@ -502,7 +504,7 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		try checkpoint()
 		let initialSlots: [Slot] = (t.isPending ? byDay[matches[i].day] : byKey[incoming[i].key]) ?? []
 		var slots: Set<Slot> = Set(initialSlots)
-		if !t.isPending, let key = incoming[i].entryTextKey { slots.formUnion(byKey[key] ?? []) }
+		if !t.isPending { for key in incoming[i].entryTextKeys { slots.formUnion(byKey[key] ?? []) } }
 		if let id = t.sourceID { slots.formUnion(byID[id] ?? []) }
 		if let id = t.fileIdentity { slots.formUnion(byFileIdentity[id] ?? []) }
 		if t.isPending, let reference = incoming[i].endToEnd { slots.formUnion(byReference[reference] ?? []) }
@@ -615,10 +617,12 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 			return (entry.element, rank)
 		})
 	}
+	// The order of a `Set` changes with each launch, so every sort of one ends at the index, which no two entries share.
+	func stableKey(_ ts: [Transaction], _ i: Int) -> (Day, Date, String, Int) {
+		(ts[i].sourceBookingDate, ts[i].createdAt, ts[i].id.uuidString, i)
+	}
 	func positions(_ ts: [Transaction], indices: Set<Int>) -> [Int: Int] {
-		let keys = Dictionary(uniqueKeysWithValues: indices.map { i in
-			(i, (ts[i].sourceBookingDate, ts[i].createdAt, ts[i].id.uuidString))
-		})
+		let keys = Dictionary(uniqueKeysWithValues: indices.map { ($0, stableKey(ts, $0)) })
 		let sorted = indices.sorted { keys[$0]! < keys[$1]! }
 		return ranks(sorted, count: ts.count) { i, j in
 			let key = keys[j]!
@@ -650,11 +654,13 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		return (identity, fields)
 	}
 	let deadKeys = Dictionary(uniqueKeysWithValues: deadCandidates.map { ($0, deadKey(deleted[$0])) })
-	let deadOrder: [Int] = deadCandidates.sorted { (left: Int, right: Int) -> Bool in
-		let lhs: DeadKey = deadKeys[left]!
-		let rhs: DeadKey = deadKeys[right]!
-		return lhs.0 == rhs.0 ? lhs.1 < rhs.1 : lhs.0 < rhs.0
+	func deadPrecedes(_ left: Int, _ right: Int) -> Bool {
+		let lhs: DeadKey = deadKeys[left] ?? deadKey(deleted[left])
+		let rhs: DeadKey = deadKeys[right] ?? deadKey(deleted[right])
+		if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
+		return lhs.1 == rhs.1 ? left < right : lhs.1 < rhs.1
 	}
+	let deadOrder: [Int] = deadCandidates.sorted(by: deadPrecedes)
 	let deadPositions = ranks(deadOrder, count: deleted.count) { i, j in
 		if deleted[i].bookingDate != deleted[j].bookingDate { return deleted[i].bookingDate < deleted[j].bookingDate }
 		let lhs = deadKeys[i] ?? deadKey(deleted[i])
@@ -667,6 +673,16 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		case let .deleted(k): legacy ? stored.count + k : deadPositions[k]!
 		}
 	}
+	/// Whether the stable position of a stored or deleted row comes first. A legacy position is an index and any other one a
+	/// rank, so two rows can have the same number, and then this decides.
+	func precedes(_ left: Slot, _ right: Slot) -> Bool {
+		switch (left, right) {
+		case let (.live(i), .live(j)): stableKey(stored, i) < stableKey(stored, j)
+		case let (.deleted(i), .deleted(j)): deadPrecedes(i, j)
+		case (.live, .deleted): true
+		case (.deleted, .live): false
+		}
+	}
 	candidates.sort { (left: Candidate, right: Candidate) -> Bool in
 		let leftHistory: Int = left.historical * 2 + left.identityTombstone
 		let rightHistory: Int = right.historical * 2 + right.identityTombstone
@@ -676,7 +692,7 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		let rightStored: Int = position(right.slot, legacy: right.legacy)
 		let lhs: (Int, Int, Int, Int, Int, Int) = (left.priority.rawValue, leftHistory, left.fit, left.distance, leftDelivered, leftStored)
 		let rhs: (Int, Int, Int, Int, Int, Int) = (right.priority.rawValue, rightHistory, right.fit, right.distance, rightDelivered, rightStored)
-		return lhs < rhs
+		return lhs == rhs ? precedes(left.slot, right.slot) : lhs < rhs
 	}
 	var result = [Partner?](repeating: nil, count: rows.count)
 	var taken = Set<Slot>()
@@ -697,22 +713,62 @@ struct Identity {
 	let endToEnd: String?
 	let entryText: EntryText
 
-	/// The booking text of a row without a name, an IBAN, and a reference, folded like the purpose. A CAMT entry without
-	/// details is such a row. A refresh has its text as the purpose too, and a file does not, so the two rows are the same
-	/// booking although their purposes differ (issue #698).
+	/// The booking text of a row without a name and an IBAN. A CAMT entry without details is such a row. A refresh reads the
+	/// purpose and the reference out of its text, and a file does not, so the two rows are the same booking although their
+	/// purposes differ (issues #698 and #702).
 	enum EntryText {
-		/// The row has a name, an IBAN, or a reference, or it is a deleted row that nothing shows to have none.
+		/// The row has a name, or it is a deleted row that nothing shows to have none.
 		case none
-		/// A deleted row without a purpose whose file identity shows that it had no name. It keeps no booking text.
+		/// A deleted row, which keeps no booking text.
 		case unknown
-		case text(String)
+		/// The folded text, and what a refresh can read out of it, the more likely one first.
+		case text(String, readings: [Reading])
 
-		func canBe(_ text: String) -> Bool {
-			switch self {
-			case .none: false
-			case .unknown: true
-			case let .text(own): own == text
+		init(_ text: String) {
+			let whole = Identity.folded(text)
+			self = .text(whole, readings: [Reading(tagsOf: text), Reading(purpose: whole, endToEnd: nil)].compactMap { $0 })
+		}
+	}
+
+	/// A purpose and a reference, folded.
+	struct Reading: Equatable {
+		private static let tags = ["EREF", "KREF", "MREF", "CRED", "DEBT", "COAM", "OAMT", "SVWZ", "ABWA", "ABWE", "IBAN", "BIC"]
+
+		let purpose: String
+		// The synthesized Equatable conformance reads it, which Periphery cannot see.
+		// periphery:ignore
+		let endToEnd: String?
+
+		/// Both texts are folded already.
+		init(purpose: String, endToEnd: String?) {
+			self.purpose = purpose
+			self.endToEnd = endToEnd
+		}
+
+		/// What `row` of `Tools/FinTSHelper/FinTSHelper.java` reads out of the SEPA tags of a text, or nil without a tag. The
+		/// first of two equal tags counts, and an entry without a purpose takes its reference. FinTSConnectorTests compares the two.
+		init?(tagsOf text: String) {
+			// A scan of the bytes, because a regular expression takes seconds for a long history of such texts.
+			guard text.utf8.contains(UInt8(ascii: "+")) else { return nil }
+			let bytes = Array(text.utf8)
+			var tags: [(name: String, start: Int, end: Int)] = []
+			for plus in bytes.indices where bytes[plus] == UInt8(ascii: "+") {
+				let before = String(decoding: bytes[..<plus].suffix(4), as: UTF8.self)
+				guard let name = Self.tags.first(where: before.hasSuffix) else { continue }
+				tags.append((name, plus - name.utf8.count, plus + 1))
 			}
+			guard !tags.isEmpty else { return nil }
+			func value(_ tag: String) -> String? {
+				guard let i = tags.firstIndex(where: { $0.name == tag }) else { return nil }
+				let end = i + 1 < tags.count ? tags[i + 1].start : bytes.count
+				// `trim` of Java removes the ASCII spaces and controls only.
+				let value = bytes[tags[i].end..<end].drop { $0 <= 0x20 }
+				guard let last = value.lastIndex(where: { $0 > 0x20 }) else { return nil }
+				return String(decoding: value[...last], as: UTF8.self)
+			}
+			let reference = value("EREF").flatMap { $0 == "NOTPROVIDED" ? nil : $0 }.map(Identity.folded)
+			let purpose = Identity.folded(value("SVWZ") ?? "")
+			self.init(purpose: purpose.isEmpty ? reference ?? "" : purpose, endToEnd: reference)
 		}
 	}
 
@@ -729,7 +785,7 @@ struct Identity {
 	/// The better fit first.
 	enum Fit: Int {
 		case exact
-		/// One row has no purpose, and the purpose of the other is only the booking text of both (`EntryText`).
+		/// One row has no purpose, and the other has only what a refresh reads out of the booking text of both (`EntryText`).
 		case entryText
 		/// A file often lacks the counterparty or the reference where a refresh has them.
 		case compatible
@@ -767,10 +823,10 @@ struct Identity {
 		self.isPending = isPending
 		self.counterparty = counterparty.map(TextFolding.accountKey).flatMap { $0.isEmpty ? nil : $0 }
 		self.endToEnd = endToEnd.flatMap { $0.isEmpty || $0 == "NOTPROVIDED" ? nil : $0 }
-		self.entryText = self.counterparty == nil && self.endToEnd == nil ? entryText : .none
+		self.entryText = self.counterparty == nil ? entryText : .none
 	}
 
-	private static func folded(_ text: String) -> String {
+	static func folded(_ text: String) -> String {
 		TextFolding.fold(text).filter { !$0.isWhitespace }
 	}
 
@@ -779,18 +835,18 @@ struct Identity {
 		let delivered = t.sourceValues
 		self.init(fileIdentity: t.fileIdentity, sourceID: t.sourceID, day: delivered.bookingDate, amount: delivered.amountMinor, currency: t.currency, isPending: t.isPending, purpose: delivered.purpose,
 			counterparty: t.counterpartyIBAN, endToEnd: t.endToEndReference,
-			entryText: delivered.name.allSatisfy(\.isWhitespace) ? .text(Self.folded(t.bookingText ?? "")) : .none)
+			entryText: delivered.name.allSatisfy(\.isWhitespace) ? EntryText(t.bookingText ?? "") : .none)
 	}
 
-	/// A deleted row keeps neither its name nor its booking text. Its purpose can be the booking text of the other row. Without
-	/// a purpose, only its file identity can show that it had no name. Without that proof the two rows stay apart, because a
+	/// A deleted row keeps neither its name nor its booking text. Its purpose can come from the booking text of the other row.
+	/// Without a purpose, only its file identity can show that it had no name. Without that proof the two rows stay apart, because a
 	/// deleted row that returns is better than a real booking that is missing from the balance.
 	init(_ d: DeletedTransaction) {
 		let purpose = Self.folded(d.purpose)
 		let unnamed = purpose.isEmpty && d.fileIdentity != nil && d.fileIdentity == Transaction.fileIdentity(day: d.bookingDate, amount: d.amountMinor,
 			currency: d.currency, purpose: "", counterparty: "name:", sourceID: nil, endToEnd: nil)
 		self.init(fileIdentity: d.fileIdentity, sourceID: d.sourceID, day: d.bookingDate, amount: d.amountMinor, currency: d.currency, isPending: d.isPending, purpose: d.purpose,
-			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: purpose.isEmpty ? (unnamed ? .unknown : .none) : .text(purpose))
+			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: !purpose.isEmpty || unnamed ? .unknown : .none)
 	}
 
 	static func remote(_ sourceID: String?) -> String? {
@@ -807,19 +863,30 @@ struct Identity {
 		return true
 	}
 
-	/// The key of a row that fits this one by `Fit.entryText`, if there can be one.
-	var entryTextKey: Key? {
-		guard case let .text(text) = entryText, !text.isEmpty, key.purpose.isEmpty || key.purpose == text else { return nil }
-		return Key(day: key.day, amount: key.amount, currency: key.currency, purpose: key.purpose.isEmpty ? text : "")
+	/// The keys of the rows that can fit this one by `Fit.entryText`.
+	var entryTextKeys: [Key] {
+		guard case let .text(_, readings) = entryText else { return [] }
+		let purposes = key.purpose.isEmpty ? readings.map(\.purpose).filter { !$0.isEmpty } : readings.contains(reading) ? [""] : []
+		return purposes.map { Key(day: key.day, amount: key.amount, currency: key.currency, purpose: $0) }
 	}
+
+	private var reading: Reading { Reading(purpose: key.purpose, endToEnd: endToEnd.map(Self.folded)) }
 
 	private func sharesEntryText(with other: Identity) -> Bool {
 		guard key.day == other.key.day, key.amount == other.key.amount, key.currency == other.key.currency,
 			key.purpose.isEmpty != other.key.purpose.isEmpty else { return false }
-		// The file identity of a deleted row says nothing about a row with an ID of its source.
-		if case .unknown = other.entryText, remoteID != nil { return false }
-		let text = key.purpose.isEmpty ? other.key.purpose : key.purpose
-		return entryText.canBe(text) && other.entryText.canBe(text)
+		let (plain, read) = key.purpose.isEmpty ? (self, other) : (other, self)
+		guard plain.endToEnd == nil else { return false }
+		switch (plain.entryText, read.entryText) {
+		case let (.text(text, readings), .text(other, _)): return text == other && readings.contains(read.reading)
+		// The text of a deleted row is gone, so a purpose alone must be the whole text. A row that returns is better than a
+		// booking that is missing.
+		case let (.text(text, readings), .unknown): return readings.contains(read.reading) && (read.endToEnd != nil || read.key.purpose == text)
+		// Nothing shows that the deleted row had this text, so the purpose must say no more than the text does. The file
+		// identity of the deleted row says nothing about a row with an ID of its source.
+		case let (.unknown, .text(text, _)): return read.remoteID == nil && read.reading == Reading(purpose: text, endToEnd: nil)
+		default: return false
+		}
 	}
 
 	func fit(_ other: Identity) -> Fit? {
