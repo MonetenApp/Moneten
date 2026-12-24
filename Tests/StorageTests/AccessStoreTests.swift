@@ -262,7 +262,7 @@ struct AccessStoreTests {
 		#expect(try reopened.refreshSchedule() == RefreshSchedule(ended: [giro.id: two + 60]))
 	}
 
-	@Test("v40 takes the last refresh of each account from its success and its error, and counts it as the automatic login of a bank access")
+	@Test("v41 takes the last refresh of each account from its success and its error, and counts it as the automatic login of a bank access")
 	func scheduleOfEarlierVersion() throws {
 		let queue = try DatabaseQueue()
 		try Schema.migrator.migrate(queue, upTo: "v39")

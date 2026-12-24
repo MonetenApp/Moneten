@@ -22,7 +22,7 @@ public struct RefreshSchedule: Equatable, Sendable {
 	}
 
 	/// The schedule of accounts from a source that has none, such as an export. The last refresh of each bank access
-	/// counts as an automatic login, because nothing says that a user started it. Migration v40 does the same in SQL.
+	/// counts as an automatic login, because nothing says that a user started it. Migration v41 does the same in SQL.
 	public init(accounts: [Account], accesses: [Access]) {
 		self.init()
 		let limited = Set(accesses.filter(\.source.limitsAutomaticLogins).map(\.id))
