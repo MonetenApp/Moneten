@@ -59,7 +59,7 @@ struct MovedBookings {
 		for i in delivered {
 			let new = PendingMatch(rows[i])
 			for (j, old) in byAmount[new.amount] ?? [] {
-				let fingerprint = old.identity.key == new.identity.key && Identity.steps.contains { $0.accepts(new.identity, old.identity) }
+				let fingerprint = Identity.steps.contains { $0.accepts(new.identity, old.identity) }
 				let move = !rows[i].isPending && !stored[j].isPending && abs(new.day - old.day) <= shift && old.identity.agrees(with: new.identity)
 					&& Self.sameCounterparty(old, new)
 				if fingerprint || move { parts.join(i, rows.count + j) }

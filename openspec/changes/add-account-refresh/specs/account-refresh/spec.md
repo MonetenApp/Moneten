@@ -284,6 +284,22 @@ The app SHALL recognize a fetched transaction that it already stored and not add
 - **THEN** "Giro" has both transactions
 - **AND** the balance in euros counts the new -800,00 €
 
+### Requirement: Recognize a booking text that one source repeats as the purpose
+
+The app SHALL recognize two transactions as the same one when one has no purpose and the other has only its booking text as the purpose. Both have the same booking date, amount, currency, and booking text, and neither has a counterparty or an end-to-end reference. Case and spacing do not count.
+
+#### Scenario: Booking text as the purpose
+
+- **GIVEN** an imported transaction of -300,00 € on 4 November 2026 with the booking text "Sammelauftrag" and no purpose, counterparty, or end-to-end reference
+- **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with "Sammelauftrag" as the booking text and as the purpose
+- **THEN** the app adds no transaction
+
+#### Scenario: Real purpose next to a booking text
+
+- **GIVEN** an imported transaction of -300,00 € on 4 November 2026 with the booking text "Sammelauftrag" and no purpose, counterparty, or end-to-end reference
+- **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with the booking text "Sammelauftrag" and the purpose "Miete November"
+- **THEN** the app adds the transaction
+
 ### Requirement: Update a transaction that the source changed
 
 The app SHALL update the stored transaction when a source that gives IDs delivers a known ID with changed details, and keep the category, the comment, and the checkmark of the user.
@@ -684,6 +700,12 @@ The app SHALL not add a transaction again that the user deleted, when a later re
 #### Scenario: Enforced refresh
 
 - **WHEN** the user runs "Refresh Account (enforced)" after deleting the transaction
+- **THEN** the transaction does not return to the list
+
+#### Scenario: Deleted transaction whose purpose is its booking text
+
+- **GIVEN** the user deleted an imported transaction of -300,00 € with the booking text "Sammelauftrag" and no purpose, counterparty, or end-to-end reference
+- **WHEN** the bank delivers that transaction with "Sammelauftrag" as the booking text and as the purpose
 - **THEN** the transaction does not return to the list
 
 ### Requirement: Mark new transactions

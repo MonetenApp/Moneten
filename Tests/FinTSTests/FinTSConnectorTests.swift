@@ -1030,6 +1030,28 @@ struct FinTSConnectorTests {
 		#expect(rows.map(\.bookingText) == ["Sammelauftrag"])
 	}
 
+	@Test("A booking without any details that a file and a refresh bring is one row, in either order", arguments: [false, true])
+	func bookingWithoutDetailsFromFileAndRefresh(fileFirst: Bool) async throws {
+		// The row of the helper for this entry, as `CamtRowsSelfTest` checks it.
+		let report = try await refresh(#"""
+			read cmd
+			echo '{"type":"result","account":"DE02120300000000202051","transactions":{"rows":[{"type":"row","booked":"2026-11-04","value":"2026-11-05","amount":"-300","currency":"EUR","purpose":"Sammelauftrag","bookingText":"Sammelauftrag","pending":false}]},"errors":[]}'
+			"""#)
+		guard case let .fetched(result) = report.outcomes[Self.giro.accountID] else { Issue.record("not fetched"); return }
+		let file = try TransactionFileImporter.parse(Data("""
+			<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
+			<Ntry><Amt Ccy="EUR">300.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-04</Dt></BookgDt><ValDt><Dt>2026-11-05</Dt></ValDt>
+			<AddtlNtryInf>Sammelauftrag</AddtlNtryInf></Ntry>
+			</Stmt></BkToCstmrStmt></Document>
+			""".utf8), currency: "EUR").transactions
+		let giro = Account(id: Self.giro.accountID, position: 0, name: "Giro", kind: .giro, source: .bank)
+		var ledger = Ledger(accounts: [giro])
+		for delivery in fileFirst ? [Delivery.file(file), .refresh(result)] : [.refresh(result), .file(file)] {
+			ledger.apply(reconcile(delivery, into: giro, stored: ledger.transactions(ofAccount: giro.id), deleted: [], rules: Categorizer(ledger: ledger), now: Date()))
+		}
+		#expect(ledger.transactions(ofAccount: giro.id).map(\.amountMinor) == [-30_000])
+	}
+
 	@Test("A row without a currency gets the currency of the account")
 	func rowCurrency() async throws {
 		let dollars = AccountRequest(accountID: UUID(), name: "Dollar", remoteID: "1234567890", currency: "USD")

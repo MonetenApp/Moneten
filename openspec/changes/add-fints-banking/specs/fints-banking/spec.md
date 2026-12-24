@@ -1022,6 +1022,11 @@ The app SHALL store for each transaction the booking date and the value date tha
 - **WHEN** an MT940 statement reports a transaction with the value date 30.12.2026 and the entry date 02.01.
 - **THEN** the booking date is 02.01.2027
 
+#### Scenario: CAMT dates with a time
+
+- **WHEN** a CAMT document reports a transaction with the booking date "2026-11-04T23:59:59Z" and the value date "2026-11-05T00:00:00+14:00"
+- **THEN** the booking date is 04.11.2026 and the value date is 05.11.2026 on a Mac in any time zone
+
 ### Requirement: Name of an MT940 transaction in UTF-8
 
 The app SHALL show the letters of a name that the bank sent in UTF-8 in an MT940 statement, and change no name that mixes UTF-8 with ISO 8859-1 or holds no letter in UTF-8.
@@ -1193,6 +1198,12 @@ The app SHALL store a CAMT entry of the bank that holds no transaction detail, s
 
 - **GIVEN** a camt.053 file and the bank both have the entry of -300,00 € with the text "Sammelauftrag", the number of its 3 payments, and no transaction detail
 - **WHEN** the user imports the file and refreshes "Giro", in either order
+- **THEN** "Giro" shows one transaction of -300,00 €
+
+#### Scenario: Entry without any details from a file and from the bank
+
+- **GIVEN** a camt.053 file and the bank both have an entry of -300,00 € with the text "Sammelauftrag" and nothing about its payments
+- **WHEN** the user imports the file and refreshes "Giro", in either order and twice
 - **THEN** "Giro" shows one transaction of -300,00 €
 
 #### Scenario: Collective booking with transaction details

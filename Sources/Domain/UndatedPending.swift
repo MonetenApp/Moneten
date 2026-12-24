@@ -31,7 +31,7 @@ enum UndatedPending {
 			guard !match.counterpartyConflicts(with: stored.match) else { return nil }
 			return switch match.identity.fit(stored.match.identity) {
 			case .exact: 0
-			case .compatible: 1
+			case .entryText, .compatible: 1
 			case nil: abs(day - stored.day) <= PendingMatch.maxDaysApart && match.fits(stored.match) ? 2 : nil
 			}
 		}

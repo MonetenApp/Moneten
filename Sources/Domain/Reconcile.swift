@@ -434,9 +434,12 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		for i in rows.indices where result[i] == nil {
 			try checkpoint()
 			let delivered = identities[i]
-			guard let match = candidates[delivered.key]?.first(where: { !taken.contains($0.slot) && step.accepts(delivered, $0.identity) }) else { continue }
-			taken.insert(match.slot)
-			result[i] = Partner(slot: match.slot, evidence: .fingerprint)
+			func free(_ key: Identity.Key) -> Slot? {
+				candidates[key]?.first(where: { !taken.contains($0.slot) && step.accepts(delivered, $0.identity) })?.slot
+			}
+			guard let slot = free(delivered.key) ?? delivered.entryTextKey.flatMap(free) else { continue }
+			taken.insert(slot)
+			result[i] = Partner(slot: slot, evidence: .fingerprint)
 		}
 	}
 	return result
@@ -513,6 +516,7 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		try checkpoint()
 		let initialSlots: [Slot] = (t.isPending ? byDay[matches[i].day] : byKey[incoming[i].key]) ?? []
 		var slots: Set<Slot> = Set(initialSlots)
+		if !t.isPending, let key = incoming[i].entryTextKey { slots.formUnion(byKey[key] ?? []) }
 		if let id = t.sourceID { slots.formUnion(byID[id] ?? []) }
 		if let id = t.fileIdentity { slots.formUnion(byFileIdentity[id] ?? []) }
 		if t.isPending, let reference = incoming[i].endToEnd { slots.formUnion(byReference[reference] ?? []) }
@@ -548,7 +552,7 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 				guard let legacy else { continue }
 				let source = legacy.evidence == .sourceID
 				let tombstone = if case .deleted = slot { 1 } else { 0 }
-				let fit = incoming[i].fit(identity) == .exact ? 0 : 1
+				let fit = incoming[i].fit(identity)?.rawValue ?? 3
 				candidates.append(Candidate(delivered: i, slot: slot, priority: source ? .identity : .bookedFingerprint,
 					historical: 0, identityTombstone: source ? tombstone : 0, fit: source ? 0 : fit,
 					distance: distance, evidence: legacy.evidence, legacy: true))
@@ -579,8 +583,8 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 			let sameReference = incoming[i].endToEnd != nil && incoming[i].endToEnd == identity.endToEnd
 			let step: Int? = Identity.steps.firstIndex { (step: Identity.Step) -> Bool in step.accepts(incoming[i], identity) }
 			if (t.isPending || identity.isPending || step == nil) && matches[i].counterpartyConflicts(with: match) { continue }
-			let fit = step.map { $0 % 2 } ?? 2
-			let rankedFit = t.isPending && matches[i].nameConflicts(with: match) ? 3 : fit
+			let fit = step.map { Identity.steps[$0].fit.rawValue } ?? 3
+			let rankedFit = t.isPending && matches[i].nameConflicts(with: match) ? 4 : fit
 			if let fileID = incoming[i].fileIdentity, let storedID = identity.fileIdentity, fileID != storedID,
 				!(t.isPending && !identity.isPending && sameReference),
 				!(!t.isPending && !identity.isPending && step != nil) { continue }
@@ -705,22 +709,42 @@ struct Identity {
 	let isPending: Bool
 	let counterparty: String?
 	let endToEnd: String?
+	let entryText: EntryText
+
+	/// The booking text of a row without a name, an IBAN, and a reference, folded like the purpose. A CAMT entry without
+	/// details is such a row. A refresh has its text as the purpose too, and a file does not, so the two rows are the same
+	/// booking although their purposes differ (issue #698).
+	enum EntryText {
+		/// The row has a name, an IBAN, or a reference.
+		case none
+		/// A deleted row keeps neither its name nor its booking text.
+		case unknown
+		case text(String)
+
+		func canBe(_ text: String) -> Bool {
+			switch self {
+			case .none: false
+			case .unknown: true
+			case let .text(own): own == text
+			}
+		}
+	}
 
 	/// The purpose is folded without white space, so the 27-character lines of an MT940 purpose and the
 	/// same text in one line have the same key.
 	struct Key: Hashable {
-		// The synthesized Hashable conformance reads these properties, which Periphery cannot see.
 		let day: Day
-		// periphery:ignore
 		let amount: Int64
 		/// The same amount in another currency is another transaction (#225).
-		// periphery:ignore
 		let currency: String
 		let purpose: String
 	}
 
-	enum Fit {
+	/// The better fit first.
+	enum Fit: Int {
 		case exact
+		/// One row has no purpose, and the purpose of the other is only the booking text of both (`EntryText`).
+		case entryText
 		/// A file often lacks the counterparty or the reference where a refresh has them.
 		case compatible
 	}
@@ -745,29 +769,36 @@ struct Identity {
 		}
 	}
 
-	static let steps = [Step(fit: .exact, pending: .same), Step(fit: .compatible, pending: .same),
-		Step(fit: .exact, pending: .bookedVersion), Step(fit: .compatible, pending: .bookedVersion)]
+	static let steps = [Step(fit: .exact, pending: .same), Step(fit: .entryText, pending: .same), Step(fit: .compatible, pending: .same),
+		Step(fit: .exact, pending: .bookedVersion), Step(fit: .entryText, pending: .bookedVersion), Step(fit: .compatible, pending: .bookedVersion)]
 
-	init(fileIdentity: String?, sourceID: String?, day: Day, amount: Int64, currency: String, isPending: Bool, purpose: String, counterparty: String?, endToEnd: String?) {
+	init(fileIdentity: String?, sourceID: String?, day: Day, amount: Int64, currency: String, isPending: Bool, purpose: String, counterparty: String?, endToEnd: String?,
+		entryText: EntryText) {
 		self.fileIdentity = fileIdentity
 		self.sourceID = sourceID.map(Transaction.matchingID)
 		remoteID = Self.remote(sourceID)
-		key = Key(day: day, amount: amount, currency: currency, purpose: TextFolding.fold(purpose).filter { !$0.isWhitespace })
+		key = Key(day: day, amount: amount, currency: currency, purpose: Self.folded(purpose))
 		self.isPending = isPending
 		self.counterparty = counterparty.map(TextFolding.accountKey).flatMap { $0.isEmpty ? nil : $0 }
 		self.endToEnd = endToEnd.flatMap { $0.isEmpty || $0 == "NOTPROVIDED" ? nil : $0 }
+		self.entryText = self.counterparty == nil && self.endToEnd == nil ? entryText : .none
+	}
+
+	private static func folded(_ text: String) -> String {
+		TextFolding.fold(text).filter { !$0.isWhitespace }
 	}
 
 	/// An edited row is found by the values of its source.
 	init(_ t: Transaction) {
 		let delivered = t.sourceValues
 		self.init(fileIdentity: t.fileIdentity, sourceID: t.sourceID, day: delivered.bookingDate, amount: delivered.amountMinor, currency: t.currency, isPending: t.isPending, purpose: delivered.purpose,
-			counterparty: t.counterpartyIBAN, endToEnd: t.endToEndReference)
+			counterparty: t.counterpartyIBAN, endToEnd: t.endToEndReference,
+			entryText: delivered.name.allSatisfy(\.isWhitespace) ? .text(Self.folded(t.bookingText ?? "")) : .none)
 	}
 
 	init(_ d: DeletedTransaction) {
 		self.init(fileIdentity: d.fileIdentity, sourceID: d.sourceID, day: d.bookingDate, amount: d.amountMinor, currency: d.currency, isPending: d.isPending, purpose: d.purpose,
-			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference)
+			counterparty: d.counterpartyIBAN, endToEnd: d.endToEndReference, entryText: .unknown)
 	}
 
 	static func remote(_ sourceID: String?) -> String? {
@@ -784,8 +815,21 @@ struct Identity {
 		return true
 	}
 
+	/// The key of a row that fits this one by `Fit.entryText`, if there can be one.
+	var entryTextKey: Key? {
+		guard case let .text(text) = entryText, !text.isEmpty, key.purpose.isEmpty || key.purpose == text else { return nil }
+		return Key(day: key.day, amount: key.amount, currency: key.currency, purpose: key.purpose.isEmpty ? text : "")
+	}
+
+	private func sharesEntryText(with other: Identity) -> Bool {
+		guard key.day == other.key.day, key.amount == other.key.amount, key.currency == other.key.currency,
+			key.purpose.isEmpty != other.key.purpose.isEmpty else { return false }
+		let text = key.purpose.isEmpty ? other.key.purpose : key.purpose
+		return entryText.canBe(text) && other.entryText.canBe(text)
+	}
+
 	func fit(_ other: Identity) -> Fit? {
-		guard key == other.key else { return nil }
+		guard key == other.key else { return sharesEntryText(with: other) ? .entryText : nil }
 		if counterparty == other.counterparty && endToEnd == other.endToEnd { return .exact }
 		func agree(_ a: String?, _ b: String?) -> Bool { a == nil || b == nil || a == b }
 		return agree(counterparty, other.counterparty) && agree(endToEnd, other.endToEnd) ? .compatible : nil
