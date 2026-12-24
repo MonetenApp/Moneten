@@ -1685,6 +1685,8 @@ public class FinTSHelper {
 	/// answer without such details, and an entry that has no others gets an empty transaction. Its row then has the text of the
 	/// entry as the booking text and no purpose, as the file import reads it, so the same booking from a file is the same row.
 	/// An entry without any details stays as it is: hbci4java gives it the text as the purpose too, and the app stored it so.
+	/// hbci4java also reads a booking date and a value date only as a day (Dt), and not as a day with a time (DtTm), which CAMT
+	/// allows as well (issue #697). So the answer gets the day that the bank wrote, without a change through the time zone.
 	static final class CamtJob extends org.kapott.hbci.GV.GVKUmsAllCamt {
 		CamtJob(HBCIHandler handle) {
 			super(handle);
@@ -1694,19 +1696,20 @@ public class FinTSHelper {
 		protected void extractResults(HBCIMsgStatus status, String header, int index) {
 			Properties data = status.getData();
 			for (String key : data.stringPropertyNames()) {
-				if (key.startsWith(header + ".booked.") || key.equals(header + ".notbooked")) data.setProperty(key, withTransactions(data.getProperty(key)));
+				if (key.startsWith(header + ".booked.") || key.equals(header + ".notbooked")) data.setProperty(key, prepared(data.getProperty(key)));
 			}
 			super.extractResults(status, header, index);
 		}
 
-		/// An answer without such an entry stays as the bank sent it, and a document that does not read too, so that hbci4java
-		/// reports it.
-		static String withTransactions(String document) {
+		/// An answer without such an entry and without such a day stays as the bank sent it, and a document that does not read too,
+		/// so that hbci4java reports it.
+		static String prepared(String document) {
 			try {
 				org.w3c.dom.Document xml = xml(document);
 				org.w3c.dom.NodeList entries = xml.getElementsByTagNameNS("*", "Ntry");
 				boolean changed = false;
 				for (int i = 0; i < entries.getLength(); i++) {
+					changed |= withoutTimes((org.w3c.dom.Element) entries.item(i));
 					List<org.w3c.dom.Element> details = children((org.w3c.dom.Element) entries.item(i), "NtryDtls");
 					List<org.w3c.dom.Element> empty = details.stream().filter(d -> children(d, "TxDtls").isEmpty()).toList();
 					if (empty.isEmpty()) continue;
@@ -1726,6 +1729,27 @@ public class FinTSHelper {
 			} catch (Exception e) {
 				return document;
 			}
+		}
+
+		/// Turns each DtTm of the two dates of an entry into a Dt, and says whether there was one. A text that does not start with
+		/// a day of the calendar stays, so that the entry fails as one whose date does not read. A date that has a Dt as well,
+		/// which CAMT does not allow, keeps both, because hbci4java reads the last Dt.
+		private static boolean withoutTimes(org.w3c.dom.Element entry) {
+			boolean changed = false;
+			for (String name : List.of("BookgDt", "ValDt")) {
+				org.w3c.dom.Element time = path(entry, name, "DtTm");
+				if (time == null || path(entry, name, "Dt") != null) continue;
+				String text = time.getTextContent().strip(), day = text.substring(0, Math.min(10, text.length()));
+				try {
+					LocalDate.parse(day);
+				} catch (java.time.format.DateTimeParseException e) {
+					continue;
+				}
+				time.setTextContent(day);
+				time.getOwnerDocument().renameNode(time, time.getNamespaceURI(), time.getPrefix() == null ? "Dt" : time.getPrefix() + ":Dt");
+				changed = true;
+			}
+			return changed;
 		}
 	}
 
@@ -1813,8 +1837,8 @@ public class FinTSHelper {
 		return originals;
 	}
 
-	/// Whether the bank sent a CAMT entry with neither a booking date nor a value date. A date that hbci4java does not read,
-	/// such as one with a time only, is a date of the bank.
+	/// Whether the bank sent a CAMT entry with neither a booking date nor a value date. A date that hbci4java does not read is
+	/// a date of the bank.
 	static boolean undated(org.w3c.dom.Element entry) {
 		return java.util.stream.Stream.of("BookgDt", "ValDt").flatMap(name -> children(entry, name).stream()).allMatch(date -> date.getTextContent().isBlank());
 	}
@@ -1947,7 +1971,7 @@ public class FinTSHelper {
 		if (!present(purpose) && endToEnd != null) purpose = endToEnd;
 		Konto other = l.other;
 		String name = other == null ? null : l.isCamt ? text(other.name) : Utf8Name.read(text(other.name));
-		// hbci4java reads no date from a CAMT entry that has a date and time only.
+		// hbci4java reads no date from a CAMT entry whose date is no day of the calendar.
 		if (l.bdate == null && l.valuta == null) throw new Failure("unreadable", null, "The bank sent a transaction without a booking date, so nothing of this account was stored.");
 		// The deviating party of the counterparty: hbci4java keeps the ultimate debtor of a CAMT credit or the ultimate creditor
 		// of a debit as name2. In MT940 it is ABWE+ for a debit and ABWA+ for a credit.

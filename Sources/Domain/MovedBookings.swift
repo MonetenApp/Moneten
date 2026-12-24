@@ -7,7 +7,7 @@ import Foundation
 ///
 /// Only a delivery whose `FetchedTransactions.maxBookingShift` is above zero moves rows. The decision never depends on
 /// the order of the rows. It rests on a graph of every stored and every delivered row that one of the steps of the merge
-/// could pair: a fingerprint edge joins two rows with the same fingerprint that the fingerprint step accepts, and a move
+/// could pair: a fingerprint edge joins two rows that a fingerprint step accepts (`Identity.steps`), and a move
 /// edge joins two booked rows with the same amount and currency, no source ID or end-to-end reference that differs, a
 /// counterparty that agrees, as a pending row and its booked version do, and days at most `maxBookingShift` apart, in
 /// either direction. Rows that a source ID paired stay out. A stored row moves only when its connected part of the graph
@@ -59,7 +59,8 @@ struct MovedBookings {
 		for i in delivered {
 			let new = PendingMatch(rows[i])
 			for (j, old) in byAmount[new.amount] ?? [] {
-				let fingerprint = old.identity.key == new.identity.key && Identity.steps.contains { $0.accepts(new.identity, old.identity) }
+				// Most pairs differ in the key, and one comparison shows it for all steps.
+				let fingerprint = new.identity.fit(old.identity) != nil && Identity.steps.contains { $0.accepts(new.identity, old.identity) }
 				let move = !rows[i].isPending && !stored[j].isPending && abs(new.day - old.day) <= shift && old.identity.agrees(with: new.identity)
 					&& Self.sameCounterparty(old, new)
 				if fingerprint || move { parts.join(i, rows.count + j) }

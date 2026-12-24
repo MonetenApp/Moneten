@@ -870,7 +870,7 @@ The app SHALL skip a pending file transaction when one free stored pending row f
 The app SHALL pair pending or stored-file-identified rows one to one in this order:
 
 1. Original file identity or source ID.
-2. Exact, then compatible booked fingerprint, including pending repeats.
+2. Exact, booking text, then compatible booked fingerprint, including pending repeats.
 3. Delivered pending row's end-to-end reference with equal amount and currency.
 4. Fitting fetched pending or honored deleted row within seven days.
 5. Nearest fitting unfetched pending file row within seven days.
@@ -882,7 +882,7 @@ Booked rows without file identity keep the existing booked-only rule.
 - **GIVEN** free delivered and stored candidates at the same level
 - **WHEN** the app chooses a pair
 - **THEN** current versions precede pending repeats of booked versions.
-- **AND** identity matches prefer live rows to tombstones. Fingerprints rank exact, compatible, absent, then an equal IBAN with conflicting known names. Remaining ties use day distance, stable delivered position, then stable stored position. Live positions use booking day, creation time, and UUID. Scoped positions retain their absolute ranks in the full input history when competing with legacy raw positions. Tombstone positions use persisted identity fields, optional-value presence, fetched flag, and deletion time as a tuple. Candidates are consumed greedily only when both sides are free. Legacy booked edges keep main's input positions and remain available until the shared rule chooses a pair.
+- **AND** identity matches prefer live rows to tombstones. Fingerprints rank exact, booking text that only one row repeats as the purpose, compatible, absent, then an equal IBAN with conflicting known names. Remaining ties use day distance, stable delivered position, then stable stored position. Live positions use booking day, creation time, and UUID. Scoped positions retain their absolute ranks in the full input history when competing with legacy raw positions. Tombstone positions use persisted identity fields, optional-value presence, fetched flag, and deletion time as a tuple. Candidates are consumed greedily only when both sides are free. Legacy booked edges keep main's input positions and remain available until the shared rule chooses a pair.
 
 - **AND** different real source IDs or nonempty end-to-end references never pair. Agreeing source IDs retain bank corrections and their existing date behavior. Different pending file fingerprints still stay separate.
 - **AND** a pending-to-booked transition within seven days ignores different file fingerprints when amount and currency agree and either the reference agrees or the counterparty fits. A booked repeat can use its current fingerprint even when it differs from the retained original file fingerprint.
