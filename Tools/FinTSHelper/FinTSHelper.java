@@ -1732,12 +1732,13 @@ public class FinTSHelper {
 		}
 
 		/// Turns each DtTm of the two dates of an entry into a Dt, and says whether there was one. A text that does not start with
-		/// a day of the calendar stays, so that the entry fails as one whose date does not read.
+		/// a day of the calendar stays, so that the entry fails as one whose date does not read. A date that has a Dt as well,
+		/// which CAMT does not allow, keeps both, because hbci4java reads the last Dt.
 		private static boolean withoutTimes(org.w3c.dom.Element entry) {
 			boolean changed = false;
 			for (String name : List.of("BookgDt", "ValDt")) {
 				org.w3c.dom.Element time = path(entry, name, "DtTm");
-				if (time == null) continue;
+				if (time == null || path(entry, name, "Dt") != null) continue;
 				String text = time.getTextContent().strip(), day = text.substring(0, Math.min(10, text.length()));
 				try {
 					LocalDate.parse(day);

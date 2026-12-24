@@ -434,12 +434,10 @@ func partners(of rows: [Transaction], stored: [Transaction], deleted: [DeletedTr
 		for i in rows.indices where result[i] == nil {
 			try checkpoint()
 			let delivered = identities[i]
-			func free(_ key: Identity.Key) -> Slot? {
-				candidates[key]?.first(where: { !taken.contains($0.slot) && step.accepts(delivered, $0.identity) })?.slot
-			}
-			guard let slot = free(delivered.key) ?? delivered.entryTextKey.flatMap(free) else { continue }
-			taken.insert(slot)
-			result[i] = Partner(slot: slot, evidence: .fingerprint)
+			guard let key = step.fit == .entryText ? delivered.entryTextKey : delivered.key,
+				let match = candidates[key]?.first(where: { !taken.contains($0.slot) && step.accepts(delivered, $0.identity) }) else { continue }
+			taken.insert(match.slot)
+			result[i] = Partner(slot: match.slot, evidence: .fingerprint)
 		}
 	}
 	return result

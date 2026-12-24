@@ -170,6 +170,8 @@ final class CamtRowsSelfTest {
 		for (String time : List.of("T00:00:00", "T23:59:59.999", "T00:00:00Z", "T23:59:59Z", "T00:00:00+14:00", "T23:59:59-12:00"))
 			expect("the day with the time " + time, FinTSHelper.CamtJob.prepared("<Ntry>" + dates("<DtTm>2026-11-04" + time + "</DtTm>", "<Dt>2026-11-05</Dt>") + "</Ntry>")
 				.contains(dates("<Dt>2026-11-04</Dt>", "<Dt>2026-11-05</Dt>")), true);
+		String both = "<Ntry>" + dates("<Dt>2026-11-04</Dt><DtTm>2026-11-06T10:15:59</DtTm>", "<Dt>2026-11-05</Dt>") + "</Ntry>";
+		expect("a day beside another one with a time stays as the bank sent it", FinTSHelper.CamtJob.prepared(both) == both, true);
 		String prefixed = "<c:Ntry xmlns:c=\"urn:example\"><c:BookgDt><c:DtTm>2026-11-04T10:15:59</c:DtTm></c:BookgDt></c:Ntry>";
 		expect("a day with a time in a document with a prefix", FinTSHelper.CamtJob.prepared(prefixed).contains("<c:BookgDt><c:Dt>2026-11-04</c:Dt></c:BookgDt>"), true);
 		String plain = entry("BOOK", "<NtryDtls>" + transaction("100", "Stadtwerke Musterstadt") + "</NtryDtls>");
