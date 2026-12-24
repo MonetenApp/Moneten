@@ -91,6 +91,7 @@ extension Store {
 				try AccessRecord(id: a.id, source: a.source, bankName: a.bankName, loginName: a.loginName, state: nil).insert(db)
 			}
 			for a in data.accounts { try a.insert(db) }
+			try Self.save(RefreshSchedule(accounts: data.accounts, accesses: data.accesses), replacing: RefreshSchedule(), in: db)
 			for c in data.categories { try c.insert(db) }
 			for t in data.transactions { try t.insert(db) }
 			for part in data.splitParts { try part.insert(db) }

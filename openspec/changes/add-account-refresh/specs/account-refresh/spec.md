@@ -66,7 +66,7 @@ The app SHALL refresh accounts by itself while it runs and is unlocked when the 
 
 ### Requirement: Refresh interval for each account
 
-The app SHALL offer the setting "Refresh" in the account settings with the values "four times a day", "once a day", "once a week", "only manually", and "never". The automatic refresh fetches an account when the time of its interval passed since the latest of its last successful refresh, its last failed refresh, and the moment the user canceled its refresh. "four times a day" fetches an account again after six hours. It is the shortest interval, and a new account starts with it.
+The app SHALL offer the setting "Refresh" in the account settings with the values "four times a day", "once a day", "once a week", "only manually", and "never". An account is due when the time of its interval passed since the latest of its last successful refresh, its last failed refresh, and the moment the user canceled its refresh. "four times a day" makes an account due after six hours. It is the shortest interval, and a new account starts with it.
 
 #### Scenario: Once a day
 
@@ -88,12 +88,114 @@ The app SHALL offer the setting "Refresh" in the account settings with the value
 - **WHEN** the automatic refresh runs at 14:01
 - **THEN** "Giro" is not fetched until the first automatic run after 20:00
 
+#### Scenario: Cancel, then quit
+
+- **GIVEN** "Giro" has the interval "four times a day" and was refreshed at 08:00, and the user chooses "Cancel Refresh" during its refresh at 14:00
+- **WHEN** the user quits the app at 14:01, and starts and unlocks it at 14:05
+- **THEN** "Giro" is not fetched until the first automatic run after 20:00
+
+#### Scenario: Account closed and reopened after a failed refresh
+
+- **GIVEN** "Giro" has the interval "four times a day", was refreshed yesterday at 08:00, and its refresh failed today at 08:00
+- **WHEN** the user closes "Giro" at 09:00 and reopens it at 09:01
+- **THEN** "Giro" shows no error
+- **AND** the automatic refresh fetches "Giro" not before 14:00
+
+#### Scenario: New accounts of an extension
+
+- **GIVEN** the setup of an extension fetched "Wallet" and failed for "Depot" at 10:00, and both have the interval "four times a day"
+- **WHEN** the automatic refresh runs at 10:01
+- **THEN** it fetches neither "Wallet" nor "Depot"
+- **AND** the first automatic run after 16:00 fetches both
+
+#### Scenario: Extension that connects an account
+
+- **GIVEN** the migrated account "Giro", which was never refreshed
+- **WHEN** the setup of an extension connects "Giro" and fetches it at 10:00
+- **THEN** "Giro" shows 10:00 as the time of its last refresh
+- **AND** the automatic refresh does not fetch it before 16:00
+
+#### Scenario: Automatic run at the end of a refresh
+
+- **GIVEN** "Giro" has the interval "four times a day" and its refresh ends at 14:00:30
+- **WHEN** the automatic refresh runs at 14:00:30, before the window shows the result
+- **THEN** "Giro" is not fetched a second time
+- **AND** it is fetched by the first automatic run after 20:00:30
+
 #### Scenario: Account from before the shortest interval
 
 - **GIVEN** a database, a backup, or an export of all data from an earlier version in which "Giro" has the interval "every two hours" and "Card" has "once a day"
 - **WHEN** the user opens the database or the backup, or imports the export
 - **THEN** "Giro" has the interval "four times a day"
 - **AND** "Card" keeps "once a day"
+
+### Requirement: At most four automatic refreshes a day for each bank access
+
+The app SHALL start an automatic refresh of a bank access at least six hours after the end of the last one, or after the start of one that did not end. So at most four start in 24 hours, also after a restart. It fetches every account that is due then. A second login of the same refresh counts with it: after an unlock, or for a second dialog that the bank needs. A refresh by hand is always possible and moves only the accounts that it fetched. An access of an extension has no such limit.
+
+#### Scenario: Two accounts that are due at different times
+
+- **GIVEN** "Giro" and "Card" of one bank access have the interval "four times a day", the app refreshed "Giro" by itself at 08:00, and the user refreshed "Card" at 10:00
+- **WHEN** the app runs until 08:00 on the next day
+- **THEN** it logs in by itself at 14:00 for "Giro", and at 20:00, 02:00, and 08:00 for "Giro" and "Card"
+- **AND** it does not log in at 16:00, when "Card" is due
+
+#### Scenario: One account refreshed by hand again and again
+
+- **GIVEN** "Giro" and "Card" of one bank access have the interval "four times a day", and the app refreshed both by itself at 08:00
+- **WHEN** the user refreshes "Card" at 10:00, 12:00, 13:00, and 13:55
+- **THEN** the app refreshes "Card" at once each time
+- **AND** it logs in by itself at 14:00 and fetches only "Giro"
+
+#### Scenario: Different intervals
+
+- **GIVEN** one bank access with "Giro" with the interval "four times a day", "Savings" with "once a day", and "Old card" with "never", and the app refreshed "Giro" and "Savings" by itself at 08:00
+- **WHEN** the app runs until 08:00 on the next day
+- **THEN** its logins at 14:00, 20:00, and 02:00 fetch only "Giro"
+- **AND** its login at 08:00 fetches "Giro" and "Savings"
+- **AND** no login fetches "Old card"
+
+#### Scenario: Command during an automatic refresh
+
+- **GIVEN** the app started an automatic refresh of "Giro" and "Card" of one bank access at 14:00:00
+- **WHEN** the user refreshes "Giro" by hand at 14:00:10, and the running refresh fetches both accounts until 14:00:30
+- **THEN** the app logs in to this bank by itself again at the first automatic run after 20:00:30, and fetches both accounts
+
+#### Scenario: Second dialog of comdirect
+
+- **GIVEN** the app started an automatic refresh of "Giro" at comdirect at 14:00, and comdirect asks to send the request again
+- **WHEN** the app fetches "Giro" in a second dialog, and the refresh ends at 14:01
+- **THEN** both dialogs count as one automatic refresh
+- **AND** the next one starts not before 20:01
+
+#### Scenario: Quit during an automatic refresh
+
+- **GIVEN** the app started an automatic login for "Giro" at 14:00
+- **WHEN** the user quits the app at 14:00:10, before "Giro" is complete, and starts and unlocks it at 14:05
+- **THEN** the app does not log in to the bank of "Giro" by itself before 20:00
+
+#### Scenario: Two accounts of an extension
+
+- **GIVEN** "Wallet" and "Depot" of one access of an extension have the interval "four times a day", "Wallet" was refreshed at 08:00, and "Depot" at 10:00
+- **WHEN** the automatic refresh runs at 14:00 and at 16:00
+- **THEN** it fetches "Wallet" at 14:00 and "Depot" at 16:00
+
+#### Scenario: Database of an earlier version
+
+- **GIVEN** a database of an earlier version, which does not know the last automatic login, in which "Giro" was last refreshed at 08:00 and "Card" of the same bank access at 10:00
+- **WHEN** the user opens the database at 14:30
+- **THEN** the app counts the refresh at 10:00 as an automatic login and does not log in by itself before 16:00
+
+### Requirement: Refresh times after the clock was set back
+
+The app SHALL take the present time in place of the last refresh or the last automatic login when that time lies in the future, and store it. So a clock that was set back holds the automatic refresh back for one interval at most, and it causes no early login.
+
+#### Scenario: Clock set back by a day
+
+- **GIVEN** "Giro" has the interval "four times a day" and was refreshed on 24 December at 10:00, and the user sets the clock back to 23 December, 11:00
+- **WHEN** the automatic refresh runs at 11:01, and the user restarts the app at 12:00
+- **THEN** "Giro" is not fetched before 17:01 on 23 December
+- **AND** it is fetched by the first automatic run after that
 
 ### Requirement: Accounts that are refreshed only by hand
 
@@ -148,6 +250,24 @@ The app SHALL start no refresh while it is locked. Accounts that became due in t
 - **WHEN** the user unlocks the app at 13:00
 - **THEN** no bank was contacted between 12:00 and 13:00
 - **AND** the app refreshes "Giro" after the unlock
+
+### Requirement: Continue an automatic refresh after the unlock
+
+The app SHALL continue an automatic refresh that the lock stopped as soon as the user unlocks the app, because the user is there. It fetches only the accounts that were not complete before the lock. The two logins count as one refresh of the bank access, and the six hours until the next automatic login start at the second one.
+
+#### Scenario: Lock during an automatic refresh
+
+- **GIVEN** the app started an automatic refresh of "Giro" and "Card" of one bank access at 14:00, and "Giro" was complete when the app locked at 14:01
+- **WHEN** the user unlocks the app at 14:10
+- **THEN** the app logs in at 14:10 and fetches only "Card"
+- **AND** "Giro" shows the time at which it was complete as the time of its last refresh
+- **AND** the app does not log in to this bank by itself again before 20:10
+
+#### Scenario: Lock after the end of a refresh
+
+- **GIVEN** an automatic refresh of "Giro" and "Card" of one bank access was complete at 14:01
+- **WHEN** the app locks at 14:02 and the user unlocks it at 14:10
+- **THEN** the app does not log in to this bank by itself before 20:00
 
 ### Requirement: No automatic refresh during Power Nap
 

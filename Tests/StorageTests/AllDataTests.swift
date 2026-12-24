@@ -151,6 +151,19 @@ struct AllDataTests {
 		#expect(try target.loadLedger().accounts.map(\.refreshInterval) == [interval])
 	}
 
+	@Test("An import counts the last refresh of each bank access as its automatic login, so the app does not log in early")
+	func refreshScheduleOfImport() throws {
+		defer { try? FileManager.default.removeItem(at: root) }
+		let eight = Date(timeIntervalSince1970: 1_798_099_200)
+		let access = AccessStoreTests.access
+		var giro = Account(position: 0, name: "Giro", kind: .giro, source: .bank, accessID: access.id, remoteID: "1", refreshedAt: eight)
+		giro.refreshError = RefreshError(failure: .network("timeout"), date: eight + 3600)
+		let source = try emptyStore("schedule-source"), target = try emptyStore("schedule-target")
+		try source.add(access, state: nil, accounts: [giro])
+		try target.importAllData(try AllData(json: try source.exportAllData().json()))
+		#expect(try target.refreshSchedule() == RefreshSchedule(ended: [giro.id: eight + 3600], logins: [access.id: eight + 3600]))
+	}
+
 	@Test("An export with an unknown interval is refused")
 	func unknownRefreshInterval() {
 		#expect(throws: AllData.ReadError.self) { try AllData(json: Self.export(interval: "everyHour")) }

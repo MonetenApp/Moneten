@@ -535,6 +535,23 @@ enum Schema {
 						UNION SELECT accountID FROM bankTransaction WHERE sourceID LIKE 'moneymoney%'))
 				""")
 		}
+		// What the automatic refresh remembers (`RefreshSchedule`, #693): the end of the last refresh of each account, also a
+		// failed or canceled one, and the last automatic login of each bank access. An earlier version stored
+		// only the last success and the error, whose date is JSON in milliseconds since 1970. It does not say which login was
+		// automatic, so the last refresh of a bank access counts as one, and no update makes the app log in early. An access
+		// of an extension has no limit and gets none. It comes after v40.
+		m.registerMigration("v41") { db in
+			try db.alter(table: "account") { t in t.add(column: "refreshEndedAt", .datetime) }
+			try db.alter(table: "access") { t in t.add(column: "automaticLoginAt", .datetime) }
+			try db.execute(sql: """
+				UPDATE account SET refreshEndedAt = (SELECT MAX(at) FROM (SELECT account.refreshedAt AS at UNION ALL
+					SELECT strftime('%Y-%m-%d %H:%M:%f', json_extract(account.refreshError, '$.date') / 1000.0, 'unixepoch') WHERE json_valid(account.refreshError)))
+				""")
+			try db.execute(sql: """
+				UPDATE access SET automaticLoginAt = (SELECT MAX(refreshEndedAt) FROM account WHERE accessID = access.id)
+				WHERE json_extract(source, '$.extension') IS NULL
+				""")
+		}
 		return m
 	}
 

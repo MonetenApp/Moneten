@@ -32,7 +32,7 @@ struct LockedLoginTests {
 	}
 
 	static func due(_ ledger: Ledger, at hour: Double) -> [String] {
-		(ledger.dueAccounts(at: hours(hour))[access] ?? []).map(\.name)
+		(ledger.dueAccounts(at: hours(hour), schedule: RefreshSchedule(accounts: ledger.accounts, accesses: []))[access] ?? []).map(\.name)
 	}
 
 	static func paused(_ ledger: Ledger) -> [Bool?] {

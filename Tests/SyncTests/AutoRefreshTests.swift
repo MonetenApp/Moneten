@@ -137,12 +137,15 @@ final class AutoRefreshTests {
 		func account(_ name: String, _ interval: RefreshInterval) -> Account {
 			Account(position: 0, name: name, kind: .giro, source: .bank, accessID: access, remoteID: name, refreshedAt: start, refreshInterval: interval)
 		}
-		let ledger = Ledger(accounts: [account("Giro", .fourTimesADay), account("Card", .onceADay)])
+		// A new account, so the test checks the interval that the app gives it.
+		let giro = Account(position: 0, name: "Giro", kind: .giro, source: .bank, accessID: access, remoteID: "Giro", refreshedAt: start)
+		let ledger = Ledger(accounts: [giro, account("Card", .onceADay)])
+		let schedule = RefreshSchedule(accounts: ledger.accounts, accesses: [])
 		var fetched: [[String]] = []
 		func fire() {
 			let auto = AutoRefresh(settings: settings, now: { [unowned self] in clock })
 			if trigger != "launch" { auto.isOnline = true; auto.isUnlocked = true }
-			auto.run = { fetched.append((ledger.dueAccounts(at: $0)[access] ?? []).map(\.name)) }
+			auto.run = { fetched.append((ledger.dueAccounts(at: $0, schedule: schedule)[access] ?? []).map(\.name)) }
 			switch trigger {
 			case "launch": auto.isOnline = true; auto.isUnlocked = true
 			case "unlock": auto.isUnlocked = false; auto.isUnlocked = true
@@ -230,8 +233,8 @@ final class AutoRefreshTests {
 		#expect(center.log.count == 3)
 	}
 
-	/// The app around the coordinator: the accounts in a database, the merge of fetched rows, and the
-	/// status of each account after a refresh, as `AppModel` keeps them.
+	/// The app around the coordinator: the accounts in a database, the merge of fetched rows, the status of each
+	/// account after a refresh, and what the automatic refresh remembers, as `AppModel` keeps them.
 	@MainActor
 	final class Bank {
 		let store: Store
@@ -239,6 +242,10 @@ final class AutoRefreshTests {
 		let coordinator = SyncCoordinator()
 		var connectors: [UUID: ScriptedConnector] = [:]
 		private(set) var accesses: [UUID: Access] = [:]
+		private var kept = KeptRefreshSchedule()
+		var schedule: RefreshSchedule { kept.current }
+		/// Runs in `ended` before the ledger takes the results, as `AppModel` waits there for the drawing.
+		var beforeRecord: @MainActor () async -> Void = {}
 
 		init(accesses: [Access], accounts: [Account], announcer: NewTransactionsAnnouncer) throws {
 			let queue = try DatabaseQueue()
@@ -250,11 +257,19 @@ final class AutoRefreshTests {
 			}
 			ledger = try store.loadLedger()
 			coordinator.deliver = { [unowned self] id, result in
-				let merged = try store.merge(.refresh(result), into: id)
+				let now = Date()
+				let (merged, complete) = try store.merge(refresh: result, into: id, now: now)
 				ledger.apply(merged)
 				announcer.stored(merged.added)
+				if let complete {
+					ledger.upsert(complete)
+					kept.take { $0.end([id], at: now) }
+				}
 			}
-			coordinator.ended = { [unowned self] _, results, _ in
+			coordinator.startedUnattended = { [unowned self] access in remember { $0.startLogin(of: access, at: Date()) } }
+			coordinator.ended = { [unowned self] access, results, _ in
+				remember { $0.record(results, of: access, automatic: coordinator.isAutomatic(access)) }
+				await beforeRecord()
 				for (id, result) in results {
 					guard var a = ledger.account(id) else { continue }
 					a.record(result)
@@ -262,6 +277,27 @@ final class AutoRefreshTests {
 				}
 			}
 			coordinator.runEnded = { [unowned self] in announcer.runEnded(ledger: ledger) }
+		}
+
+		private func remember(_ change: (inout RefreshSchedule) -> Void) {
+			do { try kept.change(in: store, change) } catch { Issue.record(error) }
+		}
+
+		/// The automatic refresh at `now`. Returns the names of the accounts that it asks for, in the order of the ledger.
+		@discardableResult
+		func refreshDue(at now: Date) -> [String] {
+			let plan = ledger.dueAccounts(at: now, schedule: schedule)
+			refresh(plan, attended: false)
+			let ids = Set(plan.values.joined().map(\.accountID))
+			return ledger.accounts.filter { ids.contains($0.id) }.map(\.name)
+		}
+
+		/// The lock, and the unlock that reads the schedule from the database again.
+		func lockAndUnlock() throws {
+			let stopped = coordinator.unfinishedAutomaticRefreshes
+			remember { $0.takeBackLogins(of: stopped) }
+			coordinator.cancelAll()
+			kept = KeptRefreshSchedule(stored: try store.refreshSchedule())
 		}
 
 		func refresh(_ plan: [UUID: [AccountRequest]], attended: Bool) {
@@ -289,7 +325,7 @@ final class AutoRefreshTests {
 		// The PIN of the Musterbank is in memory, as after a manual refresh earlier in this run of the app.
 		try bank.coordinator.broker.remember(Secret("1234"), for: musterbank.id, save: false)
 		let auto = AutoRefresh(settings: settings, now: { [unowned self] in clock })
-		auto.run = { bank.refresh(bank.ledger.dueAccounts(at: $0), attended: false) }
+		auto.run = { bank.refreshDue(at: $0) }
 		auto.isOnline = true
 		auto.isUnlocked = true
 		await until { !bank.coordinator.isRefreshing }
@@ -304,7 +340,7 @@ final class AutoRefreshTests {
 		// The coordinator records the end of the first refresh with the real time, which on a busy runner lies minutes after
 		// `start`, so the six hours count from now.
 		clock = Date() + 6 * 3600 + 120
-		#expect(bank.ledger.dueAccounts(at: clock).keys.sorted() == [musterbank.id, beispielbank.id].sorted())
+		#expect(bank.ledger.dueAccounts(at: clock, schedule: bank.schedule).keys.sorted() == [musterbank.id, beispielbank.id].sorted())
 		let firstRefresh = bank.ledger.account(giro.id)?.refreshedAt
 		auto.tick()
 		await until { bank.ledger.account(giro.id)?.refreshedAt != firstRefresh && !bank.coordinator.isRefreshing }
@@ -315,6 +351,101 @@ final class AutoRefreshTests {
 		await until { bank.coordinator.broker.current?.access.id == kartenbank.id }
 		bank.coordinator.cancelAll()
 		await until { !bank.coordinator.isRefreshing }
+	}
+
+	// MARK: At most four automatic refreshes a day for each bank access
+
+	/// "Giro" and "Card" at one bank, never refreshed.
+	func twoAccounts() throws -> (bank: Bank, access: Access, giro: Account, card: Account) {
+		let access = Self.access("Musterbank")
+		let giro = Account(position: 0, name: "Giro", kind: .giro, source: .bank, accessID: access.id, remoteID: "1")
+		let card = Account(position: 1, name: "Card", kind: .creditCard, source: .bank, accessID: access.id, remoteID: "2")
+		return (try Bank(accesses: [access], accounts: [giro, card], announcer: NewTransactionsAnnouncer(settings: settings, center: center)), access, giro, card)
+	}
+
+	@Test("An automatic refresh counts as a login of its bank access from its start, and a refresh by hand does not")
+	func countsAutomaticLogins() async throws {
+		let (bank, access, giro, card) = try twoAccounts()
+		bank.connectors[access.id] = ScriptedConnector([.fetched(card.id, fetched([]))])
+		bank.refresh(bank.ledger.refreshAccounts(.account(card.id)), attended: true)
+		await until { !bank.coordinator.isRefreshing }
+		#expect(bank.schedule.logins.isEmpty)
+
+		bank.connectors[access.id] = ScriptedConnector([.wait(.seconds(10)), .fetched(giro.id, fetched([]))])
+		#expect(bank.refreshDue(at: Date()) == ["Giro"])
+		#expect(try bank.store.refreshSchedule().logins.keys.map(\.self) == [access.id])
+		bank.coordinator.cancelAll()
+		await until { !bank.coordinator.isRefreshing }
+		// Nothing was fetched, as after a quit during the refresh, and the login still counts.
+		#expect(bank.refreshDue(at: Date() + 5.9 * 3600).isEmpty)
+		#expect(bank.ledger.dueAccounts(at: Date() + 6 * 3600 + 60, schedule: bank.schedule)[access.id]?.map(\.name) == ["Giro", "Card"])
+	}
+
+	@Test("The six hours count from the end of an automatic refresh, also when a command of the user joined it")
+	func commandJoinsAutomaticRefresh() async throws {
+		let (bank, access, giro, card) = try twoAccounts()
+		bank.connectors[access.id] = ScriptedConnector([.wait(.milliseconds(300)), .fetched(giro.id, fetched([])), .fetched(card.id, fetched([]))])
+		bank.refreshDue(at: Date())
+		let login = try #require(bank.schedule.logins[access.id])
+		bank.refresh(bank.ledger.refreshAccounts(.account(giro.id)), attended: true)
+		#expect(!bank.coordinator.runsUnattended(access.id))
+		await until { !bank.coordinator.isRefreshing }
+		let end = try #require(bank.schedule.logins[access.id])
+		#expect(end.timeIntervalSince(login) > 0.2)  // time-ok: the refresh waits 0.3 seconds, a lower bound
+		#expect(end == bank.schedule.ended[giro.id])
+		// A run in between fetches nothing, instead of one account without the other.
+		#expect(bank.refreshDue(at: login + 6 * 3600 + 0.1).isEmpty)
+	}
+
+	@Test("After a lock during an automatic refresh, the unlock fetches only the account that was not complete, and then nothing for six hours")
+	func lockDuringAutomaticRefresh() async throws {
+		let (bank, access, giro, card) = try twoAccounts()
+		// The lock comes while the app stores "Card", after "Giro" was complete.
+		let deliver = bank.coordinator.deliver
+		bank.coordinator.deliver = { id, result in
+			if id == card.id { try await Task.sleep(for: .seconds(10)) }
+			try await deliver(id, result)
+		}
+		bank.connectors[access.id] = ScriptedConnector([.fetched(giro.id, fetched([])), .fetched(card.id, fetched([]))])
+		#expect(bank.refreshDue(at: Date()) == ["Giro", "Card"])
+		await until { bank.schedule.ended[giro.id] != nil }
+		try bank.lockAndUnlock()
+		await until { !bank.coordinator.isRefreshing }
+
+		bank.coordinator.deliver = deliver
+		#expect(bank.refreshDue(at: Date()) == ["Card"])
+		await until { !bank.coordinator.isRefreshing }
+		try bank.lockAndUnlock()
+		#expect(bank.refreshDue(at: Date() + 5.9 * 3600).isEmpty)
+	}
+
+	@Test("A lock after every account was complete, or during a refresh by hand, takes no login back")
+	func lockWithoutUnfinishedAutomaticRefresh() async throws {
+		let (bank, access, giro, card) = try twoAccounts()
+		bank.connectors[access.id] = ScriptedConnector([.fetched(giro.id, fetched([])), .fetched(card.id, fetched([]))])
+		bank.beforeRecord = { #expect(bank.coordinator.unfinishedAutomaticRefreshes.isEmpty) }
+		bank.refreshDue(at: Date())
+		#expect(bank.coordinator.unfinishedAutomaticRefreshes == [access.id])
+		await until { !bank.coordinator.isRefreshing }
+		bank.connectors[access.id] = ScriptedConnector([.wait(.seconds(10))])
+		bank.refresh(bank.ledger.refreshAccounts(.all), attended: true)
+		#expect(bank.coordinator.unfinishedAutomaticRefreshes.isEmpty)
+		bank.coordinator.cancelAll()
+		await until { !bank.coordinator.isRefreshing }
+	}
+
+	@Test("A tick of the timer between the end of a refresh and its record does not fetch the accounts again", arguments: [false, true])
+	func tickAtTheEnd(attended: Bool) async throws {
+		let (bank, access, giro, card) = try twoAccounts()
+		bank.connectors[access.id] = ScriptedConnector([.fetched(giro.id, fetched([])), .failAccount(card.id, .network("timeout"))])
+		var asked: [[String]] = []
+		bank.beforeRecord = {
+			asked.append(bank.refreshDue(at: Date()))
+			#expect(bank.coordinator.refreshingAccounts.isEmpty)
+		}
+		if attended { bank.refresh(bank.ledger.refreshAccounts(.all), attended: true) } else { bank.refreshDue(at: Date()) }
+		await until { !bank.coordinator.isRefreshing }
+		#expect(asked == [[]])
 	}
 
 	// MARK: Manual and automatic refreshes of one access
