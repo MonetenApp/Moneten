@@ -68,10 +68,11 @@ public struct Reconciliation: Sendable, Equatable {
 	public internal(set) var added: [Transaction] = []
 	/// Stored pending rows that took the bank fields of their booked version. Each keeps its ID,
 	/// comment, checkmark, hand-set category, and new mark. The rules ran again on it. The booking of an import
-	/// adds its own comment, checkmark, and hand-set category.
+	/// adds its own comment, checkmark, and hand-set category (`Transaction.takeImportedFields`).
 	public internal(set) var booked: [Transaction] = []
 	/// Stored rows that a source with IDs delivered with changed bank fields, that took over the source
-	/// ID of the delivered row, or that a refresh delivered for the first time. User fields kept.
+	/// ID of the delivered row, that a refresh delivered for the first time, or that took the comment, the checkmark,
+	/// or the category of an import. User fields kept.
 	public internal(set) var updated: [Transaction] = []
 	/// Stored pending rows that now carry `review` and no checkmark, because more than one row could be their
 	/// booked version. A row that had the mark already and the checkmark of the user loses the checkmark.
@@ -206,14 +207,8 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 			if case .file = delivery, delivered.isPending, Identity(next).endToEnd == nil {
 				next.endToEndReference = Identity(delivered).endToEnd
 			}
-			if case .file = delivery, partner.evidence == .relaxedFile {
-				if next.comment?.isEmpty != false, let comment = delivered.comment { next.comment = comment }
-				if live.categoryID == nil, let category = delivered.categoryID {
-					next.categoryID = category
-					next.categorizedBy = delivered.categorizedBy
-				}
-				next.isChecked = next.isChecked || delivered.isChecked
-			}
+			// A row that an earlier migration linked keeps its fields, as it keeps every other change since that run.
+			if !fetched, !(delivery.isMigration && partner.evidence == .sourceID) { next.takeImportedFields(of: delivered) }
 			if live.isPending && !next.isPending {
 				if !delivery.isMigration, let id = next.sourceID { next.sourceID = Transaction.linkedID(id, pending: false, sourcePending: true) }
 				r.booked.append(next)
@@ -226,15 +221,8 @@ public func reconcile(_ delivery: Delivery, into account: Account, stored all: [
 			if case .file = delivery, next.fileIdentity == nil { next.fileIdentity = delivered.fileIdentity }
 			// A row of the source that a file or a bank books counts as imported until the source books it too.
 			if !delivery.isMigration, let id = next.sourceID { next.sourceID = Transaction.linkedID(id, pending: false, sourcePending: true) }
-			if delivered.categorizedBy == .manual, next.categorizedBy != .manual {
-				next.categoryID = delivered.categoryID
-				next.categorizedBy = .manual
-			}
 			// Only an import brings these fields. A rule can search the comment, so it comes before the rules.
-			if !fetched {
-				next.comment = Transaction.joinedComment(next.comment, imported: delivered.comment)
-				if delivered.isChecked { next.markChecked() }
-			}
+			if !fetched { next.takeImportedFields(of: delivered, booking: true) }
 			rules.categorize(&next)
 			if fetched { next.isFetched = true }
 			r.booked.append(next)
@@ -1055,6 +1043,42 @@ extension Transaction {
 			mandateReference: delivered.mandateReference, creditorID: delivered.creditorID, comment: delivered.comment, isPending: delivered.isPending,
 			categoryID: delivered.categoryID, categorizedBy: delivered.categorizedBy, isNew: true, isFetched: fetched, sourceID: delivered.sourceID, createdAt: delivered.createdAt, returnReason: delivered.returnReason, fileIdentity: delivered.fileIdentity,
 			originalAmount: delivered.originalAmount, deviatingParty: delivered.deviatingParty)
+		if !fetched { importedFields = fieldsForImport }
+	}
+
+	/// The fields that this row of a file or a migration brings.
+	public var fieldsForImport: ImportedFields {
+		var fields: ImportedFields = []
+		if comment?.isEmpty == false { fields.insert(.comment) }
+		if isChecked { fields.insert(.checkmark) }
+		if categorizedBy == .manual { fields.insert(.category) }
+		return fields
+	}
+
+	/// Takes the comment, the checkmark, and the category of an import that no import gave the row yet. A category set by
+	/// hand in the app wins. The booking of a pending row is another row of its source, so its comment also joins a comment
+	/// that is there, but never one that the user cleared.
+	///
+	/// A file with the category that a rule gave, such as the CSV export of the app imported again, leaves the row to the
+	/// rules. The booking takes it as set by hand, because the rules run right after it, and so does a migrated row.
+	mutating func takeImportedFields(of delivered: Transaction, booking: Bool = false) {
+		var fields = delivered.fieldsForImport
+		// A refresh drops a pending row under review once the user checked it, and this checkmark is no such answer.
+		if isPending, review != nil { fields.remove(.checkmark) }
+		let new = fields.subtracting(importedFields)
+		if new.contains(.comment) || (booking && comment?.isEmpty == false) { comment = Self.joinedComment(comment, imported: delivered.comment) }
+		// Not `markChecked()`, which ends the review of a booked row: the user checked it in the other app and has not seen
+		// why this one marked it.
+		if new.contains(.checkmark) {
+			isChecked = true
+			isNew = false
+		}
+		let fileRepeatsRule = delivered.fileIdentity != nil && !booking && categoryID == delivered.categoryID
+		if new.contains(.category), categorizedBy != .manual, !fileRepeatsRule {
+			categoryID = delivered.categoryID
+			categorizedBy = .manual
+		}
+		importedFields.formUnion(fields)
 	}
 
 	/// The comment in the app as it is, then each line of the import that it does not have yet. Whole lines compare, because
