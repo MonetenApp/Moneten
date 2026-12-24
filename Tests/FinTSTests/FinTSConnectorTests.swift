@@ -1080,7 +1080,9 @@ struct FinTSConnectorTests {
 		for delivery in fileFirst ? [Delivery.file(file), .refresh(result)] : [.refresh(result), .file(file)] {
 			ledger.apply(reconcile(delivery, into: giro, stored: ledger.transactions(ofAccount: giro.id), deleted: [], rules: Categorizer(ledger: ledger), now: Date()))
 		}
-		#expect(ledger.transactions(ofAccount: giro.id).map(\.amountMinor).sorted(by: >) == (1...Int64(texts.count)).map { -100 * $0 })
+		let amounts: [Int64] = ledger.transactions(ofAccount: giro.id).map(\.amountMinor).sorted(by: >)
+		let expected: [Int64] = texts.indices.map { Int64($0 + 1) * -100 }
+		#expect(amounts == expected)
 	}
 
 	@Test("A row without a currency gets the currency of the account")
