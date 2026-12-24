@@ -785,14 +785,14 @@ final class SelfTest {
 			"[RE-2026-7|RE-2026-7|Stadtwerke Musterstadt|DE02120300000000202051, RE 2026 8|RE 2026 8|null|null, |null|Stadtwerke Musterstadt|DE02120300000000202051, "
 				+ "|null|Stadtwerke Musterstadt|DE02120300000000202051, RE-2026-9|RE-2026-9|Stadtwerke Musterstadt|DE02120300000000202051]");
 		List<String> fields = List.of("105?00FOLGELASTSCHRIFT?20EREF+RE-2026-7?21MREF+M-1?22CRED+DE98ZZZ09999999999?30BYLADEM1001?31DE02120300000000202051?32Stadtwerke Musterstadt",
-			"105?00FOLGELASTSCHRIFT?20EREF+RE-2026-1001-ABCDEFGHI?21JKL?22KREF+K-7?32Stadtwerke Musterstadt Verso?33rgung GmbH",
+			"105?00FOLGELASTSCHRIFT?20EREF+RE-2026-1001-ABCDEFGHI?21JKL?22KREF+K-7?32Stadtwerke Musterstadt Vers?33orgung GmbH",
 			"105?00FOLGELASTSCHRIFT?20Abschlag EREF+RE-2026-9?32Stadtwerke Musterstadt", "105?00FOLGELASTSCHRIFT?20EREF+RE-2026-10?21SVWZ+?32Stadtwerke Musterstadt");
 		List<String> lines = new ArrayList<>(List.of(":20:STARTUMS", ":25:12030000/0000202051", ":28C:00000/001", ":60F:C261101EUR1000,00"));
 		int amount = 0;
 		for (String field : fields) lines.addAll(List.of(":61:2611091109D" + ++amount + ",00NDDTNONREF", ":86:" + field));
 		lines.addAll(List.of(":62F:C261109EUR990,00", "-"));
 		withoutPurpose("1234567895", statements(String.join("\r\n", lines) + "\r\n"),
-			"[RE-2026-7|RE-2026-7|Stadtwerke Musterstadt|DE02120300000000202051, RE-2026-1001-ABCDEFGHIJKL|RE-2026-1001-ABCDEFGHIJKL|Stadtwerke Musterstadt Verso|null, "
+			"[RE-2026-7|RE-2026-7|Stadtwerke Musterstadt|DE02120300000000202051, RE-2026-1001-ABCDEFGHIJKL|RE-2026-1001-ABCDEFGHIJKL|Stadtwerke Musterstadt Vers|null, "
 				+ "RE-2026-9|RE-2026-9|Stadtwerke Musterstadt|null, RE-2026-10|RE-2026-10|Stadtwerke Musterstadt|null]");
 	}
 

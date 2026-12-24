@@ -1102,7 +1102,7 @@ struct FinTSConnectorTests {
 	private static var mt940WithoutPurpose: String {
 		let fields: [String] = [
 			"105?00FOLGELASTSCHRIFT?20EREF+RE-2026-7?21MREF+M-1?22CRED+DE98ZZZ09999999999?30BYLADEM1001?31DE02120300000000202051?32Stadtwerke Musterstadt",
-			"105?00FOLGELASTSCHRIFT?20EREF+RE-2026-1001-ABCDEFGHI?21JKL?22KREF+K-7?32Stadtwerke Musterstadt Verso?33rgung GmbH",
+			"105?00FOLGELASTSCHRIFT?20EREF+RE-2026-1001-ABCDEFGHI?21JKL?22KREF+K-7?32Stadtwerke Musterstadt Vers?33orgung GmbH",
 			"105?00FOLGELASTSCHRIFT?20Abschlag EREF+RE-2026-9?32Stadtwerke Musterstadt", "105?00FOLGELASTSCHRIFT?20EREF+RE-2026-10?21SVWZ+?32Stadtwerke Musterstadt",
 		]
 		let bookings: [String] = fields.enumerated().flatMap { i, field in [":61:2611091109D\(i + 1),00NDDTNONREF", ":86:" + field] }

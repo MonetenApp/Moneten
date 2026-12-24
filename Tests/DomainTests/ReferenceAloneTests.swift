@@ -11,8 +11,10 @@ extension ReconcileTests {
 	static let filePurposes = ["", "EREF+RE-2026-7 MREF+M-1 CRED+DE98ZZZ09999999999"]
 
 	func paid(_ purpose: String = "RE-2026-7", _ minor: Int64 = -30_000, day d: Int = 14, name: String = "Stadtwerke Musterstadt", pending: Bool = false,
-		iban: String? = ReconcileTests.iban, e2e: String? = ReconcileTests.reference) -> Transaction {
-		entry(purpose, text: nil, minor, day: d, name: name, pending: pending, iban: iban, e2e: e2e)
+		iban: String? = ReconcileTests.iban, e2e: String? = ReconcileTests.reference, mandate: String? = nil) -> Transaction {
+		var t = entry(purpose, text: nil, minor, day: d, name: name, pending: pending, iban: iban, e2e: e2e)
+		t.mandateReference = mandate
+		return t
 	}
 
 	@Test("A booking with a reference and no purpose is one row in either order, and a second refresh and a second import change nothing",
@@ -54,9 +56,13 @@ extension ReconcileTests {
 			("other spacing and case", paid("re 2026 7", e2e: "RE 2026 7"), paid("", e2e: "RE 2026 7")),
 			("no IBAN in the file", paid(), paid("", iban: nil)),
 			("no IBAN at the bank", paid(iban: nil), paid("")),
-			("no name in the file", paid(iban: nil), paid("", name: "", iban: nil)),
-			("no counterparty in the file", paid(), paid("", name: "", iban: nil)),
-			("a name that is cut inside a word", paid(name: "Stadtwerke Musterstadt Verso", iban: nil), paid("", name: "Stadtwerke Musterstadt Versorgung GmbH", iban: nil)),
+			("no name on both sides", paid(name: "", iban: nil), paid("", name: "", iban: nil)),
+			("a name that is cut inside a word", paid(name: "Stadtwerke Musterstadt Vers", iban: nil), paid("", name: "Stadtwerke Musterstadt Versorgung GmbH", iban: nil)),
+			("a cut name of the row with the IBAN", paid(name: "Stadtwerke Musterstadt Vers"), paid("", name: "Stadtwerke Musterstadt Versorgung GmbH", iban: nil)),
+			("a name that is cut at a space", paid(name: "Stadtwerke Musterstadt Ost", iban: nil), paid("", name: "Stadtwerke Musterstadt Ost GmbH", iban: nil)),
+			("a name with other case, spaces, and umlauts", paid(name: "MÜLLER GMBH", iban: nil), paid("", name: "Mueller  GmbH", iban: nil)),
+			("one mandate with other spacing", paid(mandate: "MANDAT 7"), paid("", mandate: "Mandat7")),
+			("a mandate that one source lacks", paid(mandate: "Mandat-A"), paid("")),
 			("another name of the same IBAN", paid(name: "SWM"), paid("")),
 			("a text before the tags", paid(), paid("Abschlag EREF+RE-2026-7")),
 			("a reference that a line end cuts", paid(), paid("EREF+RE-20 26-7 KREF+K-7")),
@@ -86,7 +92,9 @@ extension ReconcileTests {
 			file.categoryID = work
 			file.categorizedBy = .manual
 			var rows = history(after: [refresh([paid(pending: pending)]), .file([file])])
-			#expect(rows.map(\.comment) == ["Tax 2026"] && rows.map(\.isChecked) == [true] && rows.map(\.categoryID) == [work])
+			#expect(rows.map(\.comment) == ["Tax 2026"])
+			#expect(rows.map(\.isChecked) == [true])
+			#expect(rows.map(\.categoryID) == [work])
 			rows[0].comment = nil
 			rows[0].isChecked = false
 			rows[0].categoryID = nil
@@ -114,6 +122,15 @@ extension ReconcileTests {
 			("an empty reference in the file", bank, paid("", e2e: "")),
 			("another IBAN", paid(iban: "DE89370400440532013000"), file),
 			("another name without an IBAN", paid(name: "Vermieter A", iban: nil), file),
+			("a short name that starts a longer one", paid(name: "Nord", iban: nil), paid("", name: "Nordlicht GmbH", iban: nil)),
+			("a short name of a whole word", paid(name: "DB"), paid("", name: "DB Vertrieb GmbH", iban: nil)),
+			("a name of 25 characters", paid(name: "Stadtwerke Musterstadt Ve", iban: nil), paid("", name: "Stadtwerke Musterstadt Versorgung GmbH", iban: nil)),
+			("a name of 28 characters", paid(name: "Stadtwerke Musterstadt Verso", iban: nil), paid("", name: "Stadtwerke Musterstadt Versorgung GmbH", iban: nil)),
+			("no name in the file", paid(iban: nil), paid("", name: "", iban: nil)),
+			("no counterparty in the file", bank, paid("", name: "", iban: nil)),
+			("a name of signs", paid(name: "***", iban: nil), paid("", iban: nil)),
+			("a name of signs and no name", paid(name: "***", iban: nil), paid("", name: "", iban: nil)),
+			("another mandate", paid(mandate: "Mandat-A"), paid("", mandate: "Mandat-B")),
 			("another day", bank, paid("", day: 13)),
 			("another amount", bank, paid("", -30_001)),
 		]
@@ -231,6 +248,32 @@ extension ReconcileTests {
 		}
 	}
 
+	@Test("A row without an IBAN takes no stored row away from the booking whose name the bank cuts", arguments: [false, true])
+	func cutNameNextToShortOne(otherFirst: Bool) {
+		for purpose in Self.filePurposes {
+			let file = history(after: [.file([paid(purpose, name: "Stadtwerke Musterstadt Versorgung GmbH", iban: nil)])])
+			func bank() -> Delivery {
+				let rows = [("Stadtwerke Musterstadt Vers", Self.iban), ("Stadtwerke", nil)]
+				return refresh((otherFirst ? rows.reversed() : rows).map { paid(name: $0.0, iban: $0.1) })
+			}
+			let r = merge(bank(), stored: file)
+			#expect(r.added.map(\.name) == ["Stadtwerke"])
+			#expect(merge(bank(), stored: history(file, after: r)).added.isEmpty)
+		}
+	}
+
+	@Test("Without an IBAN, a row takes the stored row of its own name before the one whose name is cut", arguments: [false, true])
+	func equalNameBeforeCutName(cutFirst: Bool) {
+		let short = "Stadtwerke Musterstadt Vers", long = "Stadtwerke Musterstadt Versorgung GmbH"
+		for purpose in Self.filePurposes {
+			let names = cutFirst ? [long, short] : [short, long]
+			let file = history(after: [.file(names.map { paid(purpose, name: $0, iban: nil) })])
+			let r = merge(refresh([paid(name: short, iban: nil)]), stored: file)
+			#expect(r.added.isEmpty)
+			#expect(r.updated.map(\.id).allSatisfy { id in file.first { $0.id == id }?.name == short })
+		}
+	}
+
 	@Test("Without an IBAN, a deleted booking of the bank takes no other one away from its stored row of a file", arguments: ReconcileTests.filePurposes)
 	func storedNameBeforeDeletedOne(purpose: String) {
 		let gone = deleted(refresh([paid(name: "Alpha", iban: nil)]))
@@ -258,7 +301,10 @@ extension ReconcileTests {
 			#expect(added(withID, named) == 0)
 			withID.name = "Beta"
 			#expect(added(withID, named) == 1)
-			#expect(added(paid(name: "Alp", iban: nil), named) == 1, "a name that the bank cuts")
+			#expect(added(paid(name: "Alp", iban: nil), named) == 1, "the start of the name")
+			let long = deleted(.file([paid(purpose, name: "Stadtwerke Musterstadt Versorgung GmbH", iban: nil)]))
+			#expect(added(paid(name: "Stadtwerke Musterstadt Vers", iban: nil), long) == 0, "a name that the bank cuts")
+			#expect(added(paid(name: "Stadtwerke Musterstadt Wass", iban: nil), long) == 1)
 			#expect(added(paid(name: "", iban: nil), named) == 1)
 			#expect(added(paid(name: "Beta"), named) == 1)
 			let unnamed = deleted(.file([paid(purpose, name: "", iban: nil)]))

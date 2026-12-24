@@ -450,7 +450,7 @@ The app SHALL recognize two transactions as the same one when one has no purpose
 
 ### Requirement: Recognize a reference that one source gives as the purpose
 
-The app SHALL recognize two transactions as the same one when both have the same end-to-end reference, booking date, amount, and currency, and neither has a purpose of its own. A transaction has no purpose of its own when its purpose is empty, is the reference, or is a text whose SEPA tags give the reference and no purpose. Two such texts that differ stay two transactions.
+The app SHALL recognize two transactions as the same one when both have the same end-to-end reference, booking date, amount, and currency, and neither has a purpose of its own. A transaction has no purpose of its own when its purpose is empty, is the reference, or is a text whose SEPA tags give the reference and no purpose. Two such texts that differ stay two transactions, and so do two transactions with different mandate references.
 
 #### Scenario: Reference as the purpose
 
@@ -491,7 +491,7 @@ The app SHALL recognize two transactions as the same one when both have the same
 
 ### Requirement: Compare the counterparties of transactions with the same reference
 
-The app SHALL keep two transactions with the same end-to-end reference and no purpose of their own apart when their IBANs differ, or when one has no IBAN and their names differ. A name that starts with the other one does not differ.
+The app SHALL keep two transactions with the same end-to-end reference and no purpose of their own apart when their IBANs differ, or when one has no IBAN and their names differ. A name of 26 or 27 characters that starts the other name does not differ, because a refresh cuts a longer name there. A shorter start of a name differs, and so does an empty name.
 
 #### Scenario: Another IBAN
 
@@ -499,10 +499,22 @@ The app SHALL keep two transactions with the same end-to-end reference and no pu
 - **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with the IBAN DE02120300000000202051 and "RE-2026-7" as the purpose and as the end-to-end reference
 - **THEN** the app adds the transaction
 
+#### Scenario: Another mandate
+
+- **GIVEN** an imported transaction of -300,00 € on 4 November 2026 with the IBAN DE02120300000000202051, no purpose, the end-to-end reference "RE-2026-7", and the mandate reference "Mandat-A"
+- **WHEN** the bank delivers a transaction of -300,00 € on 4 November 2026 with the same IBAN, "RE-2026-7" as the purpose and as the end-to-end reference, and the mandate reference "Mandat-B"
+- **THEN** the app adds the transaction
+
+#### Scenario: A short name that starts another one
+
+- **GIVEN** an imported transaction of -300,00 € to "Nordlicht GmbH" on 4 November 2026 with no IBAN, no purpose, and the end-to-end reference "RE-2026-7"
+- **WHEN** the bank delivers a transaction of -300,00 € to "Nord" on 4 November 2026 with no IBAN and "RE-2026-7" as the purpose and as the end-to-end reference
+- **THEN** the app adds the transaction
+
 #### Scenario: A name that the bank cuts
 
 - **GIVEN** an imported transaction of -300,00 € to "Stadtwerke Musterstadt Versorgung GmbH" on 4 November 2026 with no IBAN, no purpose, and the end-to-end reference "RE-2026-7"
-- **WHEN** the bank delivers a transaction of -300,00 € to "Stadtwerke Musterstadt Verso" on 4 November 2026 with no IBAN and "RE-2026-7" as the purpose and as the end-to-end reference
+- **WHEN** the bank delivers a transaction of -300,00 € to "Stadtwerke Musterstadt Vers" on 4 November 2026 with no IBAN and "RE-2026-7" as the purpose and as the end-to-end reference
 - **THEN** the app adds no transaction
 
 ### Requirement: Update a transaction that the source changed
@@ -945,7 +957,7 @@ The app SHALL not add a transaction again that the user deleted, when a later re
 
 ### Requirement: Compare a deleted transaction with the same reference
 
-The app SHALL let a deleted transaction with an end-to-end reference and no purpose of its own keep out a transaction with the same reference only when both have the same IBAN, when the name of the other one is the name that the file gave the deleted one, or when all fields that the app keeps of the deleted one are equal. The app keeps no name of a deleted transaction, so without one of these the transaction appears again.
+The app SHALL let a deleted transaction with an end-to-end reference and no purpose of its own keep out a transaction with the same reference only when both have the same IBAN, when the names agree, or when all fields that the app keeps of the deleted one are equal. The app knows the name of a deleted transaction only when a file without an IBAN brought it. Without one of these the transaction appears again.
 
 #### Scenario: Deleted transaction next to another name
 
@@ -957,7 +969,13 @@ The app SHALL let a deleted transaction with an end-to-end reference and no purp
 #### Scenario: Deleted transaction whose name the bank cuts
 
 - **GIVEN** the user deleted an imported transaction of -300,00 € to "Stadtwerke Musterstadt Versorgung GmbH" on 4 November 2026 with no IBAN, no purpose, and the end-to-end reference "RE-2026-7"
-- **WHEN** the bank delivers a transaction of -300,00 € to "Stadtwerke Musterstadt Verso" on 4 November 2026 with no IBAN and "RE-2026-7" as the purpose and as the end-to-end reference
+- **WHEN** the bank delivers a transaction of -300,00 € to "Stadtwerke Musterstadt Vers" on 4 November 2026 with no IBAN and "RE-2026-7" as the purpose and as the end-to-end reference
+- **THEN** the app adds no transaction
+
+#### Scenario: Deleted transaction whose name is unknown
+
+- **GIVEN** the user deleted a transaction of -300,00 € to "Alpha" on 4 November 2026 that only the bank delivered, with no IBAN and with "Miete" as the purpose and as the end-to-end reference
+- **WHEN** a file brings a transaction of -300,00 € to "Alpha" on 4 November 2026 with no IBAN, no purpose, and the end-to-end reference "Miete"
 - **THEN** the app adds the transaction
 
 ### Requirement: Mark new transactions
