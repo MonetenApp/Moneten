@@ -17,7 +17,7 @@ extension Store {
 			let ledger = Ledger(groups: try AccountGroup.fetchAll(db), accounts: try Account.fetchAll(db), categories: try Domain.Category.fetchAll(db))
 			let assigned = categories.assign(to: rows, names: names, for: accountID, in: ledger)
 			let result = try self.merge(.file(assigned), into: accountID, now: now, in: db, check: check)
-			let unused = categories.unused(taking: Set((result.added + result.booked).compactMap(\.categoryID)))
+			let unused = categories.unused(taking: Set((result.added + result.booked + result.updated).compactMap(\.categoryID)))
 			_ = try Domain.Category.deleteAll(db, keys: unused)
 			var problems = categories.unplaced.prefix(10).map { String(localized: "The category \"\($0)\" was not created, because a level of it is a category and not a group.") }
 			if categories.unplaced.count > 10 { problems.append(String(localized: "and \(categories.unplaced.count - 10) more.")) }

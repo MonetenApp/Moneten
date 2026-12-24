@@ -16,18 +16,17 @@ extension MergeTests {
 	}
 
 	@Test("A file gives a fetched row its comment and its category, the ledger matches the database, and a second import leaves what the user cleared",
-		arguments: [nil, "bank-7"])
-	func fileFillsFetchedRow(id: String?) async throws {
+		arguments: [nil, "bank-7"], [false, true])
+	func fileFillsFetchedRow(id: String?, createsCategory: Bool) async throws {
 		let store = try makeStore()
 		defer { try? FileManager.default.removeItem(at: folder.root) }
-		let work = Domain.Category(position: 0, name: "Work")
-		try store.save(categories: [work])
+		if !createsCategory { try store.save(categories: [Domain.Category(position: 0, name: "Work")]) }
 		let bank = try fetchHotel(into: store, id: id)
 		var ledger = try store.loadLedger()
 		func importFile() async throws -> Reconciliation {
 			var t = row(22, -50_000, "Hotel Beispiel", "Aufenthalt")
 			t.comment = "Tax 2026"
-			let r = try await store.mergeFile([t], categories: [t.id: "Work"], creatingCategories: false, into: giro.id, now: Date()).reconciliation
+			let r = try await store.mergeFile([t], categories: [t.id: "Work"], creatingCategories: createsCategory, into: giro.id, now: Date()).reconciliation
 			ledger.apply(r)
 			#expect(try store.loadLedger().transactions == ledger.transactions)
 			return r
@@ -36,6 +35,7 @@ extension MergeTests {
 		#expect(first.added.isEmpty && first.skipped == 1 && first.updated.count == 1)
 		var stored = try #require(ledger.transactions.first)
 		#expect(ledger.transactions.map(\.id) == [bank.id])
+		let work = try #require(try store.loadLedger().categories.first { $0.name == "Work" })
 		#expect(stored.comment == "Tax 2026" && stored.categoryID == work.id && stored.categorizedBy == .manual && stored.amountMinor == -50_000)
 
 		stored.comment = nil
@@ -96,7 +96,7 @@ extension MergeTests {
 		#expect(after.allSatisfy { $0.comment == nil && !$0.isChecked && $0.categoryID == nil })
 	}
 
-	@Test("A complete export keeps the fields that an import gave, and a file without the key counts only rows of a refresh or of the user as open")
+	@Test("A complete export keeps the fields that an import gave, and a file without the key counts the rows as v40 does")
 	func importedFieldsInExport() throws {
 		var linked = row(1, -100, "Linked", "")
 		linked.isFetched = true
@@ -109,13 +109,20 @@ extension MergeTests {
 		migrated.sourceID = "moneymoney:4"
 		migrated.importedFields = .comment
 		let file = row(5, -500, "File", "")
-		let json = try AllData(accounts: [giro], transactions: [linked, fetched, manual, migrated, file]).json()
-		#expect(try AllData(json: json).transactions.map(\.importedFields) == [[.comment, .category], [], [], .comment, []])
+		// A row with the ID of its bank, in an account that a migration reached and in one that none did.
+		var takenOver = row(6, -600, "Taken over", "")
+		takenOver.isFetched = true
+		takenOver.sourceID = "bank-6"
+		var unreached = takenOver
+		unreached.id = UUID()
+		unreached.accountID = savings.id
+		let json = try AllData(accounts: [giro, savings], transactions: [linked, fetched, manual, migrated, file, takenOver, unreached]).json()
+		#expect(try AllData(json: json).transactions.map(\.importedFields) == [[.comment, .category], [], [], .comment, [], [], []])
 		var object = try #require(try JSONSerialization.jsonObject(with: json) as? [String: Any])
 		let entries = try #require(object["transactions"] as? [[String: Any]])
 		object["transactions"] = entries.map { $0.filter { $0.key != "importedFields" } }
 		let old = try AllData(json: JSONSerialization.data(withJSONObject: object))
-		#expect(old.transactions.map(\.importedFields) == [[], [], [], .all, .all])
+		#expect(old.transactions.map(\.importedFields) == [[], [], [], .all, .all, .all, []])
 	}
 }
 

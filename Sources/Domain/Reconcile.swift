@@ -1002,17 +1002,23 @@ extension Transaction {
 	/// Takes the comment, the checkmark, and the category of an import that no import gave the row yet. A category set by
 	/// hand in the app wins. The booking of a pending row is another row of its source, so its comment also joins a comment
 	/// that is there, but never one that the user cleared.
+	///
+	/// A file with the category that a rule gave, such as the CSV export of the app imported again, leaves the row to the
+	/// rules. The booking takes it as set by hand, because the rules run right after it, and so does a migrated row.
 	mutating func takeImportedFields(of delivered: Transaction, booking: Bool = false) {
 		var fields = delivered.fieldsForImport
 		// A refresh drops a pending row under review once the user checked it, and this checkmark is no such answer.
 		if isPending, review != nil { fields.remove(.checkmark) }
 		let new = fields.subtracting(importedFields)
 		if new.contains(.comment) || (booking && comment?.isEmpty == false) { comment = Self.joinedComment(comment, imported: delivered.comment) }
+		// Not `markChecked()`, which ends the review of a booked row: the user checked it in the other app and has not seen
+		// why this one marked it.
 		if new.contains(.checkmark) {
 			isChecked = true
 			isNew = false
 		}
-		if new.contains(.category), categorizedBy != .manual {
+		let fileRepeatsRule = delivered.fileIdentity != nil && !booking && categoryID == delivered.categoryID
+		if new.contains(.category), categorizedBy != .manual, !fileRepeatsRule {
 			categoryID = delivered.categoryID
 			categorizedBy = .manual
 		}

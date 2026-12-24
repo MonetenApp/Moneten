@@ -103,6 +103,22 @@ extension ReconcileTests {
 		#expect(rows.map(\.comment) == ["Tax 2026"] && rows.map(\.isChecked) == [true] && rows.map(\.categoryID) == [work])
 	}
 
+	@Test("A file with the category that a rule gave leaves it to the rules, and a migration or a booking makes it one set by hand")
+	func sameCategoryStaysWithTheRule() {
+		let travel = Domain.Category(position: 0, name: "Travel", rule: #"name:"Hotel""#)
+		for (migrated, pending, by) in [(false, false, .rule), (false, true, .manual), (true, false, .manual)] as [(Bool, Bool, Categorization)] {
+			var bank = fetchedHotel(pending: pending)
+			bank.categoryID = travel.id
+			bank.categorizedBy = .rule
+			var delivered = fullImport(of: booking(), travel.id)
+			if migrated { delivered.sourceID = Transaction.migrationIDPrefix + "7" }
+			let r = merge(migrated ? .migration([delivered]) : .file([delivered]), stored: [bank], categories: [travel], at: noon(23, month: 12))
+			let rows = history([bank], after: r)
+			#expect(rows.map(\.isPending) == [false] && rows.map(\.categoryID) == [travel.id] && rows.map(\.categorizedBy) == [by])
+			#expect(rows.map(\.importedFields) == [.all])
+		}
+	}
+
 	@Test("A row that a file added keeps its cleared comment when the file or a migration brings it again")
 	func addedFileRowKeepsClearedComment() {
 		let delivered = fullImport(of: booking(), UUID())
@@ -138,6 +154,16 @@ extension ReconcileTests {
 			let rows = history([pending], after: imported([fullImport(of: pending, nil)], migrated: migrated, stored: [pending]))
 			#expect(rows.map(\.comment) == ["Tax 2026"] && rows.map(\.isChecked) == [false] && rows.map(\.review) == [.unclearBooking])
 			#expect(merge(refresh([]), stored: rows, at: noon(23, month: 12)).dropped.isEmpty)
+		}
+	}
+
+	@Test("A booked row under review takes the checkmark of an import and stays under review, because the user has not seen the mark")
+	func importedCheckmarkKeepsReview() {
+		var bank = fetchedHotel()
+		bank.review = .splitUndone
+		for migrated in [false, true] {
+			let rows = history([bank], after: imported([fullImport(of: bank, nil)], migrated: migrated, stored: [bank]))
+			#expect(rows.map(\.isChecked) == [true] && rows.map(\.review) == [.splitUndone])
 		}
 	}
 
