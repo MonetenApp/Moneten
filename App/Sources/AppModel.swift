@@ -1438,6 +1438,7 @@ final class AppModel {
 
 	/// The drop of `dropped` on the row of `category`: its transactions get the category, or its category goes to the end of
 	/// the group. Only the drag in progress counts, see `RowDrag`.
+	@discardableResult
 	func drop(_ dropped: RowDrag?, on category: Domain.Category) -> Bool {
 		guard acceptsDrag(on: category) else { return false }
 		switch drag.take(dropped: dropped) {

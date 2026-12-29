@@ -521,15 +521,11 @@ extension UTType {
 	static let monetenPositions = UTType(exportedAs: "io.github.moneten.positions")
 }
 
-private extension NSPasteboard {
-	/// The transactions or the category that a drag wrote on this pasteboard.
-	var draggedRows: RowDrag? {
-		if let rows = value(DraggedTransactions.self, of: .monetenTransactions) { return .transactions(rows.ids) }
-		return value(DraggedCategory.self, of: .monetenCategory).map { .category($0.id) }
-	}
-
-	private func value<T: Decodable>(_ kind: T.Type, of type: UTType) -> T? {
-		data(forType: PasteboardType(type.identifier)).flatMap { try? JSONDecoder().decode(kind, from: $0) }
+extension NSPasteboard {
+	/// The transactions that a drag of `RowDrags` wrote on this pasteboard.
+	var draggedTransactions: RowDrag? {
+		guard let data = data(forType: PasteboardType(UTType.monetenTransactions.identifier)) else { return nil }
+		return (try? JSONDecoder().decode(DraggedTransactions.self, from: data)).map { .transactions($0.ids) }
 	}
 }
 
@@ -573,9 +569,9 @@ struct NewCountBadge: View {
 /// A drop on a category row: rows go into the category, and a category goes to the end of a group.
 /// A row that refuses the drop is not highlighted.
 ///
-/// The drop reads the dropped rows from the pasteboard of the drag and not from the item providers. SwiftUI hands over an
-/// item provider without any type when it is asked for a type that the drag does not have, so the providers do not tell a
-/// category from transactions, and dropped transactions got no category (issue #710).
+/// The drag in progress says which kind of rows to look for in the drop. SwiftUI hands over an item provider without any type
+/// when it is asked for a type that the drag does not have, so the providers do not tell a category from transactions, and
+/// dropped transactions got no category (issue #710).
 struct CategoryDrop: DropDelegate {
 	let model: AppModel
 	let category: Domain.Category
@@ -589,7 +585,13 @@ struct CategoryDrop: DropDelegate {
 
 	func performDrop(info: DropInfo) -> Bool {
 		isTarget = false
-		return model.drop(NSPasteboard(name: .drag).draggedRows, on: category)
+		guard case .category = model.drag else { return model.drop(NSPasteboard(name: .drag).draggedTransactions, on: category) }
+		guard let provider = info.itemProviders(for: [.monetenCategory]).first else { return false }
+		_ = provider.loadTransferable(type: DraggedCategory.self) { [model, category] result in
+			let dropped = (try? result.get()).map { RowDrag.category($0.id) }
+			Task { @MainActor in model.drop(dropped, on: category) }
+		}
+		return true
 	}
 }
 

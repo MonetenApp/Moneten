@@ -1614,11 +1614,14 @@ final class DebugHarness {
 		// "menu" runs "Add Comment..." of the Account menu, "row" the comment item of the context menu of the first row. Each logs
 		// how many rows the comment sheet would change. The rows that a search hides must never be among them.
 		case "comment": comment(argument)
-		// What a drop of the selected rows on the category "Name" in the sidebar does. The harness cannot drag.
+		// What a drop of the selected rows on the category "Name" in the sidebar does, with the item of the drag on a pasteboard
+		// of its own. The harness cannot drag.
 		case "droprows":
 			guard let c = model.ledger.categories.first(where: { $0.name == argument }) else { return log("droprows not found") }
-			let rows = model.startDrag(of: model.visibleSelection)
-			let hover = model.acceptsDrag(on: c), accepted = model.drop(.transactions(rows.ids), on: c)
+			let board = NSPasteboard.withUniqueName()
+			board.writeObjects([model.visibleSelection.first.flatMap(model.draggedItem(for:))].compactMap { $0 })
+			let hover = model.acceptsDrag(on: c), accepted = model.drop(board.draggedTransactions, on: c)
+			board.releaseGlobally()
 			log("droprows", ("category", Self.sidebarPosition(c.id, in: model.ledger)), ("hover", .flag(hover)), ("accepted", .flag(accepted)),
 				("afterwards", .flag(model.acceptsDrag(on: c))), ("visible", .count(model.visibleTransactions.count)))
 		// "Name|Group": what a drop of the category on the row of the group does.
