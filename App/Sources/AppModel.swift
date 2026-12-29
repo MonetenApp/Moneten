@@ -1345,15 +1345,6 @@ final class AppModel {
 		return ledger.changes(from: changed)
 	}
 
-	/// What a drag from this app carries: rows of the transaction list, a category, a group or an account of the sidebar,
-	/// or positions on their way to a heading of "Group by asset class".
-	enum Drag {
-		case transactions(Set<UUID>)
-		case category(UUID)
-		case treeItem(UUID)
-		case positions(Set<UUID>)
-	}
-
 	/// The number of drags of positions that started, which `PositionClickWatcher` compares, so a drag opens no position.
 	@ObservationIgnored private(set) var positionDrags = 0
 	/// The class whose heading a drag of positions is over, which lights up.
@@ -1385,7 +1376,7 @@ final class AppModel {
 
 	/// The drag in progress. SwiftUI hands the dragged data to a drop target only on the drop, so a category
 	/// in the sidebar reads it here while the pointer is over it. A drop clears it, and the next drag replaces it.
-	@ObservationIgnored private(set) var drag: Drag?
+	@ObservationIgnored private(set) var drag: RowDrag?
 
 	func startDrag(of ids: Set<UUID>) -> DraggedTransactions {
 		drag = .transactions(ids)
@@ -1445,13 +1436,11 @@ final class AppModel {
 		}
 	}
 
-	/// The drop of the drag in progress on the row of `category`: its transactions get the category, or its category goes to
-	/// the end of the group.
-	func dropDragged(on category: Domain.Category) -> Bool {
+	/// The drop of `dropped` on the row of `category`: its transactions get the category, or its category goes to the end of
+	/// the group. Only the drag in progress counts, see `RowDrag`.
+	func drop(_ dropped: RowDrag?, on category: Domain.Category) -> Bool {
 		guard acceptsDrag(on: category) else { return false }
-		let dropped = drag
-		drag = nil
-		switch dropped {
+		switch drag.take(dropped: dropped) {
 		case let .transactions(ids): drop(ids, on: category)
 		case let .category(id): drop(category: id, on: category)
 		case .treeItem, .positions, nil: return false

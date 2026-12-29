@@ -39,6 +39,8 @@ extension NSView {
 struct RowDrags: NSViewRepresentable {
 	/// Whether the rows can be dragged. A drag over rows that cannot extends the selection.
 	var isOn = true
+	/// How far the heading of a group reaches down in the cells of its first row, else 0. A heading does not drag its row.
+	let heading: @MainActor (Int) -> CGFloat
 	/// What a drag that starts at a row carries, also for the other selected rows, or nil for no drag.
 	let item: @MainActor (Int) -> NSPasteboardItem?
 
@@ -46,6 +48,7 @@ struct RowDrags: NSViewRepresentable {
 
 	func updateNSView(_ view: RowDragView, context: Context) {
 		view.isOn = isOn
+		view.heading = heading
 		view.item = item
 		view.connect()
 	}
@@ -54,10 +57,22 @@ struct RowDrags: NSViewRepresentable {
 /// Hands the drag of `RowDrags` to the table that stands in front of it.
 final class RowDragView: NSView {
 	var isOn = false
+	var heading: @MainActor (Int) -> CGFloat = { _ in 0 }
 	var item: @MainActor (Int) -> NSPasteboardItem? = { _ in nil }
 	/// The row under the mouse-down of the drag that starts. `clickedRow` of the table does not have it yet.
 	var grabbedRow = -1
 	private weak var table: NSTableView?
+
+	/// Whether a mouse-down at `point` of `table` drags its row, which it then keeps in `grabbedRow`.
+	func grabs(_ point: NSPoint, in table: NSTableView) -> Bool {
+		let row = table.row(at: point)
+		guard isOn, row >= 0, point.y - table.rect(ofRow: row).minY >= heading(row) else {
+			grabbedRow = -1
+			return false
+		}
+		grabbedRow = row
+		return true
+	}
 
 	override func viewDidMoveToWindow() {
 		super.viewDidMoveToWindow()
@@ -70,8 +85,9 @@ final class RowDragView: NSView {
 		if table == nil { DispatchQueue.main.async { [weak self] in self?.connect() } }
 	}
 
+	/// Runs on each update, because SwiftUI can give the table a data source of another class.
 	func connect() {
-		guard table == nil, window != nil, let found = tableInFront(), found.dataSource != nil else { return }
+		guard window != nil, let found = tableInFront(), found.dataSource != nil else { return }
 		table = found
 		RowDragSource.connect(found, to: self)
 	}
@@ -88,18 +104,25 @@ enum RowDragSource {
 
 	static func connect(_ table: NSTableView, to view: RowDragView) {
 		views.setObject(view, forKey: table)
-		guard let source = table.dataSource, let kind = object_getClass(table), let sourceKind = object_getClass(source) else { return }
+		guard let source = table.dataSource else { return }
+		// The class that `type(of:)` names, not the one of `object_getClass`: while something observes the table, that one is
+		// a class of the observation, which goes with the last observer.
+		let kind: AnyClass = type(of: table), sourceKind: AnyClass = type(of: source)
 		if connected.insert(ObjectIdentifier(kind)).inserted { answerWhetherRowsDrag(kind) }
 		guard connected.insert(ObjectIdentifier(sourceKind)).inserted else { return }
 		// From macOS 26 on, a SwiftUI table is an outline view, whose data source gets the item of the row.
-		let name = table is NSOutlineView ? #selector(NSOutlineViewDataSource.outlineView(_:pasteboardWriterForItem:))
+		let isOutline = table is NSOutlineView
+		let name = isOutline ? #selector(NSOutlineViewDataSource.outlineView(_:pasteboardWriterForItem:))
 			: #selector(NSTableViewDataSource.tableView(_:pasteboardWriterForRow:))
+		let methods: Protocol = isOutline ? NSOutlineViewDataSource.self : NSTableViewDataSource.self
 		let isNew = !source.responds(to: name)
-		answerWhatRowCarries(name, sourceKind)
-		// AppKit asks a data source only once which methods it has.
+		answerWhatRowCarries(name, sourceKind, types: protocol_getMethodDescription(methods, name, false, true).types)
+		// AppKit asks a data source only once which methods it has. The table loses its selection with its data source.
 		if isNew {
+			let selected = table.selectedRowIndexes
 			table.dataSource = nil
 			table.dataSource = source
+			table.selectRowIndexes(selected, byExtendingSelection: false)
 		}
 	}
 
@@ -110,15 +133,14 @@ enum RowDragSource {
 		let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
 		let answer: @MainActor @convention(block) (NSTableView, NSIndexSet, NSPoint) -> Bool = { table, rows, point in
 			guard let view = views.object(forKey: table) else { return original(table, name, rows, point) }
-			view.grabbedRow = table.row(at: point)
-			return view.isOn
+			return view.grabs(point, in: table)
 		}
 		class_replaceMethod(kind, name, imp_implementationWithBlock(answer), method_getTypeEncoding(method))
 	}
 
 	/// The last argument of `name` is the item of an outline view or the number of a row, one word in both, so one
 	/// implementation serves both.
-	private static func answerWhatRowCarries(_ name: Selector, _ kind: AnyClass) {
+	private static func answerWhatRowCarries(_ name: Selector, _ kind: AnyClass, types: UnsafePointer<CChar>?) {
 		typealias Original = @convention(c) (AnyObject, Selector, NSTableView, Int) -> AnyObject?
 		let method = class_getInstanceMethod(kind, name)
 		let original = method.map { unsafeBitCast(method_getImplementation($0), to: Original.self) }
@@ -127,7 +149,7 @@ enum RowDragSource {
 			// AppKit asks for each selected row. The row under the mouse-down carries all of them in one item, and the others
 			// are only compared with it, so a drag of the whole list stays fast: `row(forItem:)` for 50,000 rows takes half a second.
 			let grabbed = view.grabbedRow
-			guard view.isOn, grabbed >= 0 else { return nil }
+			guard grabbed >= 0 else { return nil }
 			if let outline = table as? NSOutlineView {
 				guard let item = outline.item(atRow: grabbed) else { return nil }
 				guard Int(bitPattern: Unmanaged.passUnretained(item as AnyObject).toOpaque()) == argument else { return nil }
@@ -136,7 +158,7 @@ enum RowDragSource {
 			}
 			return view.item(grabbed)
 		}
-		class_replaceMethod(kind, name, imp_implementationWithBlock(answer), method.flatMap { method_getTypeEncoding($0) })
+		class_replaceMethod(kind, name, imp_implementationWithBlock(answer), types)
 	}
 }
 

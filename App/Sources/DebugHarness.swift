@@ -1617,8 +1617,8 @@ final class DebugHarness {
 		// What a drop of the selected rows on the category "Name" in the sidebar does. The harness cannot drag.
 		case "droprows":
 			guard let c = model.ledger.categories.first(where: { $0.name == argument }) else { return log("droprows not found") }
-			_ = model.startDrag(of: model.visibleSelection)
-			let hover = model.acceptsDrag(on: c), accepted = model.dropDragged(on: c)
+			let rows = model.startDrag(of: model.visibleSelection)
+			let hover = model.acceptsDrag(on: c), accepted = model.drop(.transactions(rows.ids), on: c)
 			log("droprows", ("category", Self.sidebarPosition(c.id, in: model.ledger)), ("hover", .flag(hover)), ("accepted", .flag(accepted)),
 				("afterwards", .flag(model.acceptsDrag(on: c))), ("visible", .count(model.visibleTransactions.count)))
 		// "Name|Group": what a drop of the category on the row of the group does.
@@ -1627,9 +1627,9 @@ final class DebugHarness {
 			guard parts.count == 2, let c = model.ledger.categories.first(where: { $0.name == parts[0] }),
 				let group = model.ledger.categories.first(where: { $0.name == parts[1] }) else { return log("dropcategory not found") }
 			_ = model.startDrag(category: c.id)
-			let hover = model.dropDragged(on: group)
+			let accepted = model.drop(.category(c.id), on: group)
 			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-				log(LogLine("dropcategory", values: [("hover", .flag(hover))] + Self.place(of: c.id, in: model)))
+				log(LogLine("dropcategory", values: [("accepted", .flag(accepted))] + Self.place(of: c.id, in: model)))
 			}
 		// "Name|Group|index", with an empty group for the top level: what a drop of the category between two rows does.
 		case "movecategory":

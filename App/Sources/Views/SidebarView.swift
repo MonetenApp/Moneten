@@ -521,6 +521,18 @@ extension UTType {
 	static let monetenPositions = UTType(exportedAs: "io.github.moneten.positions")
 }
 
+private extension NSPasteboard {
+	/// The transactions or the category that a drag wrote on this pasteboard.
+	var draggedRows: RowDrag? {
+		if let rows = value(DraggedTransactions.self, of: .monetenTransactions) { return .transactions(rows.ids) }
+		return value(DraggedCategory.self, of: .monetenCategory).map { .category($0.id) }
+	}
+
+	private func value<T: Decodable>(_ kind: T.Type, of type: UTType) -> T? {
+		data(forType: PasteboardType(type.identifier)).flatMap { try? JSONDecoder().decode(kind, from: $0) }
+	}
+}
+
 /// A drop of a group or an account on a group row puts it at the end of that group. A group refuses itself and
 /// the groups above it, and a row that refuses the drop is not highlighted.
 struct GroupDrop: DropDelegate {
@@ -561,9 +573,9 @@ struct NewCountBadge: View {
 /// A drop on a category row: rows go into the category, and a category goes to the end of a group.
 /// A row that refuses the drop is not highlighted.
 ///
-/// The drop reads what comes from the drag in progress and not from the dropped data. SwiftUI hands over an item provider
-/// without any type when it is asked for a type that the drag does not have, so the providers do not tell a category from
-/// transactions, and dropped transactions got no category (issue #710).
+/// The drop reads the dropped rows from the pasteboard of the drag and not from the item providers. SwiftUI hands over an
+/// item provider without any type when it is asked for a type that the drag does not have, so the providers do not tell a
+/// category from transactions, and dropped transactions got no category (issue #710).
 struct CategoryDrop: DropDelegate {
 	let model: AppModel
 	let category: Domain.Category
@@ -577,7 +589,7 @@ struct CategoryDrop: DropDelegate {
 
 	func performDrop(info: DropInfo) -> Bool {
 		isTarget = false
-		return model.dropDragged(on: category)
+		return model.drop(NSPasteboard(name: .drag).draggedRows, on: category)
 	}
 }
 

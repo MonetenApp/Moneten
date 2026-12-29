@@ -350,7 +350,10 @@ struct HoldingsTable: View {
 			}
 		}
 		// The drag of a position, or of the selected positions when it is one of them, onto a heading of "Group by asset class".
-		.background(RowDrags(isOn: drags) { [model, rows] row in
+		.background(RowDrags(isOn: drags, heading: { [rows, headings] row in
+			guard rows.indices.contains(row), let heading = headings[rows[row].id] else { return 0 }
+			return ClassHeading<EmptyView>.depth(isFirst: heading.isFirst)
+		}) { [model, rows] row in
 			rows.indices.contains(row) ? model.draggedItem(forPosition: rows[row].id) : nil
 		})
 		// A plain click opens a position and a second one closes it, behind the table and not on its rows.

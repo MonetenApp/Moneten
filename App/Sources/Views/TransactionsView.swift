@@ -642,7 +642,10 @@ struct TransactionTable: View {
 				if ids.count == 1, let id = ids.first { model.sheet = .transaction(id) }
 			}
 			.background(RowReveal(key: key))
-			.background(RowDrags { [model] row in
+			.background(RowDrags(heading: { row in
+				guard shown.indices.contains(row), let heading = grouping?.headings[shown[row].id] else { return 0 }
+				return AccountHeading<EmptyView>.depth(isFirst: heading.isFirst)
+			}) { [model] row in
 				shown.indices.contains(row) ? model.draggedItem(for: shown[row].id) : nil
 			})
 			// The table starts over for another view, and after a change of `AppModel.replacingTable`, such as a
@@ -853,11 +856,17 @@ struct AccountHeading<Content: View>: View {
 	let isSelected: Bool
 	@ViewBuilder let content: Content
 
+	/// How far the heading reaches down from the top of its row: the space above it, the heading, and the line below it.
+	static func depth(isFirst: Bool) -> CGFloat {
+		RowChrome.inset + (isFirst ? 0 : 20) + 20 + 4 + 4
+	}
+
 	var body: some View {
 		if let heading {
 			let place = places.place(of: column)
 			VStack(alignment: .leading, spacing: 0) {
 				VStack(alignment: .leading, spacing: 0) {
+					// The parts of `depth(isFirst:)`.
 					Color.clear.frame(height: heading.isFirst ? 0 : 20)
 					Color.clear
 						.frame(maxWidth: .infinity)

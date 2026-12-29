@@ -1,7 +1,7 @@
 /// Where the bars of a scrolling bar chart stand: one after the other, each `pitch` points after the one before, and in
 /// chunks that the chart draws as one piece. The chart places the chunks it draws with `start`, and looks for the bar
 /// under the pointer with `bar(at:)`, so both always mean the same place (issue #711).
-public struct BarStrip: Equatable, Sendable {
+public struct BarStrip: Sendable {
 	/// The bars that the chart draws as one piece.
 	public struct Chunk: Identifiable, Equatable, Sendable {
 		/// The indexes of its bars.
@@ -32,7 +32,7 @@ public struct BarStrip: Equatable, Sendable {
 
 	/// The index of the bar at `x` points from the start of the row, whose gap counts as a part of it.
 	public func bar(at x: Double) -> Int? {
-		x >= 0 && x < width ? Int(x / pitch) : nil
+		x >= 0 && x < width ? min(Int(x / pitch), Int((width / pitch).rounded()) - 1) : nil
 	}
 
 	/// The chunks between two places in the row, with one more on each side, so that a scroll finds the next chunk drawn.
