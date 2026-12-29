@@ -9,6 +9,7 @@ import Storage
 import Sync
 import SyncTesting
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 /// Lets a developer drive the app and capture its windows as images, for checks without a screen.
@@ -1613,29 +1614,22 @@ final class DebugHarness {
 		// "menu" runs "Add Comment..." of the Account menu, "row" the comment item of the context menu of the first row. Each logs
 		// how many rows the comment sheet would change. The rows that a search hides must never be among them.
 		case "comment": comment(argument)
-		// What a drop of the selected rows on the category "Name" in the sidebar does, with the payload sent
-		// through an item provider as a drag sends it. The harness cannot drag.
+		// What a drop of the selected rows on the category "Name" in the sidebar does. The harness cannot drag.
 		case "droprows":
 			guard let c = model.ledger.categories.first(where: { $0.name == argument }) else { return log("droprows not found") }
-			handOver(model.startDrag(of: model.visibleSelection)) { [self] item in
-				let hover = model.acceptsDrag(on: c), accepted = model.canDrop(item?.ids ?? [], on: c)
-				model.endDrag()
-				model.drop(item?.ids ?? [], on: c)
-				log("droprows", ("category", Self.sidebarPosition(c.id, in: model.ledger)), ("hover", .flag(hover)), ("accepted", .flag(accepted)),
-					("afterwards", .flag(model.acceptsDrag(on: c))), ("visible", .count(model.visibleTransactions.count)))
-			}
+			_ = model.startDrag(of: model.visibleSelection)
+			let hover = model.acceptsDrag(on: c), accepted = model.dropDragged(on: c)
+			log("droprows", ("category", Self.sidebarPosition(c.id, in: model.ledger)), ("hover", .flag(hover)), ("accepted", .flag(accepted)),
+				("afterwards", .flag(model.acceptsDrag(on: c))), ("visible", .count(model.visibleTransactions.count)))
 		// "Name|Group": what a drop of the category on the row of the group does.
 		case "dropcategory":
 			let parts = argument.split(separator: "|").map(String.init)
 			guard parts.count == 2, let c = model.ledger.categories.first(where: { $0.name == parts[0] }),
 				let group = model.ledger.categories.first(where: { $0.name == parts[1] }) else { return log("dropcategory not found") }
-			handOver(model.startDrag(category: c.id)) { [self] item in
-				let hover = model.acceptsDrag(on: group)
-				model.endDrag()
-				if hover, let item { model.drop(category: item.id, on: group) }
-				DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-					log(LogLine("dropcategory", values: [("hover", .flag(hover))] + Self.place(of: c.id, in: model)))
-				}
+			_ = model.startDrag(category: c.id)
+			let hover = model.dropDragged(on: group)
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+				log(LogLine("dropcategory", values: [("hover", .flag(hover))] + Self.place(of: c.id, in: model)))
 			}
 		// "Name|Group|index", with an empty group for the top level: what a drop of the category between two rows does.
 		case "movecategory":
@@ -2455,6 +2449,22 @@ final class DebugHarness {
 	}
 
 	#if DEBUG || PERF_HARNESS
+	/// How many transactions a drag from `row` of the transaction table carries, asked as AppKit asks when a drag starts: whether
+	/// the rows can be dragged, and then what each selected row carries. Nil when the table starts no drag.
+	func draggedTransactions(from row: Int) -> Int? {
+		guard let table = transactionTables().first, let source = table.dataSource else { return nil }
+		let start = table.rect(ofRow: row)
+		guard table.canDragRows(with: table.selectedRowIndexes, at: NSPoint(x: start.midX, y: start.midY)) else { return nil }
+		let items = table.selectedRowIndexes.compactMap { (row: Int) -> NSPasteboardItem? in
+			if let outline = table as? NSOutlineView, let source = source as? NSOutlineViewDataSource, let item = outline.item(atRow: row) {
+				return source.outlineView?(outline, pasteboardWriterForItem: item) as? NSPasteboardItem
+			}
+			return source.tableView?(table, pasteboardWriterForRow: row) as? NSPasteboardItem
+		}
+		guard items.count == 1, let data = items[0].data(forType: NSPasteboard.PasteboardType(UTType.monetenTransactions.identifier)) else { return nil }
+		return (try? JSONDecoder().decode(DraggedTransactions.self, from: data))?.ids.count
+	}
+
 	/// The visible main window.
 	var mainWindow: NSWindow? { NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true } }
 

@@ -177,6 +177,8 @@ struct AccountTree: View {
 struct GroupRow: View {
 	@Environment(AppModel.self) private var model
 	let group: AccountGroup
+	/// A drag that the group accepts is over the row.
+	@State private var isTarget = false
 
 	var body: some View {
 		HStack {
@@ -209,7 +211,8 @@ struct GroupRow: View {
 					.layoutPriority(1)
 			}
 		}
-		.onDrop(of: [.monetenTreeItem], delegate: GroupDrop(model: model, group: group))
+		.onDrop(of: [.monetenTreeItem], delegate: GroupDrop(model: model, group: group, isTarget: $isTarget))
+		.dropHighlight(isTarget)
 		.contextMenu {
 			Button("Add Account...") { model.addAccount(group: group.id) }
 			Button("Add Account Group") { Task { await model.addGroup() } }
@@ -333,6 +336,8 @@ struct CategoryRow: View {
 	@Environment(AppModel.self) private var model
 	let category: Domain.Category
 	let amount: Money?
+	/// A drag that the category accepts is over the row.
+	@State private var isTarget = false
 
 	var body: some View {
 		HStack {
@@ -357,7 +362,8 @@ struct CategoryRow: View {
 				AmountText(money: amount).fontWeight(.medium)
 			}
 		}
-		.onDrop(of: [.monetenTransactions, .monetenCategory], delegate: CategoryDrop(model: model, category: category))
+		.onDrop(of: [.monetenTransactions, .monetenCategory], delegate: CategoryDrop(model: model, category: category, isTarget: $isTarget))
+		.dropHighlight(isTarget)
 		.contextMenu { CategoryContextMenu(category: category) }
 	}
 }
@@ -480,11 +486,9 @@ private struct CategoryContextMenu: View {
 	}
 }
 
-/// Rows of the transaction list on their way to a category.
-struct DraggedTransactions: Codable, Transferable {
+/// Rows of the transaction list on their way to a category. `RowDrags` writes them on the pasteboard.
+struct DraggedTransactions: Codable {
 	let ids: Set<UUID>
-
-	static var transferRepresentation: some TransferRepresentation { CodableRepresentation(contentType: .monetenTransactions) }
 }
 
 /// A category or a category group on its way to another place in the sidebar.
@@ -522,11 +526,17 @@ extension UTType {
 struct GroupDrop: DropDelegate {
 	let model: AppModel
 	let group: AccountGroup
+	@Binding var isTarget: Bool
 
 	func validateDrop(info: DropInfo) -> Bool { model.acceptsDrag(on: group) }
 
+	func dropEntered(info: DropInfo) { isTarget = true }
+
+	func dropExited(info: DropInfo) { isTarget = false }
+
 	func performDrop(info: DropInfo) -> Bool {
-		model.dropTreeItem(on: .group(group.id))
+		isTarget = false
+		return model.dropTreeItem(on: .group(group.id))
 	}
 }
 
@@ -550,29 +560,34 @@ struct NewCountBadge: View {
 
 /// A drop on a category row: rows go into the category, and a category goes to the end of a group.
 /// A row that refuses the drop is not highlighted.
+///
+/// The drop reads what comes from the drag in progress and not from the dropped data. SwiftUI hands over an item provider
+/// without any type when it is asked for a type that the drag does not have, so the providers do not tell a category from
+/// transactions, and dropped transactions got no category (issue #710).
 struct CategoryDrop: DropDelegate {
 	let model: AppModel
 	let category: Domain.Category
+	@Binding var isTarget: Bool
 
 	func validateDrop(info: DropInfo) -> Bool { model.acceptsDrag(on: category) }
 
+	func dropEntered(info: DropInfo) { isTarget = true }
+
+	func dropExited(info: DropInfo) { isTarget = false }
+
 	func performDrop(info: DropInfo) -> Bool {
-		defer { model.endDrag() }
-		guard model.acceptsDrag(on: category) else { return false }
-		let target = category
-		if let provider = info.itemProviders(for: [.monetenCategory]).first {
-			_ = provider.loadTransferable(type: DraggedCategory.self) { [model] result in
-				guard let item = try? result.get() else { return }
-				Task { @MainActor in model.drop(category: item.id, on: target) }
-			}
-		} else if let provider = info.itemProviders(for: [.monetenTransactions]).first {
-			_ = provider.loadTransferable(type: DraggedTransactions.self) { [model] result in
-				guard let item = try? result.get() else { return }
-				Task { @MainActor in model.drop(item.ids, on: target) }
-			}
-		} else {
-			return false
+		isTarget = false
+		return model.dropDragged(on: category)
+	}
+}
+
+private extension View {
+	/// The light behind a row of the sidebar while a drag that it accepts is over it, in the accent color, strong enough
+	/// for the material of the sidebar. It reaches a little past the row, so it frames the text.
+	func dropHighlight(_ isOn: Bool) -> some View {
+		let shape = RoundedRectangle(cornerRadius: 6)
+		return background { // chrome-ok: shows the target of a drag and goes with it
+			if isOn { shape.fill(Color.accentColor.opacity(0.5)).padding(.horizontal, -6).padding(.vertical, -4) }
 		}
-		return true
 	}
 }

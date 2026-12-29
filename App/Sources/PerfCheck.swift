@@ -644,6 +644,19 @@ struct PerfScenario {
 				}
 				c.harness.transactionTables().first?.deselectAll(nil)
 			}),
+		// A drag of all rows onto a category: the table starts it, and one item carries every row (issues #709 and #710).
+		PerfScenario(name: "drag-all-in-large-group", budget: halfSecond,
+			setUp: { c in
+				await c.select("Bulk")
+				c.harness.transactionTables().first?.selectAll(nil)
+				await c.settle()
+			},
+			run: { c in
+				let dragged = c.harness.draggedTransactions(from: 1)
+				if dragged != c.model.visibleTransactions.count { c.fail("the drag does not carry the selected rows", ("dragged", .count(dragged ?? 0))) }
+				c.model.endDrag()
+				c.harness.transactionTables().first?.deselectAll(nil)
+			}),
 		// "Daily balance" reads the balances of every day of the account from the whole ledger.
 		PerfScenario(name: "daily-balance-in-account", budget: halfSecond,
 			setUp: { await $0.select("Account 1") },
@@ -800,6 +813,13 @@ struct PerfScenario {
 				group.isExpanded = false
 				c.model.save(group: group)
 			}),
+		// Ten years of days in the daily balance chart, which builds only the months around the part in view (issue #711).
+		PerfScenario(name: "open-long-history", budget: halfSecond,
+			setUp: { c in
+				if !c.model.ledger.accounts.contains(where: { $0.name == "History" }) { await DemoData.history(c.model) }
+				await c.select("Account 1")
+			},
+			run: { await $0.select("History") }),
 		// Last, because it adds 50,000 rows and leaves the window for a new transaction open: closing it draws the
 		// table of 100,000 rows again, which this scenario does not measure. Each keystroke in the name field searches
 		// 50,000 different names for suggestions. A name that matches none reads every row, the slowest case.

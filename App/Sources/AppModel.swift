@@ -1392,6 +1392,17 @@ final class AppModel {
 		return DraggedTransactions(ids: ids)
 	}
 
+	/// What a drag from the row of the transaction `id` carries: the selected rows on screen when it is one of them.
+	func draggedItem(for id: UUID) -> NSPasteboardItem? {
+		let selection = visibleSelection
+		return NSPasteboardItem(startDrag(of: selection.contains(id) ? selection : [id]), type: .monetenTransactions)
+	}
+
+	/// What a drag from the row of the position `id` carries: the selected positions when it is one of them.
+	func draggedItem(forPosition id: UUID) -> NSPasteboardItem? {
+		NSPasteboardItem(startDrag(positions: selectedPositions.contains(id) ? selectedPositions : [id]), type: .monetenPositions)
+	}
+
 	func startDrag(category id: UUID) -> DraggedCategory {
 		drag = .category(id)
 		return DraggedCategory(id: id)
@@ -1432,6 +1443,20 @@ final class AppModel {
 		case let .category(id): canDrop(category: id, on: category)
 		case .treeItem, .positions, nil: false
 		}
+	}
+
+	/// The drop of the drag in progress on the row of `category`: its transactions get the category, or its category goes to
+	/// the end of the group.
+	func dropDragged(on category: Domain.Category) -> Bool {
+		guard acceptsDrag(on: category) else { return false }
+		let dropped = drag
+		drag = nil
+		switch dropped {
+		case let .transactions(ids): drop(ids, on: category)
+		case let .category(id): drop(category: id, on: category)
+		case .treeItem, .positions, nil: return false
+		}
+		return true
 	}
 
 	func canDrop(_ ids: Set<UUID>, on category: Domain.Category) -> Bool {

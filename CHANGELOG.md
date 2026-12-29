@@ -13,3 +13,6 @@
 - Refresh accounts automatically, at most four times a day for each bank login, and get a notification about new transactions.
 - Check for updates from the application menu, see what changed since your version, and install a new version with one click.
 - Read the licenses of the open source parts inside Moneten from "About Moneten", and download their source from each release.
+- Select a transaction or a position with a click anywhere in its row, also on its amount or its date.
+- Drag transactions onto a category in the sidebar to assign it. The category lights up when it takes them.
+- See the right day and balance under the pointer in the daily chart of an account with a long history.

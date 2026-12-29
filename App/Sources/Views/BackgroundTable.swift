@@ -1,4 +1,6 @@
 import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
 
 extension NSView {
 	/// The table that this view stands behind, for an AppKit view in the `.background` of a SwiftUI `Table`. SwiftUI
@@ -27,5 +29,122 @@ extension NSView {
 			child = parent
 		}
 		return nil
+	}
+}
+
+/// The drag of the rows of the SwiftUI `Table` next to it, in its `.background`. The table itself starts the drag, as an
+/// AppKit table does, so a click on every part of a row reaches the table. A `.draggable` on the cells took each
+/// mouse-down on their texts, and a click on an amount selected nothing (issue #709), and one on the rows makes SwiftUI
+/// build a view graph for every row (see `TransactionTable`).
+struct RowDrags: NSViewRepresentable {
+	/// Whether the rows can be dragged. A drag over rows that cannot extends the selection.
+	var isOn = true
+	/// What a drag that starts at a row carries, also for the other selected rows, or nil for no drag.
+	let item: @MainActor (Int) -> NSPasteboardItem?
+
+	func makeNSView(context: Context) -> RowDragView { RowDragView() }
+
+	func updateNSView(_ view: RowDragView, context: Context) {
+		view.isOn = isOn
+		view.item = item
+		view.connect()
+	}
+}
+
+/// Hands the drag of `RowDrags` to the table that stands in front of it.
+final class RowDragView: NSView {
+	var isOn = false
+	var item: @MainActor (Int) -> NSPasteboardItem? = { _ in nil }
+	/// The row under the mouse-down of the drag that starts. `clickedRow` of the table does not have it yet.
+	var grabbedRow = -1
+	private weak var table: NSTableView?
+
+	override func viewDidMoveToWindow() {
+		super.viewDidMoveToWindow()
+		// SwiftUI adds the table next to this view in the same update, so it is there a turn later.
+		DispatchQueue.main.async { [weak self] in self?.connect() }
+	}
+
+	override func setFrameSize(_ newSize: NSSize) {
+		super.setFrameSize(newSize)
+		if table == nil { DispatchQueue.main.async { [weak self] in self?.connect() } }
+	}
+
+	func connect() {
+		guard table == nil, window != nil, let found = tableInFront(), found.dataSource != nil else { return }
+		table = found
+		RowDragSource.connect(found, to: self)
+	}
+}
+
+/// Answers for a SwiftUI table when AppKit asks whether its rows can be dragged, and what a dragged row carries. The table
+/// and its data source are classes of SwiftUI, which have an answer only for rows with an item provider. So each class
+/// gets another implementation of that one method, which asks the `RowDragView` of the table, and SwiftUI for every table
+/// without one.
+@MainActor
+enum RowDragSource {
+	private static var connected: Set<ObjectIdentifier> = []
+	private static let views = NSMapTable<NSTableView, RowDragView>.weakToWeakObjects()
+
+	static func connect(_ table: NSTableView, to view: RowDragView) {
+		views.setObject(view, forKey: table)
+		guard let source = table.dataSource, let kind = object_getClass(table), let sourceKind = object_getClass(source) else { return }
+		if connected.insert(ObjectIdentifier(kind)).inserted { answerWhetherRowsDrag(kind) }
+		guard connected.insert(ObjectIdentifier(sourceKind)).inserted else { return }
+		// From macOS 26 on, a SwiftUI table is an outline view, whose data source gets the item of the row.
+		let name = table is NSOutlineView ? #selector(NSOutlineViewDataSource.outlineView(_:pasteboardWriterForItem:))
+			: #selector(NSTableViewDataSource.tableView(_:pasteboardWriterForRow:))
+		let isNew = !source.responds(to: name)
+		answerWhatRowCarries(name, sourceKind)
+		// AppKit asks a data source only once which methods it has.
+		if isNew {
+			table.dataSource = nil
+			table.dataSource = source
+		}
+	}
+
+	private static func answerWhetherRowsDrag(_ kind: AnyClass) {
+		typealias Original = @convention(c) (NSTableView, Selector, NSIndexSet, NSPoint) -> Bool
+		let name = #selector(NSTableView.canDragRows(with:at:))
+		guard let method = class_getInstanceMethod(kind, name) else { return }
+		let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+		let answer: @MainActor @convention(block) (NSTableView, NSIndexSet, NSPoint) -> Bool = { table, rows, point in
+			guard let view = views.object(forKey: table) else { return original(table, name, rows, point) }
+			view.grabbedRow = table.row(at: point)
+			return view.isOn
+		}
+		class_replaceMethod(kind, name, imp_implementationWithBlock(answer), method_getTypeEncoding(method))
+	}
+
+	/// The last argument of `name` is the item of an outline view or the number of a row, one word in both, so one
+	/// implementation serves both.
+	private static func answerWhatRowCarries(_ name: Selector, _ kind: AnyClass) {
+		typealias Original = @convention(c) (AnyObject, Selector, NSTableView, Int) -> AnyObject?
+		let method = class_getInstanceMethod(kind, name)
+		let original = method.map { unsafeBitCast(method_getImplementation($0), to: Original.self) }
+		let answer: @MainActor @convention(block) (AnyObject, NSTableView, Int) -> AnyObject? = { source, table, argument in
+			guard let view = views.object(forKey: table) else { return original?(source, name, table, argument) }
+			// AppKit asks for each selected row. The row under the mouse-down carries all of them in one item, and the others
+			// are only compared with it, so a drag of the whole list stays fast: `row(forItem:)` for 50,000 rows takes half a second.
+			let grabbed = view.grabbedRow
+			guard view.isOn, grabbed >= 0 else { return nil }
+			if let outline = table as? NSOutlineView {
+				guard let item = outline.item(atRow: grabbed) else { return nil }
+				guard Int(bitPattern: Unmanaged.passUnretained(item as AnyObject).toOpaque()) == argument else { return nil }
+			} else if argument != grabbed {
+				return nil
+			}
+			return view.item(grabbed)
+		}
+		class_replaceMethod(kind, name, imp_implementationWithBlock(answer), method.flatMap { method_getTypeEncoding($0) })
+	}
+}
+
+extension NSPasteboardItem {
+	/// `value` in the format of a `CodableRepresentation` for `type`, so that a SwiftUI drop target can read it.
+	convenience init?(_ value: some Encodable, type: UTType) {
+		guard let data = try? JSONEncoder().encode(value) else { return nil }
+		self.init()
+		setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
 	}
 }

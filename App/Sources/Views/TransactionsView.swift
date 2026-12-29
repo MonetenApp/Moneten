@@ -617,12 +617,14 @@ struct TransactionTable: View {
 			let checkmarks = model.showsCheckmarks
 			// The rows go in as a collection and carry no modifier. A ForEach of rows, and even more a
 			// modifier on a row such as .draggable or .itemProvider, makes SwiftUI build a view graph for
-			// every one of 50,000 rows on each change of the view, which took most of a second. The cells
-			// are built for the visible rows only, so they carry the drag, and its payload is made when
-			// a drag starts. For the same reason the headings of "Group transactions by account" are no
-			// sections but stand in the cells of the first row of each account (issue #519).
+			// every one of 50,000 rows on each change of the view, which took most of a second. For the same
+			// reason the headings of "Group transactions by account" are no sections but stand in the cells of
+			// the first row of each account (issue #519). On the cells, .draggable took the clicks on their texts
+			// from the table (issue #709). So the table itself drags its rows, see `RowDrags`, and the payload is
+			// made when a drag starts.
 			let grouping = self.grouping
-			Table(grouping?.transactions ?? rows, selection: guardedSelection, columnCustomization: $model.transactionColumns) {
+			let shown = grouping?.transactions ?? rows
+			Table(shown, selection: guardedSelection, columnCustomization: $model.transactionColumns) {
 				columns(balances: balances, checkmarks: checkmarks, headings: grouping?.headings ?? [:])
 			}
 			.tableStyle(.bordered(alternatesRowBackgrounds: false))
@@ -640,6 +642,9 @@ struct TransactionTable: View {
 				if ids.count == 1, let id = ids.first { model.sheet = .transaction(id) }
 			}
 			.background(RowReveal(key: key))
+			.background(RowDrags { [model] row in
+				shown.indices.contains(row) ? model.draggedItem(for: shown[row].id) : nil
+			})
 			// The table starts over for another view, and after a change of `AppModel.replacingTable`, such as a
 			// file import. A refresh usually updates the rows in place (issue #135). SwiftUI otherwise turns a
 			// new view into row insertions, and AppKit then measures every inserted row with its own
@@ -665,7 +670,7 @@ struct TransactionTable: View {
 		-> some TableColumnContent<Transaction, Never> {
 			TableColumn("Date") { (t: Transaction) in
 				AccountHeading(heading: headings[t.id], column: .date, places: places, isSelected: headedSelection(t, headings)) {
-					DateCell(transaction: t, model: model).rowChrome(t).draggable(draggedIDs(for: t))
+					DateCell(transaction: t, model: model).rowChrome(t)
 				}
 			}
 			// The table starts the first cell 6 points from the edge of the row. With the gap of 17
@@ -676,7 +681,7 @@ struct TransactionTable: View {
 			TableColumn("Name / Purpose") { (t: Transaction) in
 				let account = showsAccount && !groupedByAccount && model.selectedTransactions.contains(t.id) ? model.ledger.account(t.accountID)?.name : nil
 				AccountHeading(heading: headings[t.id], column: .name, places: places, isSelected: headedSelection(t, headings)) {
-					TransactionCell(transaction: t, model: model, account: account).padding(.trailing, 12).rowChrome(t).draggable(draggedIDs(for: t))
+					TransactionCell(transaction: t, model: model, account: account).padding(.trailing, 12).rowChrome(t)
 				}
 			}
 			.width(min: 240, ideal: 520)
@@ -718,7 +723,6 @@ struct TransactionTable: View {
 					.padding(.trailing, 2)
 					// "Pending" goes on the amount only: on the cell it would replace the state of the checkbox.
 					.rowChrome(t, alignment: .trailing, announcesPending: false)
-					.draggable(draggedIDs(for: t))
 				}
 			}
 			.width(min: 120, ideal: 150)
@@ -774,11 +778,6 @@ struct TransactionTable: View {
 		guard !selection.isEmpty else { return [] }
 		let ordered = (grouping?.transactions ?? rows).filter { selection.contains($0.id) }
 		return [NSItemProvider(object: TransactionCopy.text(ordered, locale: .current) as NSString)]
-	}
-
-	private func draggedIDs(for t: Transaction) -> DraggedTransactions {
-		let selection = model.visibleSelection
-		return model.startDrag(of: selection.contains(t.id) ? selection : [t.id])
 	}
 }
 
