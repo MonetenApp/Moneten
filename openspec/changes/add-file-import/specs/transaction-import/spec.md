@@ -685,6 +685,20 @@ The app SHALL import camt.052 and camt.053 files with the booking date, the valu
 - **WHEN** the user imports a camt.053 entry whose return reason is the bank's own text "Konto erloschen" and no ISO code
 - **THEN** the transaction has the return reason "Konto erloschen"
 
+### Requirement: Creditor ID of a CAMT entry
+
+The app SHALL take as the creditor ID of a CAMT entry the first private identification of the creditor that has the form and the valid check digits of a SEPA creditor identifier.
+
+#### Scenario: Customer number before the creditor ID
+
+- **WHEN** the user imports a camt.053 entry whose creditor has the private identifications "4711-0815" and "DE98ZZZ09999999999"
+- **THEN** the transaction has the creditor ID "DE98ZZZ09999999999"
+
+#### Scenario: Creditor with only a passport number
+
+- **WHEN** the user imports a camt.053 entry whose creditor has only the private identification "C01X00T47"
+- **THEN** the transaction has no creditor ID
+
 ### Requirement: Currency codes of a bank file
 
 The app SHALL read the currency of a CAMT entry, the `Ccy` of its amount, and the currency of an MT940 opening balance as a code of 3 to 10 letters A to Z and digits that starts with a letter, after trimming and capitals. A missing or empty currency of a CAMT entry takes the currency of the account. Any other text fails the file with its line, and the app imports nothing from it.

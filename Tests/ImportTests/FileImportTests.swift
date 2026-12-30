@@ -521,20 +521,22 @@ struct FileImportTests {
 		#expect(ledger.transactions(ofAccount: giro.id).reduce(0) { $0 + $1.amountMinor } == -160_000)
 	}
 
-	@Test("Batch entry")
-	func camtBatch() throws {
+	/// The second detail has another creditor ID, or the same one, as when a payment service collects for two shops.
+	@Test("Batch entry", arguments: ["DE79ZZZ01234567890", "DE98ZZZ09999999999"])
+	func camtBatch(secondCreditorID: String) throws {
 		let xml = """
 		<?xml version="1.0" encoding="UTF-8"?>
 		<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
 		<Ntry><Amt Ccy="EUR">150.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-03</Dt></BookgDt>
 		<NtryDtls>
 		<TxDtls><Refs><EndToEndId>E2E-1</EndToEndId><MndtId>M-1</MndtId></Refs><Amt Ccy="EUR">100.00</Amt>
-		<RltdPties><Cdtr><Pty><Nm>Hausverwaltung Muster</Nm></Pty></Cdtr><CdtrAcct><Id><IBAN>DE02120300000000202051</IBAN></Id></CdtrAcct></RltdPties>
+		<RltdPties><Cdtr><Pty><Nm>Hausverwaltung Muster</Nm>
+		<Id><PrvtId><Othr><Id>DE98ZZZ09999999999</Id></Othr></PrvtId></Id></Pty></Cdtr><CdtrAcct><Id><IBAN>DE02120300000000202051</IBAN></Id></CdtrAcct></RltdPties>
 		<RltdAgts><CdtrAgt><FinInstnId><BICFI>BYLADEM1001</BICFI></FinInstnId></CdtrAgt></RltdAgts>
 		<RmtInf><Ustrd>Miete November</Ustrd></RmtInf></TxDtls>
 		<TxDtls><Refs><EndToEndId>E2E-2</EndToEndId><MndtId>M-2</MndtId></Refs><Amt Ccy="EUR">50.00</Amt>
-		<RltdPties><Cdtr><Pty><Nm>Stadtwerke Musterstadt</Nm></Pty></Cdtr>
-		<CdtrSchmeId><Id><PrvtId><Othr><Id>DE98ZZZ09999999999</Id></Othr></PrvtId></Id></CdtrSchmeId></RltdPties>
+		<RltdPties><Cdtr><Pty><Nm>Stadtwerke Musterstadt</Nm>
+		<Id><PrvtId><Othr><Id>\(secondCreditorID)</Id></Othr></PrvtId></Id></Pty></Cdtr></RltdPties>
 		<RmtInf><Ustrd>Abschlag Strom</Ustrd></RmtInf></TxDtls>
 		</NtryDtls></Ntry>
 		</Stmt></BkToCstmrStmt></Document>
@@ -550,6 +552,57 @@ struct FileImportTests {
 		#expect(t.endToEndReference == nil)
 		#expect(t.mandateReference == nil)
 		#expect(t.creditorID == nil)
+	}
+
+	/// CAMT has one place for every private identification of a creditor, and the name of its scheme is optional.
+	@Test("The creditor ID of a CAMT is the first private identification of the creditor with the form and the check digits of one", arguments: [
+		(["4711-0815", "DE98ZZZ09999999999"], "DE98ZZZ09999999999"),
+		(["DE98ZZZ09999999999", "4711-0815"], "DE98ZZZ09999999999"),
+		(["DE79ABC01234567890", "DE98ZZZ09999999999"], "DE79ABC01234567890"),
+		(["AT61ZZZ01234567890"], "AT61ZZZ01234567890"),
+		(["de98zzz09999999999"], "de98zzz09999999999"),
+		(["DE79ZZZ0000000000000000001234567890"], "DE79ZZZ0000000000000000001234567890"),
+		(["C01X00T47"], nil),
+		(["DE97ZZZ09999999999"], nil),
+		(["DE36ZZZ"], nil),
+		(["DE79ZZZ00000000000000000001234567890"], nil),
+		(["DE98ZZZ0999999999\u{E9}"], nil),
+		(["DE98 ZZZ 09999999999"], nil),
+		(["DE02120300000000202051"], nil),
+	] as [([String], String?)])
+	func camtCreditorID(ids: [String], creditorID: String?) throws {
+		let identification = "<Id><PrvtId>" + ids.map { "<Othr><Id>\($0)</Id></Othr>" }.joined() + "</PrvtId></Id>"
+		// Version 8 puts the party below `Pty`. An incoming payment has the same place.
+		for party in ["<Pty><Nm>Buchhandlung Beispiel</Nm>\(identification)</Pty>", "<Nm>Buchhandlung Beispiel</Nm>\(identification)"] {
+			for sign in ["DBIT", "CRDT"] {
+				let xml = """
+				<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
+				<Ntry><Amt Ccy="EUR">20.00</Amt><CdtDbtInd>\(sign)</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-03</Dt></BookgDt>
+				<NtryDtls><TxDtls><RltdPties><Cdtr>\(party)</Cdtr></RltdPties></TxDtls></NtryDtls></Ntry>
+				</Stmt></BkToCstmrStmt></Document>
+				"""
+				#expect(try TransactionFileImporter.parse(Data(xml.utf8), currency: "EUR").transactions.map(\.creditorID) == [creditorID])
+			}
+		}
+	}
+
+	@Test("A batch of direct debits of one creditor with different mandates keeps the creditor ID")
+	func camtBatchCreditorID() throws {
+		func detail(_ mandate: String) -> String {
+			"""
+			<TxDtls><Refs><MndtId>\(mandate)</MndtId></Refs><RltdPties><Cdtr><Pty><Nm>Stadtwerke Musterstadt</Nm>
+			<Id><PrvtId><Othr><Id>DE98ZZZ09999999999</Id></Othr></PrvtId></Id></Pty></Cdtr></RltdPties></TxDtls>
+			"""
+		}
+		let xml = """
+		<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
+		<Ntry><Amt Ccy="EUR">120.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-11-03</Dt></BookgDt>
+		<NtryDtls>\(detail("M-1"))\(detail("M-2"))</NtryDtls></Ntry>
+		</Stmt></BkToCstmrStmt></Document>
+		"""
+		let ts = try TransactionFileImporter.parse(Data(xml.utf8), currency: "EUR").transactions
+		#expect(ts.map(\.mandateReference) == [nil])
+		#expect(ts.map(\.creditorID) == ["DE98ZZZ09999999999"])
 	}
 
 	@Test("A CAMT entry without a transaction detail is one transaction between its neighbors, with the amount, the days, and the text of the entry",
