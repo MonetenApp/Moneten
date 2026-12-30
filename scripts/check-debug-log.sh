@@ -419,7 +419,7 @@ send selectRows 1
 once "^mainkey escape .*category=[0-9]" mainkey escape
 once "^droprows category=" droprows Haushaltskasse
 once "^movecategory position=" movecategory "Haushaltskasse||0"
-once "^dropcategory hover=false" dropcategory "Haushaltskasse|Haushaltskasse"
+once "^dropcategory accepted=false" dropcategory "Haushaltskasse|Haushaltskasse"
 once "^rule error=RuleSyntaxError position=1$" rule "Haushaltskasse|amount>Mustermann"
 once "^rule error=RuleSyntaxError position=1$" rule "Haushaltskasse|amount>DE02120300000000202051"
 poll "^unknown command$" "Erika Mustermann"
