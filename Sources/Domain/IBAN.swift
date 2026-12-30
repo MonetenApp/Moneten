@@ -83,8 +83,8 @@ public struct IBAN: Hashable, Sendable {
 	/// ISO 7064 MOD 97-10: the first four characters move to the end, letters become 10 to 35, and
 	/// the number must leave the remainder 1. The check digits are digits. It reads the bytes of the text, because a rule
 	/// parses an IBAN for each row. A byte outside ASCII fails the check, as any character other than a letter or a digit
-	/// does.
-	private static func hasValidChecksum(_ iban: String) -> Bool {
+	/// does. `CreditorID` has the same check digits.
+	static func hasValidChecksum(_ iban: String) -> Bool {
 		let bytes = Array(iban.utf8)
 		let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
 		guard bytes.count > 4, digits.contains(bytes[2]), digits.contains(bytes[3]) else { return false }

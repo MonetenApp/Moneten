@@ -37,4 +37,5 @@ Do not take these details as facts about a bank:
 - the mandate reference and the creditor ID in `aareal-bank.xml`, which follow source 5
 - the return entry of HypoVereinsbank, which follows the example of source 5
 - CAMT statements that cover several days
-- the bank that keeps the account in the CAMT files, "Musterbank", which is invented
+- the bank that keeps the account in the CAMT files: the name "Musterbank" is invented, but its BIC BYLADEM1001 is a real one, the BIC of the bank code 12030000 in the test IBAN
+- the bank code 99999999 in the reversal of the savings bank, which is invented

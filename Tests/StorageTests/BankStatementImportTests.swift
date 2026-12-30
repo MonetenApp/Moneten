@@ -71,7 +71,7 @@ struct BankStatementImportTests {
 		let later = try await Self.importFile(reversed ? files.first : files.second, into: store)
 		#expect(later.skipped == files.shared)
 		#expect(try Self.amounts(store) == files.expected)
-		let again = try await Self.importFile(files.first, into: store)
+		let again = try await Self.importFile(reversed ? files.second : files.first, into: store)
 		#expect(again.added.isEmpty)
 	}
 

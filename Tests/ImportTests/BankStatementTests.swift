@@ -61,7 +61,7 @@ struct BankStatementTests {
 			Self.tram, Self.tram, Self.salary,
 			Row(day: 20261116, value: 20261116, amount: -5_890, name: "Telefon Beispiel AG", iban: "DE75512108001245126199", bic: "SOGEDEFFXXX",
 				purpose: "Rechnung November Kundennummer 0815 Vertrag Mobilfunk", text: "FOLGELASTSCHRIFT", endToEnd: "RE-2026-1101", mandate: "M-0815", creditor: "DE98ZZZ09999999999"),
-			Row(day: 20261116, value: 20261116, amount: 1_200, name: "SPARKASSE MUSTERSTADT", iban: "0000000000", bic: "3000000000",
+			Row(day: 20261116, value: 20261116, amount: 1_200, name: "SPARKASSE MUSTERSTADT", iban: "0000000000", bic: "99999999",
 				purpose: "Storno Entgelt vom 02.11.2026", text: "STORNO"),
 		])
 	}

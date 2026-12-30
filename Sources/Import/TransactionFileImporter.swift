@@ -477,7 +477,9 @@ final class CAMTParser: NSObject, XMLParserDelegate {
 		case "EndToEndId": detail["e2e"] = value
 		case "MndtId": detail["mandate"] = value
 		// The creditor ID is a private identification of the creditor, below `Pty` from version 8 on. A CAMT statement has no `CdtrSchmeId`.
-		case "Id" where ends("RltdPties/Cdtr/Id/PrvtId/Othr/Id") || ends("RltdPties/Cdtr/Pty/Id/PrvtId/Othr/Id"): if detail["creditor"] == nil { detail["creditor"] = value }
+		// A customer number or a passport number has the same place, so the first text that is a creditor ID counts.
+		case "Id" where ends("RltdPties/Cdtr/Id/PrvtId/Othr/Id") || ends("RltdPties/Cdtr/Pty/Id/PrvtId/Othr/Id"):
+			if detail["creditor"] == nil, CreditorID.isValid(value) { detail["creditor"] = value }
 		case "Nm" where ends("RltdPties/Cdtr/Nm") || ends("RltdPties/Cdtr/Pty/Nm"): detail["creditorName"] = value
 		case "Nm" where ends("RltdPties/Dbtr/Nm") || ends("RltdPties/Dbtr/Pty/Nm"): detail["debtorName"] = value
 		case "Nm" where ends("RltdPties/UltmtCdtr/Nm") || ends("RltdPties/UltmtCdtr/Pty/Nm"): detail["ultimateCreditor"] = value
