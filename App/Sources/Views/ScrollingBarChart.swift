@@ -31,8 +31,10 @@ struct StripBar: Identifiable, Equatable {
 
 /// A bar chart as MoneyMoney draws it: bars of a fixed width that do not stretch to the window, in a
 /// row that scrolls sideways with the trackpad and starts at the newest bar on the right. The scale
-/// covers every bar, so scrolling does not change it. The bars are drawn in chunks that SwiftUI
-/// builds only while they are visible, so ten years of days stay fast.
+/// covers every bar, so scrolling does not change it. The bars are drawn in chunks, and only the
+/// chunks around the part in view are built, so ten years of days stay fast. Each chunk stands at its
+/// place in `BarStrip`: a LazyHStack did not know the width of the chunks it had not built, so it drew
+/// the newest months of a long history at another place than the pointer looked for them (issue #711).
 struct ScrollingBarChart: View {
 	enum Style {
 		/// The balance chart: a line and a label where a month or a year starts, no amount axis.
@@ -49,9 +51,27 @@ struct ScrollingBarChart: View {
 	let positive: Color
 	let negative: Color
 	let select: (StripBar) -> Void
+	/// Where each bar stands in the row.
+	private let strip: BarStrip
 	@State private var hovered: Int?
 	/// The part of the row in view, so the value under the pointer stays inside it.
 	@State private var visible = CGRect.zero
+	/// The part in view in steps of `Span.step`, for which the chunks are built. Unlike `visible` it stays the same for
+	/// most of a scroll, so the chart is not drawn again for each point. Nil before the first layout, which shows the newest bars.
+	@State private var span: Span?
+	@State private var position = ScrollPosition(edge: .trailing)
+
+	/// A part of the row from one step to another.
+	private struct Span: Equatable {
+		static let step: CGFloat = 240
+		let start: CGFloat
+		let end: CGFloat
+
+		init(_ rect: CGRect) {
+			start = (rect.minX / Self.step).rounded(.down) * Self.step
+			end = (rect.maxX / Self.step).rounded(.up) * Self.step
+		}
+	}
 
 	/// `hovered` presets the bar under the pointer, for a snapshot of the debug harness.
 	init(bars: [StripBar], style: Style, barWidth: CGFloat, gap: CGFloat, positive: Color, negative: Color, hovered: Int? = nil,
@@ -63,6 +83,9 @@ struct ScrollingBarChart: View {
 		self.positive = positive
 		self.negative = negative
 		self.select = select
+		// Bars that start a month or year begin a chunk, so a label never crosses the edge of its chunk. Without such
+		// starts, chunks hold twelve bars.
+		strip = BarStrip(count: bars.count, pitch: Double(barWidth + gap)) { style == .separators ? bars[$0].startsGroup : $0 % 12 == 0 }
 		_hovered = State(initialValue: hovered)
 	}
 
@@ -78,46 +101,46 @@ struct ScrollingBarChart: View {
 		HStack(spacing: 0) {
 			if style == .centered { AmountLabels(scale: scale) }
 			GeometryReader { geometry in
-				let chunks = Self.chunks(of: bars, style: style)
-				ScrollViewReader { proxy in
-					ScrollView(.horizontal) {
-						LazyHStack(spacing: 0) {
-							ForEach(chunks) { chunk in
-								ChunkView(chunk: chunk, style: style, barWidth: barWidth, gap: gap, scale: scale,
-									positive: positive, negative: negative, hovered: hovered, height: geometry.size.height, select: select)
-							}
-						}
-						.frame(width: CGFloat(bars.count) * pitch, alignment: .leading)
-						// The value of the hovered bar lies over the row and leaves its width and place alone. In one stack
-						// with the bars, a label left of a short row widened the stack and pushed the bars out of view.
-						.overlay(alignment: .topLeading) {
-							if let index = bars.firstIndex(where: { $0.id == hovered }) {
-								valueLabel(bars[index], index: index, chartHeight: geometry.size.height, chartWidth: geometry.size.width)
-							}
-						}
-						.contentShape(Rectangle())
-						.onContinuousHover { phase in
-							if case let .active(location) = phase { hovered = bar(at: location.x)?.id } else { hovered = nil }
-						}
-						.onTapGesture { location in
-							if let bar = bar(at: location.x) { select(bar) }
+				let width = CGFloat(strip.width)
+				let shown = span ?? Span(CGRect(x: width - geometry.size.width, y: 0, width: geometry.size.width, height: 0))
+				ScrollView(.horizontal) {
+					ZStack(alignment: .topLeading) {
+						Color.clear
+						ForEach(strip.chunks(from: Double(shown.start), to: Double(shown.end))) { chunk in
+							ChunkView(bars: bars[chunk.bars], style: style, barWidth: barWidth, gap: gap, scale: scale,
+								positive: positive, negative: negative, hovered: hovered, height: geometry.size.height, select: select)
+								.offset(x: CGFloat(chunk.start))
 						}
 					}
-					.defaultScrollAnchor(.trailing)
-					.onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { _, rect in visible = rect }
-					// A LazyHStack only guesses the width of the chunks it has not built, so the anchor alone
-					// stopped short of the newest bars of a long history.
-					.onAppear { if let last = chunks.last?.id { proxy.scrollTo(last, anchor: .trailing) } }
-					// Another period keeps the view, so the row jumps again when its newest bar changes.
-					.onChange(of: chunks.last?.id) { _, last in if let last { proxy.scrollTo(last, anchor: .trailing) } }
-					.background {
-						if style == .separators {
-							// As in MoneyMoney: a dashed line at zero across the whole chart, behind the bars.
-							Canvas { context, size in
-								let y = scale.y(0, chartHeight: size.height) + 0.5
-								let line = Path { $0.addLines([CGPoint(x: 0, y: y), CGPoint(x: size.width, y: y)]) }
-								context.stroke(line, with: .color(Palette.bandZero), style: StrokeStyle(lineWidth: 1, dash: [3, 1.5]))
-							}
+					.frame(width: width, alignment: .topLeading)
+					// The value of the hovered bar lies over the row and leaves its width and place alone. In one stack
+					// with the bars, a label left of a short row widened the stack and pushed the bars out of view.
+					.overlay(alignment: .topLeading) {
+						if let index = bars.firstIndex(where: { $0.id == hovered }) {
+							valueLabel(bars[index], index: index, chartHeight: geometry.size.height, chartWidth: geometry.size.width)
+						}
+					}
+					.contentShape(Rectangle())
+					.onContinuousHover { phase in
+						if case let .active(location) = phase { hovered = bar(at: location.x)?.id } else { hovered = nil }
+					}
+					.onTapGesture { location in
+						if let bar = bar(at: location.x) { select(bar) }
+					}
+				}
+				.defaultScrollAnchor(.trailing)
+				.scrollPosition($position)
+				.onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { _, rect in visible = rect }
+				.onScrollGeometryChange(for: Span.self, of: { Span($0.visibleRect) }) { _, new in span = new }
+				// Another period keeps the view, so the row jumps again when its newest bar changes.
+				.onChange(of: bars.last?.id) { position.scrollTo(edge: .trailing) }
+				.background {
+					if style == .separators {
+						// As in MoneyMoney: a dashed line at zero across the whole chart, behind the bars.
+						Canvas { context, size in
+							let y = scale.y(0, chartHeight: size.height) + 0.5
+							let line = Path { $0.addLines([CGPoint(x: 0, y: y), CGPoint(x: size.width, y: y)]) }
+							context.stroke(line, with: .color(Palette.bandZero), style: StrokeStyle(lineWidth: 1, dash: [3, 1.5]))
 						}
 					}
 				}
@@ -130,7 +153,7 @@ struct ScrollingBarChart: View {
 	private func valueLabel(_ bar: StripBar, index: Int, chartHeight: CGFloat, chartWidth: CGFloat) -> some View {
 		let left = CGFloat(index) * pitch + (style == .centered ? gap / 2 : 0)
 		let right = left + barWidth
-		let total = CGFloat(bars.count) * pitch
+		let total = CGFloat(strip.width)
 		let limit = visible.width > 0 ? min(total, visible.maxX) : total
 		// A row shorter than the chart stands at its trailing edge, so the room before the row is free for the label.
 		let start = min(visible.width > 0 ? visible.minX : 0, total - chartWidth)
@@ -153,30 +176,7 @@ struct ScrollingBarChart: View {
 
 	/// The bar under a point of the scrolling row.
 	private func bar(at x: CGFloat) -> StripBar? {
-		let index = Int(x / pitch)
-		return bars.indices.contains(index) ? bars[index] : nil
-	}
-
-	/// Bars that start a month or year begin a chunk, so a label never crosses the edge of its chunk.
-	/// Without such starts, chunks hold twelve bars.
-	private static func chunks(of bars: [StripBar], style: Style) -> [Chunk] {
-		var result: [Chunk] = []
-		var current: [StripBar] = []
-		for bar in bars {
-			let starts = style == .separators ? bar.startsGroup : current.count == 12
-			if starts, !current.isEmpty {
-				result.append(Chunk(bars: current))
-				current = []
-			}
-			current.append(bar)
-		}
-		if !current.isEmpty { result.append(Chunk(bars: current)) }
-		return result
-	}
-
-	struct Chunk: Identifiable {
-		let bars: [StripBar]
-		var id: Int { bars[0].id }
+		strip.bar(at: Double(x)).map { bars[$0] }
 	}
 
 	/// The values of the top and the bottom of the plot. Zero is always in it, and the longest bar
@@ -206,7 +206,7 @@ struct ScrollingBarChart: View {
 
 /// The bars of one month, year, or twelve periods. A Canvas draws them in one pass.
 private struct ChunkView: View {
-	let chunk: ScrollingBarChart.Chunk
+	let bars: ArraySlice<StripBar>
 	let style: ScrollingBarChart.Style
 	let barWidth: CGFloat
 	let gap: CGFloat
@@ -219,10 +219,10 @@ private struct ChunkView: View {
 
 	var body: some View {
 		let pitch = barWidth + gap
-		let width = CGFloat(chunk.bars.count) * pitch
+		let width = CGFloat(bars.count) * pitch
 		Canvas { context, size in
 			let zero = scale.y(0, chartHeight: size.height)
-			for (i, bar) in chunk.bars.enumerated() {
+			for (i, bar) in bars.enumerated() {
 				let x = CGFloat(i) * pitch + (style == .centered ? gap / 2 : 0)
 				// As in MoneyMoney: a light column behind the bar under the pointer. It starts below the
 				// labels, which it would make too faint in dark mode.
@@ -241,7 +241,7 @@ private struct ChunkView: View {
 						at: CGPoint(x: x + barWidth / 2, y: 3), anchor: .top)
 				}
 			}
-			if style == .separators, let first = chunk.bars.first, first.startsGroup {
+			if style == .separators, let first = bars.first, first.startsGroup {
 				context.fill(Path(CGRect(x: 0, y: 0, width: 1, height: size.height - ScrollingBarChart.bottomInset)), with: .color(Palette.bandLine))
 				if let label = first.label {
 					let text = context.resolve(Text(label).font(.system(size: 12)).foregroundStyle(Palette.bandLabel))
@@ -255,7 +255,7 @@ private struct ChunkView: View {
 		.frame(width: width, height: height)
 		.accessibilityElement(children: .contain)
 		.accessibilityChildren {
-			ForEach(chunk.bars) { bar in
+			ForEach(bars) { bar in
 				Rectangle()
 					.accessibilityLabel("\(bar.title): \(Format.money(bar.money))")
 					.accessibilityHint("Shows its transactions in the list")

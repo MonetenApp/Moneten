@@ -297,13 +297,13 @@ struct HoldingsTable: View {
 			TableColumn("Quote date") { h in
 				ClassHeading(model: model, heading: headings[h.id], column: .first, colors: colors, isSelected: headedSelection(h)) {
 					QuoteDayCell(model: model, holding: h, isOld: oldQuoteDays[h.id] != nil, color: AssetClassColors.color(of: h.assetClass, chosen: colors))
-						.positionCell(alignment: .topLeading).positionDrag(model, h.id, drags)
+						.positionCell(alignment: .topLeading)
 				}
 			}
 			.width(PositionColumns.quoteDay)
 			TableColumn("Name") { h in
 				ClassHeading(model: model, heading: headings[h.id], column: .name, colors: colors, isSelected: headedSelection(h)) {
-					NameCell(model: model, key: key, holding: h, line: commentLine).positionCell(alignment: .topLeading).positionDrag(model, h.id, drags)
+					NameCell(model: model, key: key, holding: h, line: commentLine).positionCell(alignment: .topLeading)
 				}
 			}
 			.width(min: PositionColumns.minName, ideal: 360)
@@ -313,7 +313,7 @@ struct HoldingsTable: View {
 						Text(Format.quantity(h)).monospacedDigit().lineLimit(1)
 						Text(Format.quantityUnit(h)).font(ListFont.small).foregroundStyle(Palette.secondaryText).lineLimit(1)
 					}
-					.positionCell(alignment: .topTrailing).positionDrag(model, h.id, drags)
+					.positionCell(alignment: .topTrailing)
 				}
 			}
 			.width(PositionColumns.quantity)
@@ -323,7 +323,7 @@ struct HoldingsTable: View {
 						Text(h.purchasePrice.map { Format.purchasePrice($0) } ?? " ").monospacedDigit().foregroundStyle(Palette.detail).lineLimit(1)
 						TintedText(text: h.quote.map { Format.price($0) } ?? "", tint: oldQuoteDays[h.id] == nil ? nil : Palette.warning).monospacedDigit().lineLimit(1)
 					}
-					.positionCell(alignment: .topTrailing).positionDrag(model, h.id, drags)
+					.positionCell(alignment: .topTrailing)
 					.purchasePriceEditor(model, h, key: key)
 				}
 			}
@@ -332,7 +332,7 @@ struct HoldingsTable: View {
 				ClassHeading(model: model, heading: headings[h.id], column: .last, colors: colors, isSelected: headedSelection(h)) {
 					ValueCell(value: h.value(in: ledger.positionCurrency(of: h)), gain: h.gain(in: ledger.positionCurrency(of: h)))
 						.padding(.trailing, PositionColumns.trailing)
-						.positionCell(alignment: .topTrailing).positionDrag(model, h.id, drags)
+						.positionCell(alignment: .topTrailing)
 				}
 			}
 			.width(PositionColumns.value)
@@ -349,6 +349,13 @@ struct HoldingsTable: View {
 				Button(Self.purchaseTitle(of: position)) { model.editPurchasePrice(position.id, in: key) }
 			}
 		}
+		// The drag of a position, or of the selected positions when it is one of them, onto a heading of "Group by asset class".
+		.background(RowDrags(isOn: drags, heading: { [rows, headings] row in
+			guard rows.indices.contains(row), let heading = headings[rows[row].id] else { return 0 }
+			return ClassHeading<EmptyView>.depth(isFirst: heading.isFirst)
+		}) { [model, rows] row in
+			rows.indices.contains(row) ? model.draggedItem(forPosition: rows[row].id) : nil
+		})
 		// A plain click opens a position and a second one closes it, behind the table and not on its rows.
 		.background(PositionClicks(click: { [model, key, rows] row in
 			if rows.indices.contains(row) { model.clickPosition(rows[row].id, in: key) }
@@ -383,17 +390,6 @@ struct HoldingsTable: View {
 }
 
 extension View {
-	/// The drag of the position `id`, or of the selected positions when it is one of them, onto a heading of
-	/// "Group by asset class". In the cell and not on the row (#519), and only while the list has headings.
-	@ViewBuilder
-	fileprivate func positionDrag(_ model: AppModel, _ id: UUID, _ enabled: Bool) -> some View {
-		if enabled {
-			draggable(model.startDrag(positions: model.selectedPositions.contains(id) ? model.selectedPositions : [id]))
-		} else {
-			self
-		}
-	}
-
 	/// The popover of the editor of the purchase price at this cell, while `AppModel.purchasePriceEditor` names the position in
 	/// the table of `key`. Closing it any way clears that, so the popover cannot stay open for a position of another view.
 	fileprivate func purchasePriceEditor(_ model: AppModel, _ holding: Holding, key: TableKey) -> some View {
