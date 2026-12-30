@@ -533,8 +533,8 @@ struct FileImportTests {
 		<RltdAgts><CdtrAgt><FinInstnId><BICFI>BYLADEM1001</BICFI></FinInstnId></CdtrAgt></RltdAgts>
 		<RmtInf><Ustrd>Miete November</Ustrd></RmtInf></TxDtls>
 		<TxDtls><Refs><EndToEndId>E2E-2</EndToEndId><MndtId>M-2</MndtId></Refs><Amt Ccy="EUR">50.00</Amt>
-		<RltdPties><Cdtr><Pty><Nm>Stadtwerke Musterstadt</Nm></Pty></Cdtr>
-		<CdtrSchmeId><Id><PrvtId><Othr><Id>DE98ZZZ09999999999</Id></Othr></PrvtId></Id></CdtrSchmeId></RltdPties>
+		<RltdPties><Cdtr><Pty><Nm>Stadtwerke Musterstadt</Nm>
+		<Id><PrvtId><Othr><Id>DE98ZZZ09999999999</Id></Othr></PrvtId></Id></Pty></Cdtr></RltdPties>
 		<RmtInf><Ustrd>Abschlag Strom</Ustrd></RmtInf></TxDtls>
 		</NtryDtls></Ntry>
 		</Stmt></BkToCstmrStmt></Document>
